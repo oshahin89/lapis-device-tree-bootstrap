@@ -14,7 +14,8 @@ Apple or hakios file, applied once (a second run finds its own marker and skips 
    screen with no text (QEMU does not enforce this). Register the framebuffer's range before mapping it,
    as iOS 16 patch 0081 mapped it write-combining.
 2. line-marks: k1-k6 on the phone end on a black screen with no text, and no other channel reaches us.
-   Every console line also goes through loader_log_putc; count them and draw one square per line in
+   Every line the video console is given goes through vcputc_options (kernel printf and kprintf with
+   console_screen=1); count them there, before its gc_enabled check, and draw one square per line in
    the lower third of the screen (green; every 10th red, every 50th yellow), so the number of squares
    names the last line printed (QEMU's log gives the line for each number).
 """
@@ -60,12 +61,12 @@ def main(root):
         with open(path, 'w') as f:
             f.write(vc)
         print('apply.py: osfmk/console/video_console.c: line marks appended')
-    edit(root, 'osfmk/arm64/loader_return.c',
-         "loader_log_putc(char c)\n{\n\tuint64_t daif;\n\tbool locked;\n\n\tif (c == '\\r') {\n\t\treturn;\n\t}\n",
-         '\tif (c == \'\\n\') {\t/* lapis: line marks on the screen (video_console.c) */\n'
+    edit(root, 'osfmk/console/video_console.c',
+         'vcputc_options(char c, __unused bool poll)\n{\n',
+         '\tif (c == \'\\n\') {\t/* lapis: line marks, one square per line the video console is given */\n'
          '\t\textern void lapis_line_mark(unsigned int lines);\n'
-         '\t\tstatic unsigned int lapis_lines;\n'
-         '\t\tlapis_line_mark(++lapis_lines);\n'
+         '\t\tstatic unsigned int lapis_vc_lines;\n'
+         '\t\tlapis_line_mark(++lapis_vc_lines);\n'
          '\t}\n', before=False)
 
 
