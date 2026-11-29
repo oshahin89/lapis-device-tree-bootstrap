@@ -344,3 +344,24 @@ The v7 probe:
 How to read the result: signal in afe-tone with silence in the first two
 phases places the fault before the interconnect (UL0 source, MTKAIF RX, the
 link or the codec). Silence in afe-tone points at the interconnect or VUL9.
+
+The v7 phone run (2026-11-29, `boot_b` 776a6cf3…, log in
+`captures/lapis_mic_v7_2026-11-29.txt`):
+
+- **The AFE-tone phase produced signal in VUL9:** 53,999 changing nonzero
+  words on each channel, peak about 262,000 (24-bit), and monitors
+  `0x4f28`/`0x4f2c` moved. The interconnect, VUL9 and the DMA work.
+- The analog and codec-tone phases still produced zero data. The fault is
+  between the codec and the UL0 source.
+- iOS already held Android's MTKAIF TX/RX format values (`0x1194..0x1200`),
+  so those registers are not the cause.
+- The AFE reference diff found only CM0/CM1 and UL1 (`0xc54`), none of which
+  is on the path. The codec diff found 24 registers. Most belong to mic bias 1,
+  headset detection or the downlink. The exception is `AUDIO_DIG_CFG0/1`
+  (`0x23d0/0x23d1`, `RG_AUD_PAD_TOP_PHASE_MODE`/`MODE2`): Android uses 2/2,
+  the phases its boot-time MTKAIF calibration chose, but iOS read 0/0.
+- Register restoration passed, DMA stopped, and later speaker streams logged
+  no dropped frames.
+
+v8 sets both codec phase registers to 2 before the TX FIFO is enabled and
+restores them with the rest of the codec transaction.
