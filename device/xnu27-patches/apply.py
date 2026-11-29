@@ -13,6 +13,10 @@ Apple or hakios file, applied once (a second run finds its own marker and skips 
    phone the console's bzero/memcpy (DC ZVA, unaligned stores) then take alignment faults: a black
    screen with no text (QEMU does not enforce this). Register the framebuffer's range before mapping it,
    as iOS 16 patch 0081 mapped it write-combining.
+2. line-marks: k1-k6 on the phone end on a black screen with no text, and no other channel reaches us.
+   Every console line also goes through loader_log_putc; count them and draw one square per line in
+   the lower third of the screen (green; every 10th red, every 50th yellow), so the number of squares
+   names the last line printed (QEMU's log gives the line for each number).
 """
 import os
 import sys
@@ -48,6 +52,53 @@ def main(root):
          '\t\t\t\t\t}\n'
          '\t\t\t\t}\n')
 
+    path = os.path.join(root, 'osfmk/console/video_console.c')
+    with open(path) as f:
+        vc = f.read()
+    if 'lapis: line marks' not in vc:
+        vc += LINE_MARKS
+        with open(path, 'w') as f:
+            f.write(vc)
+        print('apply.py: osfmk/console/video_console.c: line marks appended')
+    edit(root, 'osfmk/arm64/loader_return.c',
+         "loader_log_putc(char c)\n{\n\tuint64_t daif;\n\tbool locked;\n\n\tif (c == '\\r') {\n\t\treturn;\n\t}\n",
+         '\tif (c == \'\\n\') {\t/* lapis: line marks on the screen (video_console.c) */\n'
+         '\t\textern void lapis_line_mark(unsigned int lines);\n'
+         '\t\tstatic unsigned int lapis_lines;\n'
+         '\t\tlapis_line_mark(++lapis_lines);\n'
+         '\t}\n', before=False)
+
+
+LINE_MARKS = '''
+
+/* lapis: line marks. One square per console line in the lower third of the screen, drawn straight into
+ * the console's framebuffer: green, every 10th red, every 50th yellow. */
+void lapis_line_mark(unsigned int lines);
+void
+lapis_line_mark(unsigned int lines)
+{
+	static unsigned int drawn;
+	if (vinfo.v_baseaddr == 0 || vinfo.v_depth < 32 || vinfo.v_width < 64 || vinfo.v_height < 64) {
+		return;
+	}
+	unsigned int stride = vinfo.v_rowbytes / 4, per_row = vinfo.v_width / 24, rows = vinfo.v_height / 3 / 24;
+	unsigned int from = (drawn == 0 || lines % 32 == 0) ? 1 : lines;
+	if (lines > per_row * rows) {
+		lines = per_row * rows;
+	}
+	for (unsigned int i = from; i <= lines; i++) {
+		unsigned int x0 = ((i - 1) % per_row) * 24, y0 = vinfo.v_height * 2 / 3 + ((i - 1) / per_row) * 24;
+		uint32_t color = i % 50 == 0 ? 0xffffff00 : i % 10 == 0 ? 0xffff0000 : 0xff00ff00;
+		for (unsigned int y = 0; y < 18; y++) {
+			volatile uint32_t *row = (volatile uint32_t *)vinfo.v_baseaddr + (y0 + y) * stride + x0;
+			for (unsigned int x = 0; x < 18; x++) {
+				row[x] = color;
+			}
+		}
+	}
+	drawn = lines;
+}
+'''
 
 if __name__ == '__main__':
     if len(sys.argv) != 2:
