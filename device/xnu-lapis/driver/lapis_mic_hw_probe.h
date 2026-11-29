@@ -204,6 +204,9 @@ au_mic_probe(void)
 	uint8_t generator_saved[sizeof(generator) / sizeof(generator[0])];
 	uint32_t sgen_saved[2] = {0, 0};
 	bool sgen_touched = false, afe_tone_activity = false;
+	/* TOPCKGEN CLK_CFG_12 bit 23 gates top_audio_h_sel; Android clears it
+	 * (CLR register 0xd8) for capture and sets it again (0xd4) afterwards. */
+	bool audio_h_ungated = false;
 	unsigned generator_applied = 0;
 	uint32_t old[sizeof(offsets) / sizeof(offsets[0])];
 	uint8_t saved[sizeof(codec) / sizeof(codec[0])];
@@ -254,6 +257,18 @@ au_mic_probe(void)
 	__asm__ volatile("dsb oshst" ::: "memory");
 	for (unsigned i = 0; i < 2; i++)
 		au_wr(au_gpio, gpio_offsets[i], (gpio_saved[i] & ~gpio_mask[i]) | gpio_mode[i]);
+	{
+		uint32_t cfg12 = au_rd(au_topck, 0xd0);
+		printf("LAPIS MIC CLK: CFG7=%#x CFG11=%#x CFG12=%#x CFG13=%#x audio_h sel=%u pdn=%u\n",
+		    au_rd(au_topck, 0x80), au_rd(au_topck, 0xc0), cfg12, au_rd(au_topck, 0xe0),
+		    (cfg12 >> 16) & 3, (cfg12 >> 23) & 1);
+		if (cfg12 & (1u << 23)) {
+			au_wr(au_topck, 0xd8, 1u << 23);
+			au_sleep_ms(1);
+			audio_h_ungated = true;
+			printf("LAPIS MIC CLK: audio_h ungated, CFG12=%#x\n", au_rd(au_topck, 0xd0));
+		}
+	}
 	printf("LAPIS MIC RX: ios 0x1194=%#x 0x1198=%#x 0x119c=%#x 0x11a0=%#x "
 	    "0x11f4=%#x 0x11f8=%#x 0x11fc=%#x 0x1200=%#x\n",
 	    au_rd(au_afe, 0x1194), au_rd(au_afe, 0x1198), au_rd(au_afe, 0x119c),
@@ -326,6 +341,21 @@ au_mic_probe(void)
 	/* Let the live VUL9 ring wrap before sampling the new source. */
 	au_sleep_ms(60);
 	tone_activity = au_mic_measure(ring, base, size, "codec-tone", 100);
+	{
+		/* Codec-side MTKAIF/pad monitors while UL SGEN is still selected. */
+		const uint16_t mons[] = { 0x2390, 0x2391, 0x23b0, 0x23b1, 0x23b2, 0x23b3, 0x23b4,
+		    0x23b5, 0x23b6, 0x23b7, 0x23b8, 0x23b9, 0x23ba, 0x23bb, 0x23d4, 0x23d5, 0x23d6, 0x23da };
+		for (unsigned pass = 0; pass < 2; pass++) {
+			printf("LAPIS MIC CODEC MON %u:", pass);
+			for (unsigned i = 0; i < sizeof(mons) / sizeof(mons[0]); i++) {
+				uint8_t v = 0xee;
+				(void)lapis_pmif_shared_read(5, mons[i], &v);
+				printf(" %x=%x", mons[i], v);
+			}
+			printf("\n");
+			au_sleep_ms(5);
+		}
+	}
 	/* Restore the codec source, then replace the UL0 interconnect inputs
 	 * I16/I17 with the AFE sine generator (vendor "In" mode I16I17, 48 kHz).
 	 * Signal here and silence above places the fault before the interconnect. */
@@ -387,6 +417,7 @@ stop:
 		uint32_t current = au_rd(au_gpio, gpio_offsets[i]);
 		au_wr(au_gpio, gpio_offsets[i], (current & ~gpio_mask[i]) | (gpio_saved[i] & gpio_mask[i]));
 	}
+	if (audio_h_ungated) au_wr(au_topck, 0xd4, 1u << 23);
 	printf("LAPIS MIC: analog_activity=%u codec_tone_activity=%u afe_tone_activity=%u "
 	    "restored=%u dma_stopped=%u\n",
 	    (unsigned)mic_activity, (unsigned)tone_activity, (unsigned)afe_tone_activity,

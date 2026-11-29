@@ -365,3 +365,22 @@ The v7 phone run (2026-11-29, `boot_b` 776a6cf3…, log in
 
 v8 sets both codec phase registers to 2 before the TX FIFO is enabled and
 restores them with the rest of the codec transaction.
+
+The v8 run (`captures/lapis_mic_v8_2026-11-29.txt`) confirmed the codec
+phase registers now match Android: they no longer appear in the diff. The
+analog and codec-tone phases were still silent, and the AFE tone again
+reached VUL9. Phase mode alone does not explain the silence.
+
+The Android capture trace enables `top_audio_h_sel` before capture. It
+clears TOPCKGEN `CLK_CFG_12` bit 23 through the CLR register `0x100000d8`
+and sets it again through `0x100000d4` after stopping. The bit is the
+power-down gate of the audio_h mux (parents: 26 MHz, univpll_d7_d2, APLL1,
+APLL2). The XNU driver never ungated it. The AFE sine generator,
+interconnect and memif can run without it, which fits a silent
+MTKAIF/UL0 path.
+
+v9 logs `CLK_CFG_7/11/12/13` and the audio_h select and power-down bits.
+It clears the gate when the bit is set and sets it again after every other
+register has been restored. It also prints two samples of the MT6369
+MTKAIF and pad monitors (`0x2390/91`, `0x23b0..0x23bb`, `0x23d4..0x23d6`,
+`0x23da`) while UL SGEN is still selected.
