@@ -32,6 +32,7 @@ Apple or hakios file, applied once (a second run finds its own marker and skips 
    UTRLBA read from the controller: the shim's list, whose slot 0 the shim leaves holding a TEST UNIT
    READY), makes /dev/ufs_iosroot from it as usual, and maps it natively (ufshc_probe, ufshc_set_luns
    LUN 2, switch in) instead of checking the GPT through the loader's mailbox, which nothing serves here.
+   Status bands (lapis_band): 0 yellow page written; 1 probe; 2 list in; 3 iosroot's block 0 is HFS+ or APFS.
 """
 import os
 import sys
@@ -136,6 +137,9 @@ LAPIS_UFS_PAGE = '''
 #define LAPIS_UFS_AREA_SIZE     0x10000u
 #define LAPIS_UFS_HC_PA         0x112b0000ULL
 #define LAPIS_UFS_LUN           2
+extern void lapis_band(unsigned int n, uint32_t color);    /* video_console.c, apply.py 2 */
+#define LAPIS_GREEN 0xff00ff00u
+#define LAPIS_RED   0xffff0000u
 #define LAPIS_IOSROOT_FIRST     (466255808ULL / 8)
 #define LAPIS_IOSROOT_BLOCKS    (33554432ULL / 8)
 static bool lapis_ufs_on;
@@ -210,6 +214,7 @@ lapis_ufs_page(void)
 	__asm__ volatile ("dsb sy" ::: "memory");
 	printf("lapis ufs: page at %llx: iosroot LUN %u from block %llu, %llu blocks; the list now in is %08x:%08x\\n",
 	    LAPIS_UFS_PAGE_PA, LAPIS_UFS_LUN, LAPIS_IOSROOT_FIRST, LAPIS_IOSROOT_BLOCKS, b->native.uefi_utrlbau, b->native.uefi_utrlba);
+	lapis_band(0, 0xffffff00);
 	return LAPIS_UFS_PAGE_PA;
 }
 
@@ -229,7 +234,9 @@ LAPIS_UFS_NATIVE = '''\tif (lapis_ufs_on && ufs_ready) {\t/* lapis: iosroot thro
 
 \t\tif (!ufshc_probe(&offer, false)) {
 \t\t\tprintf("lapis ufs: ufshc_probe refused the controller: iosroot cannot be read\\n");
+\t\t\tlapis_band(1, LAPIS_RED);
 \t\t} else {
+\t\t\tlapis_band(1, LAPIS_GREEN);
 \t\t\tufshc_set_luns(1u << LAPIS_UFS_LUN);
 \t\t\tif (ufs_native_in(true) == 0) {
 \t\t\t\tufs_lun[0] = LAPIS_UFS_LUN;
@@ -238,8 +245,21 @@ LAPIS_UFS_NATIVE = '''\tif (lapis_ufs_on && ufs_ready) {\t/* lapis: iosroot thro
 \t\t\t\tufs_native_mapped = true;
 \t\t\t\tufs_native_on = true;
 \t\t\t\tprintf("lapis ufs: /dev/ufs_iosroot is read by this kernel's own driver from LUN %u\\n", LAPIS_UFS_LUN);
+\t\t\t\tlapis_band(2, LAPIS_GREEN);
+\t\t\t\t{\t/* the partition's first 4 KiB: an HFS+ (H+, the iOS 16 root) or APFS (NXSB at 32) volume header */
+\t\t\t\t\tuint8_t *blk = kalloc_data(4096, Z_WAITOK);
+\t\t\t\t\tint e = blk == NULL ? ENOMEM : ufshc_read(LAPIS_UFS_LUN, LAPIS_IOSROOT_FIRST * 4096, blk, 4096);
+\t\t\t\t\tbool hfs = e == 0 && blk[1024] == 'H' && (blk[1025] == '+' || blk[1025] == 'X');
+\t\t\t\t\tbool apfs = e == 0 && memcmp(blk + 32, "NXSB", 4) == 0;
+\t\t\t\t\tprintf("lapis ufs: iosroot block 0: read %d, %s\\n", e, hfs ? "HFS+" : apfs ? "APFS" : "neither HFS+ nor APFS");
+\t\t\t\t\tlapis_band(3, hfs || apfs ? LAPIS_GREEN : LAPIS_RED);
+\t\t\t\t\tif (blk != NULL) {
+\t\t\t\t\t\tkfree_data(blk, 4096);
+\t\t\t\t\t}
+\t\t\t\t}
 \t\t\t} else {
 \t\t\t\tprintf("lapis ufs: this kernel's list did not go in\\n");
+\t\t\t\tlapis_band(2, LAPIS_RED);
 \t\t\t}
 \t\t}
 \t\treturn;
@@ -305,6 +325,23 @@ lapis_line_mark(unsigned int lines)
 		}
 	}
 	drawn = lines;
+}
+
+/* lapis: a status band n (0..7) across the screen, 60 rows high, from row 200 + 90 n: readable without text */
+void lapis_band(unsigned int n, uint32_t color);
+void
+lapis_band(unsigned int n, uint32_t color)
+{
+	if (vinfo.v_baseaddr == 0 || vinfo.v_depth < 32 || n > 7) {
+		return;
+	}
+	unsigned int stride = vinfo.v_rowbytes / 4, y0 = 200 + 90 * n;
+	for (unsigned int y = y0; y < y0 + 60 && y < vinfo.v_height; y++) {
+		volatile uint32_t *row = (volatile uint32_t *)vinfo.v_baseaddr + y * stride;
+		for (unsigned int x = 0; x < vinfo.v_width; x++) {
+			row[x] = color;
+		}
+	}
 }
 '''
 
