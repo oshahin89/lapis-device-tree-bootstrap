@@ -6,6 +6,11 @@ name: lapis-xnu27
 # no device package (the qemu-virt board) to prove the toolchain.
 
 on:
+  # workflow_dispatch needs the file on the default branch; a push to the
+  # working branch that touches this track starts it as well.
+  push:
+    branches: [codex/lapis-nt38771-ci]
+    paths: ['.github/workflows/lapis-xnu27.yml', 'device/xnu27/**']
   workflow_dispatch:
     inputs:
       hakios_commit:
