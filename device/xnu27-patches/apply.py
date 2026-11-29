@@ -207,7 +207,7 @@ lapis_ufs_page(void)
 	b->native.slots = 32;
 	b->native.uefi_utrlba = hc[0x50 / 4];   /* the shim's list (UTRLBA, UTRLBAU) */
 	b->native.uefi_utrlbau = hc[0x54 / 4];
-	__builtin_arm_dsb(DSB_SY);
+	__asm__ volatile ("dsb sy" ::: "memory");
 	printf("lapis ufs: page at %llx: iosroot LUN %u from block %llu, %llu blocks; the list now in is %08x:%08x\\n",
 	    LAPIS_UFS_PAGE_PA, LAPIS_UFS_LUN, LAPIS_IOSROOT_FIRST, LAPIS_IOSROOT_BLOCKS, b->native.uefi_utrlbau, b->native.uefi_utrlba);
 	return LAPIS_UFS_PAGE_PA;
