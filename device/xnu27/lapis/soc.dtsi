@@ -1,0 +1,22 @@
+/dts-v1/;
+
+// MediaTek MT6878 (Dimensity 7300 class): 4x Cortex-A55 (cpu@0..3, MPIDR 0x000-0x300) and
+// 4x Cortex-A78 (cpu@100..103, MPIDR 0x400-0x700), ARMv8.2, no pointer authentication.
+// From the phone's live device tree (/sys/firmware/fdt), 2026-11-29.
+/ {
+	name = "mt6878";
+	description = "MediaTek MT6878";
+
+	platform {
+		io-base = <0x0C000000>;         // GIC and MCUSYS at 0x0c000000 up to SCP/VLP at 0x1c000000: one window
+		io-size = <0x14000000>;
+		ufs = <0x112B0000>;             // ufshci@112b0000 (mediatek,mt8183-ufshci), reg size 0x2300
+		gic-dist = <0x0C000000>;        // interrupt-controller@c000000 (arm,gic-v3): reg 0
+		gic-redist = <0x0C040000>;      // ... reg 1
+		gic-redist-size = <0x200000>;   // eight redistributors
+		cores = <8>;
+		core-shift = <8>;               // MPIDR Aff1: 0x000, 0x100 ... 0x700
+		small-cores = <0x0f>;           // cpu@0..3, capacity-dmips-mhz 0x10b (the A78s: 0x400)
+		psci = "smc";                   // psci: arm,psci-1.0, method smc
+	};
+};

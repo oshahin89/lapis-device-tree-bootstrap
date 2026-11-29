@@ -1,0 +1,27 @@
+/dts-v1/;
+
+// Redmi lapis (25080RABDG): the hakios-xnu-kernel device package for the lapis iOS 27 track
+// (device/lapis_ios27_plan.md). Values from the phone's live tree (/sys/firmware/fdt, 2026-11-29)
+// and from the iOS 16 bring-up (tools/lapis_mkadt.py, tools/lapis_shim).
+/ {
+	name = "lapis";
+	description = "Xiaomi Redmi lapis (25080RABDG)";
+	soc = "mt6878";
+
+	// Nothing yet: the first boots are the kernel and the framebuffer alone. The Qualcomm
+	// drivers of this kernel do not apply; MediaTek ones (UFS, NT38771 touch, MT6363 keys,
+	// DSI backlight, AFE speaker) come from the iOS 16 port. haptic-aw86927 names our part,
+	// but its wiring (I2C2, 8-bit DATA_PORT stores) has to be checked against the driver first.
+	features = <>;
+
+	backlight {
+		type = "soft";                  // DCS 0x51 goes over MediaTek DSI0, not MDSS: soft until a DSI backend exists
+	};
+
+	loader {
+		fb-base = <0xFD72F000>;         // LK scan-out buffer 0 (mblock-15-framebuffer), 1280 x 2772, stride 5120
+	};
+
+	// No boot { }: that is for hakios boot26.py (fastboot boot). Lapis boots through LK, the dual
+	// image and our shim; first-boot args: cpus=1 gpu=0 cpufreq=0 buttons=0 touchscreen=0 sound=0 haptic=0.
+};

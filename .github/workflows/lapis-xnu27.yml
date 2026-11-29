@@ -3,7 +3,7 @@ name: lapis-xnu27
 # The iOS 27 track (device/lapis_ios27_plan.md): build the hakios kernel
 # (xnu-12377.121.6, APSL-2.0) on macOS with Xcode's iPhoneOS SDK. The hakios
 # sources are fetched at a pinned commit, not vendored. Stage 1 builds it with
-# no device package (the qemu-virt board) to prove the toolchain.
+# the lapis device package (device/xnu27/lapis) next to qemu-virt.
 
 on:
   # workflow_dispatch needs the file on the default branch; a push to the
@@ -58,6 +58,9 @@ jobs:
         working-directory: hakios
         run: |
           export PATH="$(brew --prefix python@3.12)/libexec/bin:$PATH"
+          # the lapis device package (device/xnu27/lapis): the kernel's board table gets its row
+          export HAKIOS_DEVICES="$GITHUB_WORKSPACE/lapis/device/xnu27"
+          python3 tools/boards.py check
           kernel/build.sh -j"$(sysctl -n hw.ncpu)" 2>&1 | tee ../build.log
           test "${PIPESTATUS[0]}" -eq 0
 
