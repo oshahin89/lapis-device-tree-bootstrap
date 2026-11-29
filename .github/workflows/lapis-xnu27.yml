@@ -49,7 +49,6 @@ jobs:
         run: |
           brew install gawk llvm lld python@3.12 xz coreutils autoconf automake libtool bison flex m4 openssl@3
           echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
-          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-path
           export PATH="$(brew --prefix lld)/bin:$PATH"
@@ -66,7 +65,7 @@ jobs:
         if: always()
         run: |
           mkdir -p out
-          k=$(ls xnu-12377-hakios/BUILD/obj/mach.*.bcm2837 2>/dev/null | head -1 || true)
+          k=$(ls xnu-12377-hakios/BUILD/obj/*/mach.*.bcm2837 2>/dev/null | head -1 || true)
           if [ -n "$k" ]; then cp "$k" out/; fi
           cp build.log out/ 2>/dev/null || true
           {
