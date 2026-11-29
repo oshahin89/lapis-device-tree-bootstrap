@@ -229,18 +229,51 @@ static uint32_t read_tail(uint64_t *len_out)
 	return got;
 }
 
+#define MAGENTA	0xffff00ffU
+#define CYAN	0xff00ffffU
+
+static void wait_until(uint64_t t)
+{
+	while (now_ticks() < t && !stop_watch)
+		;
+}
+
+/*
+ * Readable without a camera: at 2 s the bottom quarter turns white (this core runs and the panel
+ * still shows the framebuffer); at 34 s the upper part turns one colour for the kernel's state,
+ * from its heartbeat (every 10 s from early boot) and its log length between 12 s and 34 s:
+ *   green   heartbeat went up: the kernel is alive
+ *   cyan    no new heartbeat but the log grew
+ *   yellow  heartbeat started, then nothing moved: stuck
+ *   magenta never a heartbeat, the log does not move: stuck early
+ * Then the log's tail is drawn below, as before, every few seconds.
+ */
 void sec_main(void);
 void sec_main(void)
 {
-	uint64_t f = ticks_per_sec(), t0 = now_ticks(), next = t0 + FIRST_SECS * f;
+	uint64_t f = ticks_per_sec(), t0 = now_ticks();
 	char hdr[160];
+	wait_until(t0 + 2 * f);
+	fill(FB_H * 3 / 4, FB_H, WHITE);
+	wait_until(t0 + 12 * f);
+	uint64_t len1 = 0, len2 = 0, hb1 = 0, hb2 = 0;
+	if (live) {
+		read_tail(&len1);
+		hb1 = live->heartbeat;
+	}
+	wait_until(t0 + 34 * f);
+	if (live) {
+		read_tail(&len2);
+		hb2 = live->heartbeat;
+	}
+	uint32_t c = !live ? RED : hb2 > hb1 ? GREEN : len2 > len1 ? CYAN : hb2 ? YELLOW : MAGENTA;
+	fill(0, WATCH_Y0, c);
+	uint64_t next = now_ticks();
 	while (!stop_watch) {
-		while (now_ticks() < next)
-			if (stop_watch)
-				return;
+		wait_until(next);
+		if (stop_watch)
+			return;
 		next += EVERY_SECS * f;
-		/* the kernel's console, if it sits in write-back lines */
-		dc_civac(FB_BASE, (uint64_t)FB_STRIDE * WATCH_Y0);
 		char *o = str(hdr, "XNUWATCH t=");
 		o = hex(o, (now_ticks() - t0) / f, 4);
 		if (!live) {
@@ -257,14 +290,17 @@ void sec_main(void)
 		o = str(o, " len=");
 		hex(o, len, 6);
 		line(WATCH_Y0, hdr, YELLOW, 0xff400000U);
-		draw_tail(tail, n, WATCH_Y0 + CH, FB_H, WHITE, 0xff101010U);
+		draw_tail(tail, n, WATCH_Y0 + CH, FB_H * 3 / 4, WHITE, 0xff101010U);
 	}
 }
 
 int64_t xw_watch(void)
 {
-	if (!live)
+	if (!live) {
+		if (slot)
+			fill(1900, 2200, RED);
 		return -1;	/* not a hakios kernel (the iOS 16 ones): leave cpu1 alone */
+	}
 	register uint64_t x0 __asm__("x0") = 0xc4000003ULL;	/* PSCI CPU_ON */
 	register uint64_t x1 __asm__("x1") = 0x100;		/* cpu1 */
 	register uint64_t x2 __asm__("x2") = (uint64_t)(uintptr_t)sec_entry;
@@ -272,8 +308,14 @@ int64_t xw_watch(void)
 	__asm__ volatile("smc #0" : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3) : :
 	    "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14",
 	    "x15", "x16", "x17", "memory");
-	con_hex("XNUWATCH", (uint64_t)x0);
-	return (int64_t)x0;
+	int64_t r = (int64_t)x0;
+	con_hex("XNUWATCH", (uint64_t)r);
+	/* a band to tell without a camera: green ready, yellow cpu1 refused, red no kernel marks */
+	fill(1900, 2200, !slot ? RED : r == 0 ? GREEN : YELLOW);
+	uint64_t f = ticks_per_sec(), t = now_ticks() + 3 * f;
+	while (now_ticks() < t)
+		;
+	return r;
 }
 
 /* called by xw_return_stub with the MMU off, on the shim's stack */
