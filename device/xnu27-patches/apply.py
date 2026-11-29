@@ -18,6 +18,9 @@ Apple or hakios file, applied once (a second run finds its own marker and skips 
    console_screen=1); count them there, before its gc_enabled check, and draw one square per line in
    the lower third of the screen (green; every 10th red, every 50th yellow), so the number of squares
    names the last line printed (QEMU's log gives the line for each number).
+3. tick: k7 reached line 149 ("Waiting on ... IOMedia") but never line 150, which a thread_call prints 1 s
+   later: timer interrupts may not reach the kernel on the phone. A thread_call prints "lapis tick N"
+   every 2 s from 5 s on; with timers the squares keep growing, without they stay.
 """
 import os
 import sys
@@ -68,6 +71,45 @@ def main(root):
          '\t\tstatic unsigned int lapis_vc_lines;\n'
          '\t\tlapis_line_mark(++lapis_vc_lines);\n'
          '\t}\n', before=False)
+
+    path = os.path.join(root, 'osfmk/arm64/loader_return.c')
+    with open(path) as f:
+        lr = f.read()
+    if 'lapis: tick' not in lr:
+        lr += TICK
+        with open(path, 'w') as f:
+            f.write(lr)
+        print('apply.py: osfmk/arm64/loader_return.c: tick appended')
+
+
+TICK = '''
+
+/* lapis: tick. A line every 2 s from 5 s on, from a delayed thread_call: proof that timers fire. */
+static thread_call_t lapis_tick_call;
+
+static void
+lapis_tick(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
+{
+	static unsigned int n;
+	uint64_t deadline;
+
+	printf("lapis tick %u\\n", ++n);
+	clock_interval_to_deadline(2, NSEC_PER_SEC, &deadline);
+	thread_call_enter_delayed(lapis_tick_call, deadline);
+}
+
+__startup_func
+static void
+lapis_tick_init(void)
+{
+	uint64_t deadline;
+
+	lapis_tick_call = thread_call_allocate(lapis_tick, NULL);
+	clock_interval_to_deadline(5, NSEC_PER_SEC, &deadline);
+	thread_call_enter_delayed(lapis_tick_call, deadline);
+}
+STARTUP(EARLY_BOOT, STARTUP_RANK_LAST, lapis_tick_init);
+'''
 
 
 LINE_MARKS = '''
