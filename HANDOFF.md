@@ -19,7 +19,7 @@ Xiaomi preloader → LK (unlocked, slot b) → boot_b: tools/lapis_shim (arm64 I
 - Lapis-specific hardware values come from the ADT (`tools/lapis_mkadt.py`),
   the shim, boot-args and patches 0081–0083.
 
-## Build and run loop
+## Early RAM-disk bring-up workflow
 
 ```sh
 # kernel: CI (needs gh auth), or download the latest artifact
@@ -68,20 +68,15 @@ itself; otherwise Power + Vol-down. Then flash
   (AEE logs since 2026-10-27, before any experiment); an extra reboot after a
   restore is that bug, not the port.
 
-## Next work, in dependency order
+## Current hardware work
 
-1. **UFS host bring-up** (blocks the iOS root): follow the upstream Linux
-   `ufs-mediatek.c` path for `IP_VER_MT6878`, starting from LK's state
-   (refclk already on). See [device/lapis_ufs_bringup.md](device/lapis_ufs_bringup.md).
-   Then the ios-sweet driver adopts the running host (`rd=ufsroot0`).
-2. **iOS root**: an `iosroot` partition (GPT change; dual boot is possible
-   with slot a/b, see ruby's `appendix-dualboot.md`) and an HFS+ image built
-   from a user-supplied IPSW (topaz/sweet `mkiosroot.sh`).
-3. **Touch**: NT38771 firmware download
-   ([device/nt38771_host_download.md](device/nt38771_host_download.md)),
-   then report reading into `SweetHID` (`device/nt38771_*.c` parser exists;
-   SweetHID's logical size must become 1280×2772).
-4. Keys, USB, display power, AMP scheduling, then the rest.
+Use the working [dual-boot setup](device/lapis_dual_boot.md) and the verified
+CPU-rendered speaker baseline in [project status](device/lapis_status.md).
+The v6 on-device microphone run completed both windows. VUL9 wrote zeros
+in the analog and codec-tone phases. The next diagnostic is to validate
+the codec tone upstream of MTKAIF so a silent result can be localized.
+See [microphone bring-up](device/lapis_mic_bringup.md) for the experiment and
+its limits. GPU and Metal work is paused.
 
 ## Do not
 

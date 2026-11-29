@@ -298,3 +298,13 @@ rounds it down to a frame boundary before applying the existing read guard.
 The v5 hardware log shows successful register restoration, both volume
 buttons responding, and two later speaker streams reporting zero dropped
 frames and I2C errors.
+
+The v6 phone run completed both windows without cursor faults. VUL9 replaced
+217,126 analog words and 107,610 codec-tone words; every word and all five
+sampled monitors were zero. The separate DL0-to-VUL1 control rewrote 750
+words. DMA stopped and the codec and AFE settings were restored. The user
+heard the ringtone afterward, and its stream logged zero dropped frames
+and I2C errors. The stable speaker boot image was restored and verified over
+ADB. The data confirms a silent VUL9 stream under both configurations. The
+codec generator output still lacks independent validation, so the result
+does not localize the break to one side of MTKAIF.

@@ -6,7 +6,12 @@ UFS, 6.83" panel). The kernel is built from the ios-sweet / ios-topaz patch
 series plus this repository's LAPIS patches; the phone dual-boots Android
 (default) and iOS (Volume up) from one `boot_b` image.
 
-Updated 2026-11-24.
+Updated 2026-11-29.
+
+The current phone baseline uses CPU rendering and persistent speaker playback.
+Ringtones play in iOS, and both the Settings slider and hardware volume keys
+control output. GPU and Metal experiments are paused. Microphone capture is
+still under investigation. [Current status](device/lapis_status.md)
 
 ## What works on the phone
 
@@ -20,9 +25,10 @@ Updated 2026-11-24.
 | Keys | power and volume | [keys](device/lapis_keys_bringup.md) |
 | Battery / charging | bq28z610 gauge, MT6375 charger | [battery](device/lapis_battery_bringup.md) |
 | Vibration | AW86927 haptics (key clicks) | [next session notes](device/lapis_next_session.md) |
-| Audio | speaker tone from the kernel (AFE + TFA9865 amps); no iOS audio service yet | [audio](device/lapis_audio_bringup.md) |
+| Speaker audio | iOS ringtone playback through the HAL on the CPU-rendered baseline | [audio](device/lapis_audio_bringup.md) |
+| Microphone | VUL9 DMA writes samples; v6 measured silence in both test phases | [microphone bring-up](device/lapis_mic_bringup.md) |
 | Brightness | panel backlight set over DSI from the kernel; not yet wired to iOS's slider | [next session notes](device/lapis_next_session.md) |
-| **GPU** | **Mali-G615 driven from XNU and from iOS programs; Mesa's panfrost draws on it** (see below) | [GPU plan and log](device/lapis_gpu_plan.md) |
+| **GPU** | Experimental Mali-G615 and Mesa Panfrost paths verified on the phone | [GPU plan and log](device/lapis_gpu_plan.md) |
 | Metal | `MTLCreateSystemDefaultDevice()` gives our device; buffers, blits, compute kernels and rendering (Apple's compiled shaders, textures and samplers, vertex descriptors, blending) run on the GPU; IOSurfaces and CoreAnimation next | [Metal plan](device/lapis_metal_plan.md) |
 | Wi-Fi, Bluetooth, modem, camera, sensors | not started | |
 
@@ -60,7 +66,7 @@ MediaTek's or Arm's is committed.
 
 | Workflow | Builds |
 |---|---|
-| `xnu-lapis.yml` | the XNU kernel: ios-sweet 0001–0079 (fetched at a pinned commit) + LAPIS patches 0080–0092 (`device/xnu-lapis/patches`) |
+| `xnu-lapis.yml` | the XNU kernel: ios-sweet 0001–0079 (fetched at a pinned commit) + the current LAPIS patch queue (`device/xnu-lapis/patches`) |
 | `lapis-gputest.yml` | `tools/lapis_gputest` (GPU test program) |
 | `lapis-mesa26.yml` | Mesa 26.3.1 panfrost for iOS + `tools/lapis_galliumtest` (two stages: the Mac's CL tools, then the iOS cross build) |
 | `lapis-metal.yml` | the LapisMetal plug-in + `tools/lapis_metal/lapis_metaltest.m` |
