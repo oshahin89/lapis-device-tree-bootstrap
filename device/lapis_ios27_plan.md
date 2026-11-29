@@ -87,3 +87,19 @@ The ADT is built from the iPhone12,5 `DeviceTree.bin` (their `mkidentity.py` is 
 
 Each phone flash still needs the user's OK, Android stays the default boot, and
 `device/hyperos4_readback/boot.img` remains the recovery image.
+
+## Progress
+
+- **2026-11-29, step 1 done on macOS CI.** `.github/workflows/lapis-xnu27.yml` builds
+  hakios-xnu-kernel at `62e09f85` (`xnu-12377.121.6` + 278 overlay and patch files) with
+  Xcode 16.4's iPhoneOS 18.5 SDK. Run 46247611868 succeeded and produced
+  `mach.development.bcm2837` (20 MB arm64 Mach-O, qemu-virt board only). Local copy:
+  `artifacts/.xnu27-build/`.
+  - Host tools the runner needs on top of the image: `gawk llvm lld python@3.12 xz`,
+    autotools, `bison flex m4`. GNU coreutils must stay off PATH because the build uses BSD
+    `stat -f`.
+  - In QEMU (`tools/qemu-kernel.sh`, hakios `loader.efi` built locally with clang 21 and a
+    placeholder identity, TCG) the kernel prints `Darwin Kernel Version 12377.121.6`, loads
+    the AMFI and Sandbox stand-ins, brings up `MiniIOMobileFramebuffer` and one CPU, and stops
+    at "Waiting on … IOMedia … Apple_HFS". That is the expected stop with no root image.
+- Next: step 2 (decrypt and `pacstrip` the 27.2.1 IPSW) and step 3 (the MT6878 board package).
