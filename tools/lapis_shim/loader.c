@@ -18,6 +18,7 @@
 #include <stdint.h>
 #include "console.h"
 #include "loader.h"
+#include "xnuwatch.h"
 
 #define BOOT_LINE_LENGTH	608
 
@@ -149,6 +150,9 @@ const char *loader_boot(void)
 	}
 	con_hex2("SEGS", "n=", p->nsegs, "endlo=", (uint32_t)hi);
 
+	/* a hakios xnu-12377 kernel: our return stub in its slot, and cpu1 watching its log */
+	xw_prepare(p->phys_base, hi, delta);
+
 	/* ADT, then boot_args, behind the kernel; everything below topOfKernelData is ours. */
 	uintptr_t adt_pa = p->kernel_end + delta;
 	uintptr_t ba_pa = (adt_pa + p->adt_size + PAGE_16K - 1) & ~(PAGE_16K - 1);
@@ -199,6 +203,7 @@ const char *loader_boot(void)
 	con_hex("BOOTARGS", ba_pa);
 	con_hex("TOP", top);
 
+	xw_watch();
 	uintptr_t entry_pa = p->entry_va + delta;
 	con_hex("JUMP", entry_pa);
 	con_str("XNU", "jumping (fbcon clears screen)");

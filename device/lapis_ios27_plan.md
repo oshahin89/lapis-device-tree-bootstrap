@@ -152,3 +152,17 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
 - First phone image: `artifacts/.xnu27-k1/k1.img` (dual: Android default, Vol-up = xnu-12377,
   kernel only, `cpus=1`, every feature off, `-v console_screen=1`), sha256 `7a1f4b57…`.
   Expected on the phone: the same log on the panel, ending at "Waiting on … IOMedia".
+- **2026-11-29, k1 on the phone:** after the shim's blue screen the panel went black with no
+  text. The same image runs on QEMU cortex-a76 and cortex-a55 to "Waiting on IOMedia", so the
+  problem is specific to the hardware. RAM reservations do not overlap the window, and `dual.c`
+  already stops the TOPRGU watchdog. To see the log on the phone, `tools/lapis_shim/xnuwatch.c`
+  (in progress, not yet on the phone):
+  - patches the kernel's `XNULDRST` slot with a return stub that draws an early exception's
+    registers and log;
+  - finds `XNULIVE!` and starts cpu1 with PSCI CPU_ON to draw the heartbeat and the log's tail on
+    the lower half every 4 s, after `DC CIVAC` (it also cleans the framebuffer, in case the
+    kernel's console sits in write-back lines).
+
+  QEMU could not test the watcher (with `--smp 2` QEMU's PSCI conduit is not the `smc` the shim
+  uses, so cpu1 stayed off); on the phone the shim's `smc` CPU_ON is proven (tcpu).
+  Next: build k2 with this shim and flash it.

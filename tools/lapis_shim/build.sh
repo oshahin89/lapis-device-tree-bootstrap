@@ -12,8 +12,8 @@ cd "$(dirname "$0")"
 OUT=$(realpath -m "${1:?usage: build.sh OUTDIR [shim|dual|regdump|pstest|tchip|tufs|tnvt|tspi|tkeys|tpmic|tgauge|tchg|tvib|tdsi|tbl|tamp|taud|ttone|tcpu|tgpu|tcsf]}")
 WHAT=${2:-shim}
 case "$WHAT" in
-	shim)    MAIN=shim.c; EXTRA="loader.c ufsinit.c" ;;
-	dual)    MAIN=shim.c; EXTRA="loader.c ufsinit.c dual.c pstore.c"; DEFS="-DLAPIS_DUAL ${DUAL_TEST:+-DLAPIS_DUAL_TEST=$DUAL_TEST}"
+	shim)    MAIN=shim.c; EXTRA="loader.c ufsinit.c xnuwatch.c" ;;
+	dual)    MAIN=shim.c; EXTRA="loader.c ufsinit.c dual.c pstore.c xnuwatch.c"; DEFS="-DLAPIS_DUAL ${DUAL_TEST:+-DLAPIS_DUAL_TEST=$DUAL_TEST}"
 		 PROBE=${3:-}
 		 [ -n "$PROBE" ] && DEFS="$DEFS -DLAPIS_DUAL_PROBE" ;;
 	regdump) MAIN=regdump.c; EXTRA="pstore.c" ;;
