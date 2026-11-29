@@ -1,0 +1,79 @@
+name: lapis-xnu27
+
+# The iOS 27 track (device/lapis_ios27_plan.md): build the hakios kernel
+# (xnu-12377.121.6, APSL-2.0) on macOS with Xcode's iPhoneOS SDK. The hakios
+# sources are fetched at a pinned commit, not vendored. Stage 1 builds it with
+# no device package (the qemu-virt board) to prove the toolchain.
+
+on:
+  workflow_dispatch:
+    inputs:
+      hakios_commit:
+        description: hakios-xnu-kernel commit
+        default: 62e09f850f1f713192228cb9031da256033ede93
+      kernel_config:
+        description: XNU configuration
+        type: choice
+        options: [DEVELOPMENT, RELEASE]
+        default: DEVELOPMENT
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 150
+    env:
+      HAKIOS_COMMIT: ${{ inputs.hakios_commit || '62e09f850f1f713192228cb9031da256033ede93' }}
+      KERNEL_CONFIG: ${{ inputs.kernel_config || 'DEVELOPMENT' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: lapis
+
+      - name: Fetch hakios-xnu-kernel at the pinned commit
+        run: |
+          git init -q hakios
+          git -C hakios remote add origin https://github.com/oosexgang/hakios-xnu-kernel.git
+          git -C hakios fetch -q --depth 1 origin "$HAKIOS_COMMIT"
+          git -C hakios checkout -q FETCH_HEAD
+          git -C hakios log -1 --format='hakios %H %cs'
+
+      - name: Host tools
+        run: |
+          brew install gawk llvm python@3.12 xz coreutils
+          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+          hakios/scripts/setup-macos.sh --check
+
+      - name: Build the kernel
+        working-directory: hakios
+        run: |
+          export PATH="$(brew --prefix python@3.12)/libexec/bin:$PATH"
+          kernel/build.sh -j"$(sysctl -n hw.ncpu)" 2>&1 | tee ../build.log
+          test "${PIPESTATUS[0]}" -eq 0
+
+      - name: Collect
+        if: always()
+        run: |
+          mkdir -p out
+          k=$(ls xnu-12377-hakios/BUILD/obj/mach.*.bcm2837 2>/dev/null | head -1 || true)
+          if [ -n "$k" ]; then cp "$k" out/; fi
+          cp build.log out/ 2>/dev/null || true
+          {
+            echo "lapis=$(git -C lapis rev-parse HEAD)"
+            echo "hakios=$HAKIOS_COMMIT"
+            echo "config=$KERNEL_CONFIG"
+            echo "xcode=$(xcodebuild -version | head -1)"
+          } > out/PROVENANCE.txt
+          (cd out && shasum -a 256 * > SHA256SUMS)
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lapis-xnu27-${{ env.KERNEL_CONFIG }}
+          path: out/
+          retention-days: 14
