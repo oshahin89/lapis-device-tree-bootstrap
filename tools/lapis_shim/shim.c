@@ -70,6 +70,8 @@ void shim_main(uint64_t dtb)
 			con_str("UFS", ufs ? ufs : "recovered in PWM");
 		}
 	}
+	if (!ufs)
+		con_hex("UFS TUR", (uint64_t)ufs_park_tur());	/* slot 0 holds a read for the hakios ufshc */
 	con_skip();
 
 	const char *why = loader_boot();

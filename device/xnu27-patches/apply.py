@@ -26,6 +26,12 @@ Apple or hakios file, applied once (a second run finds its own marker and skips 
    active and no other comes (QEMU resets it to 0). Apple's pe_fiq.c, the iOS 16 SWEET port and Linux all
    clear it. Also write the distributor's Non-secure enables the way Linux does (ARE_NS | EnableGrp1A |
    EnableGrp1): LK may leave only ARE_NS set.
+5. lapis-ufs: iOS 27's system volume on the iosroot partition (LUN 2), read by hakios's own UFSHCI driver
+   (ufshc.c) with no UEFI loader behind it. With boot-arg lapis_ufs=1, hakios_ufs_init writes the page the
+   loader would (one partition, iosroot, and the offer of an area for the kernel's own transfer list,
+   UTRLBA read from the controller: the shim's list, whose slot 0 the shim leaves holding a TEST UNIT
+   READY), makes /dev/ufs_iosroot from it as usual, and maps it natively (ufshc_probe, ufshc_set_luns
+   LUN 2, switch in) instead of checking the GPT through the loader's mailbox, which nothing serves here.
 """
 import os
 import sys
@@ -94,6 +100,19 @@ def main(root):
          '\t\t__builtin_arm_wsr64("ICC_CTLR_EL1", lapis_icc_ctlr & ~(uint64_t)0x2);\n'
          '\t}\n', before=False)
 
+    edit(root, 'bsd/dev/board/ufs.c', 'void\nhakios_ufs_init(void)\n{', LAPIS_UFS_PAGE)
+    edit(root, 'bsd/dev/board/ufs.c',
+         '\tif (!PE_parse_boot_argn("ufs_shared_pa", &pa, sizeof(pa)) || pa == 0) {\n',
+         '\tif (lapis_ufs_requested()) {\t/* lapis: the page is ours to write; no loader serves it */\n'
+         '\t\tpa = lapis_ufs_page();\n'
+         '\t\tif (pa == 0) {\n'
+         '\t\t\treturn;\n'
+         '\t\t}\n'
+         '\t} else\n')
+    edit(root, 'bsd/dev/board/ufs.c',
+         '\tcheck = 0;\n\tmemset(ufs_lun, 0xff, sizeof(ufs_lun));\n',
+         LAPIS_UFS_NATIVE, before=False)
+
     path = os.path.join(root, 'osfmk/arm64/loader_return.c')
     with open(path) as f:
         lr = f.read()
@@ -102,6 +121,130 @@ def main(root):
         with open(path, 'w') as f:
             f.write(lr)
         print('apply.py: osfmk/arm64/loader_return.c: tick appended')
+
+
+# lapis: where iosroot is (Android: /sys/block/sdc/sdc92 start 466255808, size 33554432 512-byte sectors;
+# LUN 2 has 4096-byte logical blocks), the controller, and memory outside the kernel's window (the window ends
+# at 0x2c0000000, tools/lapis27_mkadt.py; the shim's safe RAM goes on to 0x32df00000) for the page, the
+# loader-style buffer and ufshc's own list and command descriptors.
+LAPIS_UFS_PAGE = '''
+/* ---- lapis: iosroot on LUN 2 through this kernel's own UFS driver, no loader (device/xnu27-patches/apply.py 5) ---- */
+#define LAPIS_UFS_PAGE_PA       0x2c0300000ULL
+#define LAPIS_UFS_BUFFER_PA     0x2c0400000ULL
+#define LAPIS_UFS_BUFFER_SIZE   (256u << 10)
+#define LAPIS_UFS_AREA_PA       0x2c0200000ULL
+#define LAPIS_UFS_AREA_SIZE     0x10000u
+#define LAPIS_UFS_HC_PA         0x112b0000ULL
+#define LAPIS_UFS_LUN           2
+#define LAPIS_IOSROOT_FIRST     (466255808ULL / 8)
+#define LAPIS_IOSROOT_BLOCKS    (33554432ULL / 8)
+static bool lapis_ufs_on;
+
+static bool
+lapis_ufs_requested(void)
+{
+	uint32_t on = 0;
+
+	lapis_ufs_on = PE_parse_boot_argn("lapis_ufs", &on, sizeof(on)) && on != 0;
+	return lapis_ufs_on;
+}
+
+/* write the page a loader would, with iosroot and the offer of an area; its physical address */
+static uint64_t
+lapis_ufs_page(void)
+{
+	volatile struct loader_block *b;
+	volatile uint32_t *hc;
+	vm_offset_t va;
+
+	/*
+	 * The page, the buffer and ufshc's area are RAM outside the kernel's window: VM_WIMG_WCOMB makes them
+	 * Normal non-cacheable only inside hakios_normal_nc (else Device, where memchr, strlcpy and bzero fault).
+	 * The framebuffer's range (apply.py 1, set earlier by initialize_screen) is widened to take them in.
+	 */
+	{
+		extern uint64_t hakios_normal_nc_lo, hakios_normal_nc_hi;
+		if (hakios_normal_nc_lo == 0 || hakios_normal_nc_lo > LAPIS_UFS_AREA_PA) {
+			hakios_normal_nc_lo = LAPIS_UFS_AREA_PA;
+		}
+		if (hakios_normal_nc_hi < LAPIS_UFS_BUFFER_PA + LAPIS_UFS_BUFFER_SIZE) {
+			hakios_normal_nc_hi = LAPIS_UFS_BUFFER_PA + LAPIS_UFS_BUFFER_SIZE;
+		}
+	}
+	va = ml_io_map_unmappable((vm_offset_t)LAPIS_UFS_PAGE_PA, UFS_PAGE, VM_WIMG_WCOMB);
+	hc = (volatile uint32_t *)ml_io_map(LAPIS_UFS_HC_PA, 0x3000);
+	if (va == 0 || hc == NULL) {
+		printf("lapis ufs: cannot map the page or the controller\\n");
+		return 0;
+	}
+	b = (volatile struct loader_block *)va;
+	for (uint32_t i = 0; i < UFS_PAGE / 8; i++) {   /* (Device memory: no bzero, whose DC ZVA faults there) */
+		((volatile uint64_t *)va)[i] = 0;
+	}
+	b->magic = BLOCK_MAGIC;
+	b->version = BLOCK_VERSION;
+	b->size = sizeof(struct loader_block);
+	b->parts = 2;
+	b->buffer_size = LAPIS_UFS_BUFFER_SIZE;
+	b->buffer_pa = LAPIS_UFS_BUFFER_PA;
+	strlcpy((char *)b->part[0].name, "iosroot", sizeof(b->part[0].name));
+	b->part[0].block_size = 4096;
+	b->part[0].blocks = LAPIS_IOSROOT_BLOCKS;
+	b->part[0].start_lba = LAPIS_IOSROOT_FIRST;
+	b->part[0].unit = LAPIS_UFS_LUN;
+	b->part[0].lun = LAPIS_UFS_LUN;
+	strlcpy((char *)b->part[1].name, "lun2", sizeof(b->part[1].name));
+	b->part[1].block_size = 4096;
+	b->part[1].blocks = LAPIS_IOSROOT_FIRST + LAPIS_IOSROOT_BLOCKS;
+	b->part[1].unit = LAPIS_UFS_LUN;
+	b->part[1].lun = LAPIS_UFS_LUN;
+	b->part[1].flags = BLOCK_PART_UNIT;
+	b->native.hc_pa = LAPIS_UFS_HC_PA;
+	b->native.area_pa = LAPIS_UFS_AREA_PA;
+	b->native.area_size = LAPIS_UFS_AREA_SIZE;
+	b->native.ucd_offset = 32 * 32;
+	b->native.ucd_size = 1152;
+	b->native.slots = 32;
+	b->native.uefi_utrlba = hc[0x50 / 4];   /* the shim's list (UTRLBA, UTRLBAU) */
+	b->native.uefi_utrlbau = hc[0x54 / 4];
+	__builtin_arm_dsb(DSB_SY);
+	printf("lapis ufs: page at %llx: iosroot LUN %u from block %llu, %llu blocks; the list now in is %08x:%08x\\n",
+	    LAPIS_UFS_PAGE_PA, LAPIS_UFS_LUN, LAPIS_IOSROOT_FIRST, LAPIS_IOSROOT_BLOCKS, b->native.uefi_utrlbau, b->native.uefi_utrlba);
+	return LAPIS_UFS_PAGE_PA;
+}
+
+'''
+
+LAPIS_UFS_NATIVE = '''\tif (lapis_ufs_on && ufs_ready) {\t/* lapis: iosroot through this kernel's own driver, nothing through a loader */
+\t\tstruct ufshc_loader offer = {
+\t\t\t.hc_pa = ufs_page->native.hc_pa, .area_pa = ufs_page->native.area_pa,
+\t\t\t.area_size = ufs_page->native.area_size, .ucd_offset = ufs_page->native.ucd_offset,
+\t\t\t.ucd_size = ufs_page->native.ucd_size, .slots = ufs_page->native.slots,
+\t\t\t.uefi_lo = ufs_page->native.uefi_utrlba, .uefi_hi = ufs_page->native.uefi_utrlbau,
+\t\t\t.take_back = &ufs_page->loader_native.take_back, .list_in = &ufs_page->kernel_native.list_in,
+\t\t\t.switched_in = (uint32_t *)&ufs_page->kernel_native.switched_in,
+\t\t\t.switched_out = (uint32_t *)&ufs_page->kernel_native.switched_out,
+\t\t\t.cnr_at_switch = &ufs_page->kernel_native.cnr_at_switch,
+\t\t};
+
+\t\tif (!ufshc_probe(&offer, false)) {
+\t\t\tprintf("lapis ufs: ufshc_probe refused the controller: iosroot cannot be read\\n");
+\t\t} else {
+\t\t\tufshc_set_luns(1u << LAPIS_UFS_LUN);
+\t\t\tif (ufs_native_in(true) == 0) {
+\t\t\t\tufs_lun[0] = LAPIS_UFS_LUN;
+\t\t\t\tufs_lun_offset[0] = LAPIS_IOSROOT_FIRST * 4096;
+\t\t\t\tufs_native_luns = 1;
+\t\t\t\tufs_native_mapped = true;
+\t\t\t\tufs_native_on = true;
+\t\t\t\tprintf("lapis ufs: /dev/ufs_iosroot is read by this kernel's own driver from LUN %u\\n", LAPIS_UFS_LUN);
+\t\t\t} else {
+\t\t\t\tprintf("lapis ufs: this kernel's list did not go in\\n");
+\t\t\t}
+\t\t}
+\t\treturn;
+\t}
+'''
 
 
 TICK = '''
