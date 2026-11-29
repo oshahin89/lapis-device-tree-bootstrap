@@ -21,6 +21,11 @@ Apple or hakios file, applied once (a second run finds its own marker and skips 
 3. tick: k7 reached line 149 ("Waiting on ... IOMedia") but never line 150, which a thread_call prints 1 s
    later: timer interrupts may not reach the kernel on the phone. A thread_call prints "lapis tick N"
    every 2 s from 5 s on; with timers the squares keep growing, without they stay.
+4. gic: k8 confirmed it (the squares stopped at 149). hakios's GICv3 setup leaves ICC_CTLR_EL1.EOImode as
+   the firmware left it; with EOImode = 1 an EOIR only drops the priority, the timer's first interrupt stays
+   active and no other comes (QEMU resets it to 0). Apple's pe_fiq.c, the iOS 16 SWEET port and Linux all
+   clear it. Also write the distributor's Non-secure enables the way Linux does (ARE_NS | EnableGrp1A |
+   EnableGrp1): LK may leave only ARE_NS set.
 """
 import os
 import sys
@@ -70,6 +75,23 @@ def main(root):
          '\t\textern void lapis_line_mark(unsigned int lines);\n'
          '\t\tstatic unsigned int lapis_vc_lines;\n'
          '\t\tlapis_line_mark(++lapis_vc_lines);\n'
+         '\t}\n', before=False)
+
+    edit(root, 'osfmk/arm64/gic_v3_irq.c',
+         '\t__builtin_arm_wsr64("ICC_AP1R0_EL1", 0);\n',
+         '\t{\t/* lapis: the distributor Non-secure enables as Linux writes them: ARE_NS | EnableGrp1A | EnableGrp1 */\n'
+         '\t\tuint32_t lapis_ctlr = gic_read32(gicd_base + GICD_CTLR);\n'
+         '\t\tif ((lapis_ctlr & 0x13u) != 0x13u) {\n'
+         '\t\t\tgic_write32(gicd_base + GICD_CTLR, lapis_ctlr | 0x13u);\n'
+         '\t\t\twhile (gic_read32(gicd_base + GICD_CTLR) & GICD_CTLR_RWP) {\n'
+         '\t\t\t}\n'
+         '\t\t}\n'
+         '\t}\n')
+    edit(root, 'osfmk/arm64/gic_v3_irq.c',
+         '\t__builtin_arm_wsr64("ICC_BPR1_EL1", 0);\n',
+         '\t{\t/* lapis: EOImode 0, as pe_fiq.c and Linux set it: an EOI both drops the priority and deactivates */\n'
+         '\t\tuint64_t lapis_icc_ctlr = __builtin_arm_rsr64("ICC_CTLR_EL1");\n'
+         '\t\t__builtin_arm_wsr64("ICC_CTLR_EL1", lapis_icc_ctlr & ~(uint64_t)0x2);\n'
          '\t}\n', before=False)
 
     path = os.path.join(root, 'osfmk/arm64/loader_return.c')
