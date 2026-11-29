@@ -33,6 +33,11 @@ Apple or hakios file, applied once (a second run finds its own marker and skips 
    READY), makes /dev/ufs_iosroot from it as usual, and maps it natively (ufshc_probe, ufshc_set_luns
    LUN 2, switch in) instead of checking the GPT through the loader's mailbox, which nothing serves here.
    Status bands (lapis_band): 0 yellow page written; 1 probe; 2 list in; 3 iosroot's block 0 is HFS+ or APFS.
+6. sweetlog: the console in the iOS 16 SWEETLOG format at the end of iosroot (its last 1025 blocks: a header,
+   then a 4 MiB ring), read from Android as before (dd ... skip=4193279 count=1025, sweet-log.py). Every
+   character the video console is given goes into a ring here (vcputc_options); a thread writes the header
+   and the blocks that changed every 2 s. ufshc's whitelist takes one exception: WRITE(10) to LUN 2 wholly
+   inside those 1025 blocks (ufshc_write_log); every other write is refused as before.
 """
 import os
 import sys
@@ -78,6 +83,10 @@ def main(root):
         print('apply.py: osfmk/console/video_console.c: line marks appended')
     edit(root, 'osfmk/console/video_console.c',
          'vcputc_options(char c, __unused bool poll)\n{\n',
+         '\t{\t/* lapis: every character into the ring the sweetlog writer saves (apply.py 6) */\n'
+         '\t\textern void lapis_log_putc(char ch);\n'
+         '\t\tlapis_log_putc(c);\n'
+         '\t}\n'
          '\tif (c == \'\\n\') {\t/* lapis: line marks, one square per line the video console is given */\n'
          '\t\textern void lapis_line_mark(unsigned int lines);\n'
          '\t\tstatic unsigned int lapis_vc_lines;\n'
@@ -114,6 +123,20 @@ def main(root):
          '\tcheck = 0;\n\tmemset(ufs_lun, 0xff, sizeof(ufs_lun));\n',
          LAPIS_UFS_NATIVE, before=False)
 
+    edit(root, 'bsd/dev/board/ufshc.c', 'static const char *\nhc_refusal(', LAPIS_LOG_WHITELIST)
+    edit(root, 'bsd/dev/board/ufshc.c', '\tuint32_t dd = dw0 & UTRD_DD_MASK;\n',
+         '\tif (lapis_log_write_ok(upiu, dw0)) {\t/* lapis: the sweetlog area alone (apply.py 6) */\n'
+         '\t\treturn NULL;\n'
+         '\t}\n', before=False)
+    path = os.path.join(root, 'bsd/dev/board/ufshc.c')
+    with open(path) as f:
+        hc = f.read()
+    if 'lapis: ufshc_write_log' not in hc:
+        hc += LAPIS_LOG_WRITE
+        with open(path, 'w') as f:
+            f.write(hc)
+        print('apply.py: bsd/dev/board/ufshc.c: ufshc_write_log appended')
+
     path = os.path.join(root, 'osfmk/arm64/loader_return.c')
     with open(path) as f:
         lr = f.read()
@@ -143,6 +166,69 @@ extern void lapis_band(unsigned int n, uint32_t color);    /* video_console.c, a
 #define LAPIS_IOSROOT_FIRST     (466255808ULL / 8)
 #define LAPIS_IOSROOT_BLOCKS    (33554432ULL / 8)
 static bool lapis_ufs_on;
+
+/* lapis: the sweetlog writer (apply.py 6): header at the area's first block, the 4 MiB ring after it */
+#define LAPIS_LOG_FIRST         (LAPIS_IOSROOT_FIRST + 4193279ULL)
+#define LAPIS_LOG_RING_BLOCKS   1024u
+extern char lapis_log_ring[];
+extern volatile uint64_t lapis_log_total;
+extern int ufshc_write_log(uint32_t lba, const uint8_t *src, uint32_t blocks);
+
+static void
+lapis_log_writer(__unused void *arg, __unused wait_result_t wr)
+{
+	const uint64_t size = (uint64_t)LAPIS_LOG_RING_BLOCKS * 4096;
+	uint8_t *buf = kalloc_data(64 * 4096, Z_WAITOK);
+	uint64_t done = 0, seq = 0;
+	int failed = 0;
+
+	if (buf == NULL) {
+		return;
+	}
+	for (;;) {
+		uint64_t total = lapis_log_total;
+
+		if (total != done && failed < 5) {
+			uint64_t from = total - done > size ? total - size : done;
+			uint32_t first = (uint32_t)((from % size) / 4096);
+			uint32_t count = (uint32_t)(((from % 4096) + (total - from) + 4095) / 4096);
+			int e = 0;
+
+			if (count > LAPIS_LOG_RING_BLOCKS) {
+				count = LAPIS_LOG_RING_BLOCKS;
+			}
+			for (uint32_t i = 0; i < count && e == 0;) {
+				uint32_t at = (first + i) % LAPIS_LOG_RING_BLOCKS, n = count - i;
+
+				if (n > 64) {
+					n = 64;
+				}
+				if (n > LAPIS_LOG_RING_BLOCKS - at) {
+					n = LAPIS_LOG_RING_BLOCKS - at;
+				}
+				memcpy(buf, lapis_log_ring + (uint64_t)at * 4096, (size_t)n * 4096);
+				e = ufshc_write_log((uint32_t)(LAPIS_LOG_FIRST + 1 + at), buf, n);
+				i += n;
+			}
+			if (e == 0) {
+				bzero(buf, 4096);
+				memcpy(buf, "SWEETLOG", 8);
+				*(uint32_t *)(buf + 8) = 1;
+				*(uint32_t *)(buf + 12) = (uint32_t)size;
+				*(uint64_t *)(buf + 16) = total;
+				*(uint64_t *)(buf + 24) = ++seq;
+				e = ufshc_write_log((uint32_t)LAPIS_LOG_FIRST, buf, 1);
+			}
+			if (e == 0) {
+				done = total;
+				failed = 0;
+			} else if (++failed == 5) {
+				printf("lapis log: the sweetlog area could not be written (%d): given up\\n", e);
+			}
+		}
+		IOSleep(2000);
+	}
+}
 
 static bool
 lapis_ufs_requested(void)
@@ -246,6 +332,12 @@ LAPIS_UFS_NATIVE = '''\tif (lapis_ufs_on && ufs_ready) {\t/* lapis: iosroot thro
 \t\t\t\tufs_native_on = true;
 \t\t\t\tprintf("lapis ufs: /dev/ufs_iosroot is read by this kernel's own driver from LUN %u\\n", LAPIS_UFS_LUN);
 \t\t\t\tlapis_band(2, LAPIS_GREEN);
+\t\t\t\t{\t/* the console into the sweetlog area every 2 s (apply.py 6) */
+\t\t\t\t\tthread_t th;
+\t\t\t\t\tif (kernel_thread_start(lapis_log_writer, NULL, &th) == KERN_SUCCESS) {
+\t\t\t\t\t\tthread_deallocate(th);
+\t\t\t\t\t}
+\t\t\t\t}
 \t\t\t\t{\t/* the partition's first 4 KiB: an HFS+ (H+, the iOS 16 root) or APFS (NXSB at 32) volume header */
 \t\t\t\t\tuint8_t *blk = kalloc_data(4096, Z_WAITOK);
 \t\t\t\t\tint e = blk == NULL ? ENOMEM : ufshc_read(LAPIS_UFS_LUN, LAPIS_IOSROOT_FIRST * 4096, blk, 4096);
@@ -264,6 +356,87 @@ LAPIS_UFS_NATIVE = '''\tif (lapis_ufs_on && ufs_ready) {\t/* lapis: iosroot thro
 \t\t}
 \t\treturn;
 \t}
+'''
+
+
+LAPIS_LOG_WHITELIST = '''/*
+ * lapis: one exception to the whitelist (device/xnu27-patches/apply.py 6): WRITE(10) to LUN 2 wholly inside
+ * the sweetlog area, the last 1025 blocks of iosroot (466255808 / 8 + 4193279 on); nothing else is written.
+ */
+#define LAPIS_LOG_LUN           2
+#define LAPIS_LOG_AREA_FIRST    (466255808ULL / 8 + 4193279ULL)
+#define LAPIS_LOG_AREA_BLOCKS   1025u
+
+static bool
+lapis_log_write_ok(const uint8_t *upiu, uint32_t dw0)
+{
+	const uint8_t *cdb = upiu + 16;
+	uint64_t lba = (uint64_t)cdb[2] << 24 | (uint64_t)cdb[3] << 16 | (uint64_t)cdb[4] << 8 | cdb[5];
+	uint64_t blocks = (uint64_t)cdb[7] << 8 | cdb[8];
+	uint64_t expected = (uint64_t)upiu[12] << 24 | (uint64_t)upiu[13] << 16 | (uint64_t)upiu[14] << 8 | upiu[15];
+
+	return (dw0 & UTRD_DD_MASK) == UTRD_DD_OUT && (dw0 & UTRD_CT_MASK) == UTRD_CT_UFS &&
+	       (upiu[0] & 0x3f) == UPIU_COMMAND && upiu[1] == UPIU_FLAG_WRITE && upiu[2] == LAPIS_LOG_LUN &&
+	       (upiu[4] & 0x0f) == 0 && cdb[0] == 0x2a && blocks != 0 && expected == blocks * BLOCK &&
+	       lba >= LAPIS_LOG_AREA_FIRST && lba + blocks <= LAPIS_LOG_AREA_FIRST + LAPIS_LOG_AREA_BLOCKS;
+}
+
+'''
+
+LAPIS_LOG_WRITE = '''
+
+/* lapis: ufshc_write_log. One WRITE(10) of whole blocks into the sweetlog area, synchronously; the whitelist
+ * (lapis_log_write_ok) refuses it anywhere else. */
+int ufshc_write_log(uint32_t lba, const uint8_t *src, uint32_t blocks);
+int
+ufshc_write_log(uint32_t lba, const uint8_t *src, uint32_t blocks)
+{
+	uint32_t bytes = blocks * BLOCK;
+	struct hc_slot *s;
+	struct hc_cmd c;
+	int e;
+
+	if (!hc_usable || !hc_in || hc_dead || hc_closed) {
+		return ENXIO;
+	}
+	if (blocks == 0 || bytes > hc_slot_buffer) {
+		return EINVAL;
+	}
+	s = hc_take(true);
+	if (s == NULL) {
+		return ENXIO;
+	}
+	memcpy(s->data, src, bytes);
+	FlushPoC_DcacheRegion((vm_offset_t)s->data, bytes);
+	bzero(&c, sizeof(c));
+	c.upiu[0] = UPIU_COMMAND;
+	c.upiu[1] = UPIU_FLAG_WRITE;
+	c.upiu[2] = LAPIS_LOG_LUN;
+	c.upiu[3] = (uint8_t)s->number;
+	c.upiu[12] = (uint8_t)(bytes >> 24);
+	c.upiu[13] = (uint8_t)(bytes >> 16);
+	c.upiu[14] = (uint8_t)(bytes >> 8);
+	c.upiu[15] = (uint8_t)bytes;
+	c.upiu[16] = 0x2a;                      /* WRITE(10) */
+	c.upiu[18] = (uint8_t)(lba >> 24);
+	c.upiu[19] = (uint8_t)(lba >> 16);
+	c.upiu[20] = (uint8_t)(lba >> 8);
+	c.upiu[21] = (uint8_t)lba;
+	c.upiu[23] = (uint8_t)(blocks >> 8);
+	c.upiu[24] = (uint8_t)blocks;
+	c.dw0 = UTRD_CT_UFS | UTRD_DD_OUT;
+	e = hc_place(s, &c, bytes);
+	if (e == 0) {
+		e = hc_ring(s);
+	}
+	if (e == 0) {
+		e = hc_complete(s, "the sweetlog write", false);
+	}
+	if (e != ETIMEDOUT) {
+		hc_give(s);
+	}
+	return e;
+}
 '''
 
 
@@ -351,6 +524,21 @@ lapis_band(unsigned int n, uint32_t color)
 			row[x] = color;
 		}
 	}
+}
+
+/* lapis: the console as a 4 MiB ring for the sweetlog writer (bsd/dev/board/ufs.c, apply.py 6) */
+#define LAPIS_LOG_RING (4u << 20)
+char lapis_log_ring[LAPIS_LOG_RING];
+volatile uint64_t lapis_log_total;
+void lapis_log_putc(char ch);
+void
+lapis_log_putc(char ch)
+{
+	if (ch == '\\r' || ch == 0) {
+		return;
+	}
+	lapis_log_ring[lapis_log_total % LAPIS_LOG_RING] = ch;
+	lapis_log_total++;
 }
 
 void
