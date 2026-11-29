@@ -175,7 +175,18 @@ const char *loader_boot(void)
 	 * (AppleM2ScalerCSCDriver) and never present.
 	 */
 	ba->Video.v_baseAddr = FB_BASE + (uint64_t)VIDEO_OFF_Y * FB_STRIDE;
-	ba->Video.v_display = 1;
+	/*
+	 * v_display is iBoot's "graphics mode": the kernel keeps its text off the
+	 * screen. A verbose boot (-v) wants the text, as the hakios loader does
+	 * (arch/arm64/boot/src/run.c); the iOS 16 payloads never pass -v.
+	 */
+	int verbose = 0;
+	for (int i = 0; i + 1 < BOOT_LINE_LENGTH && p->cmdline[i]; i++)
+		if (p->cmdline[i] == '-' && p->cmdline[i + 1] == 'v' &&
+		    (i == 0 || p->cmdline[i - 1] == ' ') &&
+		    (p->cmdline[i + 2] == ' ' || p->cmdline[i + 2] == 0))
+			verbose = 1;
+	ba->Video.v_display = verbose ? 0 : 1;
 	ba->Video.v_rowBytes = FB_STRIDE;
 	ba->Video.v_width = VIDEO_W;
 	ba->Video.v_height = VIDEO_H;

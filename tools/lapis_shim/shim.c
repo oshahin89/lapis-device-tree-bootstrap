@@ -52,7 +52,12 @@ void shim_main(uint64_t dtb)
 
 	/* LK leaves the UFS host off; bring it up so xnu's driver can adopt it.
 	 * A failure is reported but not fatal: RAM-disk roots don't need UFS. */
+#ifdef LAPIS_QEMU
+	/* tools/lapis_shim/qemu_shim.py: no EL3 there for the MediaTek SiP call */
+	const char *ufs = "skipped (LAPIS_QEMU)";
+#else
 	const char *ufs = ufs_bring_up();
+#endif
 	con_str("UFS", ufs ? ufs : "host up, device initialised");
 	if (!ufs) {
 		/* PWM-G1 after LINKSTARTUP is ~MB/s; switch to HS (v31: ~800 MB/s).

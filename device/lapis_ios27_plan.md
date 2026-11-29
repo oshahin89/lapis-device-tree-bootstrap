@@ -135,3 +135,20 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
   `/chosen/darwin-board`, `random-seed`, `/cpus` with `psci-method` and `small-core`, and
   `/arm-io` with the `arm,gic-v3` node and `redistributor-stride` (`arch/arm64/boot/src/devicetree.c`,
   `platform.h`). Then a kernel-only boot from `boot_b` with `cpus=1`.
+- **2026-11-29, step 4 ready.** Our boot path boots the new kernel:
+  - `tools/lapis27_mkadt.py` writes the device tree hakios's loader builds (`run.c`): identity
+    from the IPSW's `DeviceTree.d431ap.im4p` through hakios `mkidentity.py` (iPhone12,5, t8030,
+    1242x2688@3x), `/chosen` with `darwin-board = "lapis"`, random-seed, NVRAM image and unit
+    identity, `/cpus`, and `/arm-io` with the GICv3. `--qemu` swaps in QEMU virt's GIC, PSCI and
+    timer.
+  - The unchanged xnu-12377 Mach-O goes through `mkpayload.py` and the shim; it needs no chained
+    fixups.
+  - Shim changes: `-v` in the payload's command line gives `v_display = 0`, as the hakios loader
+    does (otherwise the kernel hides its text); `SHIM_DEFS=-DLAPIS_QEMU` skips the MediaTek UFS
+    SiP call. `qemu_shim.py --save ADDR:SIZE` dumps guest memory.
+  - In QEMU (shim → kernel), the screen shows the whole verbose log: GICv3 found, NVRAM parsed,
+    `platform "D431AP"`, the AMFI and Sandbox stand-ins, `MiniIOMobileFramebuffer: display
+    1242x2688 on a panel of 1280x2772`, then "Waiting on … IOMedia". No panic.
+- First phone image: `artifacts/.xnu27-k1/k1.img` (dual: Android default, Vol-up = xnu-12377,
+  kernel only, `cpus=1`, every feature off, `-v console_screen=1`), sha256 `7a1f4b57…`.
+  Expected on the phone: the same log on the panel, ending at "Waiting on … IOMedia".

@@ -38,7 +38,7 @@ case "$WHAT" in
 	*) echo "unknown target $WHAT" >&2; exit 2 ;;
 esac
 CC=aarch64-linux-gnu-gcc
-CFLAGS="${DEFS:-} -I$OUT -O2 -ffreestanding -nostdlib -fno-pic -mgeneral-regs-only -mstrict-align -fno-stack-protector -Wall -Wextra -Werror"
+CFLAGS="${DEFS:-} ${SHIM_DEFS:-} -I$OUT -O2 -ffreestanding -nostdlib -fno-pic -mgeneral-regs-only -mstrict-align -fno-stack-protector -Wall -Wextra -Werror"
 mkdir -p "$OUT"
 if [ "$WHAT" = tnvt ] || [ "$WHAT" = tspi ]; then
 	# the NT38771 firmware Android runs (HyperOS 4 TianMa 0x2B), as a C array

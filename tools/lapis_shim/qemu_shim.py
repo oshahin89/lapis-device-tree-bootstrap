@@ -84,6 +84,8 @@ def main():
     ap.add_argument("--secs", type=float, default=60)
     ap.add_argument("--kernel", help="unstripped xnu (for its _iso_font)")
     ap.add_argument("--pstore", action="store_true", help="decode the ramoops console zone")
+    ap.add_argument("--save", action="append", default=[], metavar="ADDR:SIZE",
+                    help="also save guest physical memory to OUTDIR/mem-ADDR.raw (e.g. a panic log region)")
     ap.add_argument("--trace-int", action="store_true",
                     help="log every exception to qemu.log (grows by GBs with --smp)")
     ap.add_argument("--smp", type=int, default=1,
@@ -111,6 +113,9 @@ def main():
     calls = [("stop", {}), ("pmemsave", {"val": FB, "size": STRIDE * H, "filename": f"{out}/fb.raw"})]
     if a.pstore:
         calls.append(("pmemsave", {"val": PSTORE, "size": 0x40000, "filename": f"{out}/pstore.raw"}))
+    for spec in a.save:
+        addr, size = (int(x, 0) for x in spec.split(":"))
+        calls.append(("pmemsave", {"val": addr, "size": size, "filename": f"{out}/mem-{addr:x}.raw"}))
     calls.append(("human-monitor-command", {"command-line": "info registers"}))
     r = qmp(mon, *calls)
     p.kill(); p.wait()
