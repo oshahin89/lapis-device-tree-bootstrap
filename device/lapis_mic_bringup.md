@@ -308,3 +308,39 @@ and I2C errors. The stable speaker boot image was restored and verified over
 ADB. The data confirms a silent VUL9 stream under both configurations. The
 codec generator output still lacks independent validation, so the result
 does not localize the break to one side of MTKAIF.
+
+## v7: Android register reference, MTKAIF RX format and AFE tone
+
+Read-only regmap debugfs dumps taken on Android on 2026-11-29 show that
+Android programs the MTKAIF TX/RX format registers at boot and never
+rewrites them during capture, so the earlier write trace could not show them:
+`0x1194=0x707063`, `0x1198=0x730`, `0x119c=0x34330`, `0x11a0=0x06300000`,
+and the same values in the MTKAIF1 copies `0x11f4..0x11fc`. The v1–v6
+probes never wrote these registers. The capture trace also enables the
+channel merger `0xbb0` (CM1) and a second route (`0x2680`/`0x26a0`). Neither
+is on the UL0→VUL9 path, so v7 leaves them alone.
+`ULCF_CFG_EN` (bit 31 of `0xbd0`) stays clear in Android's capture, so the
+UL compensation filter coefficients are not involved.
+
+`tools/lapis_mic_reference_gen.py` combines the idle dumps
+(`device/captures/android_*_regmap_idle_2026-11-29.txt.gz`) with the
+capture trace (`android_mic_regtrace_2026-11-27.txt.gz`). It replays the
+writes up to the UL0→VUL9 connection and writes
+`device/xnu-lapis/driver/lapis_mic_reference.h`, with 238 AFE and codec
+registers in total. Monitor, ID and set/clear alias registers are excluded.
+
+The v7 probe:
+
+- logs the iOS values of the MTKAIF format registers, then applies
+  Android's values under the existing MMIO rollback;
+- after VUL9 starts, prints every AFE and codec register that differs from
+  the Android reference (`LAPIS MIC DIFF:` lines plus a summary);
+- keeps the analog and codec-tone phases;
+- restores the codec source, then adds an `afe-tone` phase. In that phase
+  the AFE sine generator replaces interconnect inputs I16/I17 (the vendor
+  "In" mode I16I17, 48 kHz, `AFE_SINEGEN_CON0=0x04ac2ac1`). Both sine
+  registers are restored.
+
+How to read the result: signal in afe-tone with silence in the first two
+phases places the fault before the interconnect (UL0 source, MTKAIF RX, the
+link or the codec). Silence in afe-tone points at the interconnect or VUL9.

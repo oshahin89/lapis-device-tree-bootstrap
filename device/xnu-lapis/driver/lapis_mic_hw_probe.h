@@ -2,6 +2,7 @@
  * Register values come from Lapis's Android capture trace. */
 #include "lapis_pmif.h"
 #include "lapis_mic_cursor.h"
+#include "lapis_mic_reference.h"
 
 /* MT6369's Android DAPM handlers retry ADC power when RC trim is at an
  * endpoint. The enclosing transaction already owns and restores bit 4. */
@@ -23,6 +24,36 @@ au_mic_check_trim(uint16_t control, uint16_t status)
 }
 
 static const uint32_t au_mic_marker = 0xac51e379u;
+
+/* Compare the live capture configuration with Android's state at the same
+ * point of a working capture. Prints register addresses and values only. */
+static void
+au_mic_diff(void)
+{
+	unsigned afe_diff = 0, codec_diff = 0, codec_fail = 0;
+	for (unsigned i = 0; i < sizeof(lapis_mic_afe_ref) / sizeof(lapis_mic_afe_ref[0]); i++) {
+		uint32_t value = au_rd(au_afe, lapis_mic_afe_ref[i].reg);
+		if (value == lapis_mic_afe_ref[i].value) continue;
+		if (++afe_diff <= 48)
+			printf("LAPIS MIC DIFF: afe %#x ios=%#x android=%#x\n",
+			    lapis_mic_afe_ref[i].reg, value, lapis_mic_afe_ref[i].value);
+	}
+	for (unsigned i = 0; i < sizeof(lapis_mic_codec_ref) / sizeof(lapis_mic_codec_ref[0]); i++) {
+		uint8_t value;
+		if (lapis_pmif_shared_read(5, lapis_mic_codec_ref[i].reg, &value) != LAPIS_PMIF_OK) {
+			codec_fail++;
+			continue;
+		}
+		if (value == lapis_mic_codec_ref[i].value) continue;
+		if (++codec_diff <= 64)
+			printf("LAPIS MIC DIFF: codec %#x ios=%#x android=%#x\n",
+			    lapis_mic_codec_ref[i].reg, value, lapis_mic_codec_ref[i].value);
+	}
+	printf("LAPIS MIC DIFF: afe=%u/%u codec=%u/%u codec_read_failures=%u\n",
+	    afe_diff, (unsigned)(sizeof(lapis_mic_afe_ref) / sizeof(lapis_mic_afe_ref[0])),
+	    codec_diff, (unsigned)(sizeof(lapis_mic_codec_ref) / sizeof(lapis_mic_codec_ref[0])),
+	    codec_fail);
+}
 
 struct au_mic_codec_step {
 	uint16_t reg;
@@ -136,12 +167,15 @@ au_mic_probe(void)
 	const uint32_t base = 0x11059000u, size = 0x4000u;
 	const uint32_t on = 1u << 28;
 	const uint32_t offsets[] = {
-		0x04, 0x14, 0x1204, 0x1190, 0x11f0, 0x1200,
+		0x04, 0x14, 0x1204, 0x1190, 0x11f0,
+		/* MTKAIF TX/RX format registers Android programs at boot. */
+		0x1194, 0x1198, 0x119c, 0x11a0, 0x11f4, 0x11f8, 0x11fc, 0x1200,
 		0x0bd4, 0x0bec, 0x0bf0, 0x0bf4, 0x0bf8, 0x0bfc, 0x0bd0,
 		0x2500, 0x2520, 0x4f10, 0x4f14, 0x4f20, 0x4f24,
 	};
 	const uint32_t values[] = {
-		0, 3, 0xb8, 0x00010000, 0x00010000, 0x06303100,
+		0, 3, 0xb8, 0x00010000, 0x00010000,
+		0x00707063, 0x730, 0x34330, 0x06300000, 0x00707063, 0x730, 0x34330, 0x06303100,
 		0x7fff0412, 0, 0x3fb8, 0x3fb80000, 0x3fb80000, 0xc048, 0x60400,
 		1u << 16, 1u << 17, 0, base, 0, base + size - 1,
 	};
@@ -165,6 +199,8 @@ au_mic_probe(void)
 		{ 0x23c8, 0xc0, 0x80 }, { 0x238e, 0x02, 0x02 },
 	};
 	uint8_t generator_saved[sizeof(generator) / sizeof(generator[0])];
+	uint32_t sgen_saved[2] = {0, 0};
+	bool sgen_touched = false, afe_tone_activity = false;
 	unsigned generator_applied = 0;
 	uint32_t old[sizeof(offsets) / sizeof(offsets[0])];
 	uint8_t saved[sizeof(codec) / sizeof(codec[0])];
@@ -215,6 +251,11 @@ au_mic_probe(void)
 	__asm__ volatile("dsb oshst" ::: "memory");
 	for (unsigned i = 0; i < 2; i++)
 		au_wr(au_gpio, gpio_offsets[i], (gpio_saved[i] & ~gpio_mask[i]) | gpio_mode[i]);
+	printf("LAPIS MIC RX: ios 0x1194=%#x 0x1198=%#x 0x119c=%#x 0x11a0=%#x "
+	    "0x11f4=%#x 0x11f8=%#x 0x11fc=%#x 0x1200=%#x\n",
+	    au_rd(au_afe, 0x1194), au_rd(au_afe, 0x1198), au_rd(au_afe, 0x119c),
+	    au_rd(au_afe, 0x11a0), au_rd(au_afe, 0x11f4), au_rd(au_afe, 0x11f8),
+	    au_rd(au_afe, 0x11fc), au_rd(au_afe, 0x1200));
 	for (unsigned i = 0; i < sizeof(offsets) / sizeof(offsets[0]); i++) {
 		old[i] = au_rd(au_afe, offsets[i]);
 		mmio_applied++;
@@ -273,6 +314,7 @@ au_mic_probe(void)
 		printf("LAPIS MIC: VUL9 enable did not latch\n");
 		goto stop;
 	}
+	au_mic_diff();
 	mic_activity = au_mic_measure(ring, base, size, "analog", 200);
 	for (unsigned i = 0; i < sizeof(generator) / sizeof(generator[0]); i++) {
 		if (!au_mic_apply(&generator[i], &generator_saved[i], &generator_applied))
@@ -281,7 +323,31 @@ au_mic_probe(void)
 	/* Let the live VUL9 ring wrap before sampling the new source. */
 	au_sleep_ms(60);
 	tone_activity = au_mic_measure(ring, base, size, "codec-tone", 100);
+	/* Restore the codec source, then replace the UL0 interconnect inputs
+	 * I16/I17 with the AFE sine generator (vendor "In" mode I16I17, 48 kHz).
+	 * Signal here and silence above places the fault before the interconnect. */
+	while (generator_applied) {
+		unsigned i = --generator_applied;
+		uint8_t ignored;
+		if (lapis_pmif_shared_update(5, generator[i].reg, generator[i].mask,
+		    generator_saved[i], &ignored) != LAPIS_PMIF_OK)
+			restored = false;
+	}
+	sgen_saved[0] = au_rd(au_afe, 0x20);
+	sgen_saved[1] = au_rd(au_afe, 0x24);
+	sgen_touched = true;
+	au_wr(au_afe, 0x24, (sgen_saved[1] & ~((7u << 20) | (0x1fu << 12) | (1u << 8) | 0xffu)) |
+	    (10u << 12) | 8u);
+	au_wr(au_afe, 0x20, 0x04ac2ac1);
+	au_sleep_ms(60);
+	afe_tone_activity = au_mic_measure(ring, base, size, "afe-tone", 100);
 stop:
+	if (sgen_touched) {
+		au_wr(au_afe, 0x20, sgen_saved[0]);
+		au_wr(au_afe, 0x24, sgen_saved[1]);
+		if (au_rd(au_afe, 0x20) != sgen_saved[0] || au_rd(au_afe, 0x24) != sgen_saved[1])
+			restored = false;
+	}
 	if (dma_started) {
 		au_wr(au_afe, 0x4f30, control);
 		dma_started = (au_rd(au_afe, 0x4f30) & on) != 0;
@@ -318,7 +384,9 @@ stop:
 		uint32_t current = au_rd(au_gpio, gpio_offsets[i]);
 		au_wr(au_gpio, gpio_offsets[i], (current & ~gpio_mask[i]) | (gpio_saved[i] & gpio_mask[i]));
 	}
-	printf("LAPIS MIC: analog_activity=%u codec_tone_activity=%u restored=%u dma_stopped=%u\n",
-	    (unsigned)mic_activity, (unsigned)tone_activity, (unsigned)restored, (unsigned)!dma_started);
+	printf("LAPIS MIC: analog_activity=%u codec_tone_activity=%u afe_tone_activity=%u "
+	    "restored=%u dma_stopped=%u\n",
+	    (unsigned)mic_activity, (unsigned)tone_activity, (unsigned)afe_tone_activity,
+	    (unsigned)restored, (unsigned)!dma_started);
 	return restored && !dma_started;
 }
