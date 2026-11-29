@@ -166,3 +166,17 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
   QEMU could not test the watcher (with `--smp 2` QEMU's PSCI conduit is not the `smc` the shim
   uses, so cpu1 stayed off); on the phone the shim's `smc` CPU_ON is proven (tcpu).
   Next: build k2 with this shim and flash it.
+- **2026-11-29, the kernel runs on the phone (k7).** k1–k6 ended on a black screen.
+  - The cause of the black screen is still open: mapping the framebuffer Normal-NC (k5,
+    `device/xnu27-patches/apply.py` edit 1) did not bring the text back. Watchers on cpu1/cpu4
+    never drew, even though PSCI CPU_ON returned 0.
+  - k7 adds `lapis_line_mark` (apply.py edit 2): `vcputc_options` counts every line the video
+    console is given and draws one square per line in the lower third (green, every 10th red,
+    every 50th yellow).
+  - In QEMU the run ends at **150** squares: 140 ktriage, 141 mbinit, 142 aio, 143–144 dlil_init,
+    145 ifnet_attach lo0, 146 fsw, 147 MiniIOMobileFramebuffer display 1242x2688 on 1280x2772,
+    148 panel scan, 149 "Waiting on … IOMedia", 150 "GenericARMPE: all started".
+  - **On the phone: 2 yellow, 12 red, no third yellow: 140–149 lines.** So xnu-12377 boots on
+    lapis through VM, IOKit, NVRAM, AMFI/Sandbox stand-ins and BSD init, to within ten lines of
+    the root wait. Its text is drawn somewhere we do not see, while plain stores to the same
+    mapping show.
