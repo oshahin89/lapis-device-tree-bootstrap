@@ -180,3 +180,15 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
     lapis through VM, IOKit, NVRAM, AMFI/Sandbox stand-ins and BSD init, to within ten lines of
     the root wait. Its text is drawn somewhere we do not see, while plain stores to the same
     mapping show.
+- **2026-11-29, timers fixed (k9): the kernel runs normally on the phone.**
+  - k8 added a 2 s `lapis tick` thread_call (apply.py edit 3). The squares stayed at 149, so timer
+    interrupts were dead on the phone while QEMU ticked.
+  - Cause: hakios's GICv3 setup (`arch/arm64/kernel/gic_v3_irq.c`) ends interrupts with
+    `ICC_EOIR1_EL1` alone but never sets `ICC_CTLR_EL1.EOImode`. LK/GenieZone leave it at 1, so the
+    first timer interrupt was never deactivated and none followed; QEMU resets it to 0.
+  - apply.py edit 4 clears EOImode, as Apple's `pe_fiq.c`, the iOS 16 SWEET port and Linux do. It
+    also writes `GICD_CTLR` ARE_NS | EnableGrp1A | EnableGrp1, as Linux does.
+  - k9 on the phone: the squares keep growing past 150.
+  - Still open: the kernel's console text does not show on the panel, though plain stores through the
+    same mapping do.
+  - Next: a root for iOS 27.2.1 (RAM disk first, as hakios did, then UFS).
