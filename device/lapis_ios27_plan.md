@@ -211,3 +211,28 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
     shim describes: controller `0x112b0000`, a DMA area, the shim's UTRL; `ufshc_set_luns`,
     `ufshc_switch_in`, `ufshc_read`), exposing `iosroot` read only for hakios APFS as the root
     (`flashboot.apfs` as md0, `root_apfs=`).
+- **2026-11-29 evening, ready for the first UFS boot (the user is away; nothing touched the phone).**
+  - Seen on the phone with k10: the console text now shows on the panel ("still waiting for root"),
+    once the extra RAM outside the window was mapped Normal non-cacheable.
+  - `apply.py` 6: the console goes to the **sweetlog** area at the end of iosroot (the iOS 16
+    SWEETLOG format, its last 1025 blocks). ufshc's whitelist allows only WRITE(10) to LUN 2 inside
+    that area. Read from Android as before:
+    `dd if=/dev/block/sdc92 bs=4096 skip=4193279 count=1025` and
+    `reference/xnu-topaz-baseline/tools/sweet-log.py`.
+  - The system image `~/ios27/system27-prune.apfs` (4.47 GB, sha in the write log) holds the
+    shared cache, the jobs and our libraries, so no cryptexes are needed on the flash (`init.c`:
+    "a system image of ours ... only becomes the root").
+  - `tools/ios-sweet/mkpayload.py --ramdisk1`: md0 = `flashboot.apfs` (the boot volume, stage0),
+    md1 = `root26-darwin.apfs` (the small `/hakios` image), as hakios's loader hands them over.
+  - `tools/lapis_dual_image.sh` takes `LAPIS_NO_GPUFW=1` (the two RAM disks pass the Mali firmware's
+    fixed offset; the new kernel does not use it yet).
+  - **k12** = `artifacts/.xnu27-k12/k12.img`, sha256 `bceb6cba…`. Command line in
+    `artifacts/.xnu27-k12/cmdline.txt`: `lapis_ufs=1 rd=md0 root_apfs=ufs_iosroot`, every driver off,
+    `cpus=1`.
+- **Tomorrow, with the user:**
+  1. `tools/lapis27_write_root.sh`: copy the image onto the phone (`/data/local/tmp`), check its sha
+     there, dd it into iosroot, read back and compare.
+  2. Flash k12, boot it with Vol-up, return to Android, and read the sweetlog.
+  3. The first boot is expected to stop at corecrypto's FIPS self test: take `In variable` and
+     `MAC generated` from the log, run `fips26.py ~/ios27/dyld-strip STORED COMPUTED`, rebuild the
+     image, and write it again.
