@@ -47,7 +47,7 @@ jobs:
 
       - name: Host tools
         run: |
-          brew install gawk llvm lld python@3.12 xz coreutils
+          brew install gawk llvm lld python@3.12 xz coreutils autoconf automake libtool bison flex m4 openssl@3
           echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
           echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
           xcodebuild -version
