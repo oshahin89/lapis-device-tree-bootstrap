@@ -1,0 +1,89 @@
+# Lapis iOS 27 track: plan (started 2026-11-29)
+
+The iOS 16 state is frozen at git tag `ios16-final` (iPhone X iOS 16.7.16 userland,
+xnu-8796 on the ios-sweet → topaz base, working speaker audio, mic probe v10 on
+`boot_b`). Nothing there is removed. The iOS 27 work is a new kernel base next to it.
+
+## Why iOS 16 stopped being the ceiling
+
+- iOS 17 and later support only arm64e devices, which use pointer authentication.
+  iOS 27 runs on the iPhone 11 and newer. Lapis has Cortex-A78/A55 cores (ARMv8.2),
+  and ARMv8.2 has no PAC.
+- [hakios-xnu-kernel](https://github.com/oosexgang/hakios-xnu-kernel) solved this. On
+  2026-10-31 it booted Darwin 26.6.2 to the home screen, and later Darwin 27.2 (24B119,
+  iPhone12,1 files), on a Snapdragon 780G with the same no-PAC cores, from RAM and drawn in
+  software:
+  - the kernel is `xnu-12377.121.6`, Apple's newest public source (Darwin 26). They run
+    the Darwin 27 user space on it;
+  - `arch/arm64/tools/pacstrip.c` rewrites the PAC instructions of the dyld shared cache and
+    Mach-Os to plain arm64, then recomputes the page hashes of each CodeDirectory;
+  - `darwin/tools/fips26.py` stores the HMAC of the rewritten corecrypto in place of Apple's;
+  - the overlay's `osfmk/arm64/a64emu.c` emulates what is left, and `kern_machdep.c` runs
+    arm64e processes as arm64.
+- Licences: the kernel overlay and patches are APSL-2.0, and the tools and docs are MIT
+  (`NOTICE.md`). We can use them with attribution, unlike ios-sweet/topaz, which have no
+  licence.
+- Their MediaTek repository (`xnu-kernel-mtk-helio`, MT6768) is still on xnu-8796 and
+  iOS 16.5. Only the Qualcomm line runs Darwin 26/27.
+
+Reference clones (gitignored): `reference/hakios-xnu-kernel`,
+`reference/xnu-kernel-mtk-helio`.
+
+## Userland: iOS 27.2.1 (24B156), iPhone12,3 / iPhone12,5
+
+The user downloaded `iPhone12,3,iPhone12,5_27.2.1_24B156_Restore.ipsw` (11.2 GB,
+`~/Downloads`). That is the iPhone 11 Pro and 11 Pro Max on A13, the same chip family as
+the iPhone12,1 files hakios boots. The 11 Pro Max panel (1242×2688 OLED) is closer to the
+lapis panel than the iPhone 11's. The two big dmgs are `.dmg.aea`, Apple Encrypted Archive.
+`darwin/tools/aea.py` and `ipsw` handle them, but the keys have to be fetched.
+
+## What is not published, and what we already have instead
+
+| hakios piece | Status | Lapis replacement |
+| --- | --- | --- |
+| Resident loader for Renoir, payload tool | not published (`darwin-renoir`) | our LK → dual image → shim → `mkpayload` path (`tools/lapis_dual_image.sh`) |
+| User-space root tree | not published | our root tooling (`tools/ios-sweet/mkiosroot.sh`, `sweet-root-tweaks.py`, `tools/lapis_iosroot_tweak.sh`), redone for 27 |
+| UEFI / Mu-Silicium | Qualcomm only | not needed: LK starts our shim |
+| Qualcomm drivers (SPMI keys, GENI SPI, MDSS, ADSP) | n/a on MTK | our MTK drivers (below) |
+
+Boot protocol: their kernel keeps the 608-byte pre-12377 `boot_args` layout
+(`arch/arm64/boot/src/xnu.h`). That is the layout our shim already writes for xnu-8796.
+The kernel also wants `/chosen/darwin-board` (the board row), a 64-byte entropy seed and,
+optionally, the return-to-loader hook. These go into `tools/lapis_mkadt.py` and the shim.
+The ADT is built from the iPhone12,5 `DeviceTree.bin` (their `mkidentity.py` is the model).
+
+## Drivers to carry over (iOS 16 → hakios driver framework)
+
+| Function | Lapis today | Target in hakios |
+| --- | --- | --- |
+| Framebuffer | LK framebuffer | `MiniIOMobileFramebuffer` with the board `fb-base` |
+| Root storage | shim `ufsinit.c` + XNU `sweet_ufs` (MTK MPHY) | their APFS (`fs/apfs`) over our UFS driver |
+| Touch | NT38771 over SPI3, `0x2B400`, 108-byte big-endian reports | `drivers/board/input.c` client |
+| Keys | MT6363 over PMIF (shared SWINF 2, mutex) | `buttons.c` backend |
+| Backlight | DCS 0x51 over DSI0 VM_CMD | `backlight.c` (`type = "dcs"` is MDSS-specific; add MTK DSI) |
+| Speaker | AFE DL0 → I2S4 → TFA9865, HAL plug-in | `audio.c` and `components/` sound plug-in |
+| Haptics | AW86927 on I2C2 (8-bit DATA_PORT stores) | `haptic.c` |
+| CPUs | PSCI; big cores slow after LK (`cpus=4`) | `cpufreq` off at first, `cpus=1` then 4 |
+| Mic | v10 probe: AFE tone OK, codec path silent | after the base works |
+
+## Order of work
+
+1. **Toolchain (this PC).** Install `gawk bison flex m4 autoconf automake libssl-dev
+   zlib1g-dev` (needs sudo). LLVM 21 is already here with `ld64.lld` and
+   `llvm-libtool-darwin`. Fetch the `iPhoneOS16.5.sdk` headers (theos/sdks sparse clone,
+   about 233 MB). Build their kernel unchanged for `qemu-virt` and boot it in QEMU
+   (`tools/qemu-kernel.sh`), which proves the toolchain without the phone. A macOS CI job,
+   like `xnu-lapis.yml`, is the fallback.
+2. **IPSW.** Decrypt and unpack 27.2.1 (`darwin/tools/unpack.sh`, `aea.py`), then run
+   `pacstrip cache` over the dyld cache, `fips26.py`, and an a64 census of what is left.
+3. **Lapis board package.** Write `board.dts` / `soc.dtsi` for MT6878 from the live FDT
+   (`/sys/firmware/fdt`): GICv3, cores and MPIDR, PSCI, framebuffer, I/O window.
+4. **First phone boot.** Kernel only, `cpus=1`, every feature off, through our shim from
+   `boot_b` (dual image, Android stays the default). Goal: the kernel log reaches the board
+   row and the framebuffer.
+5. **Userland from RAM**, as hakios did, then from a UFS partition through our UFS driver
+   (RAM size and budget per `Documentation/ram-budget.md`).
+6. **Drivers** in the order touch, keys, backlight, speaker, haptics, then mic and GPU.
+
+Each phone flash still needs the user's OK, Android stays the default boot, and
+`device/hyperos4_readback/boot.img` remains the recovery image.
