@@ -278,7 +278,10 @@ lapis_tick(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 	static unsigned int n;
 	uint64_t deadline;
 
+	extern void lapis_band_redraw(void);
+
 	printf("lapis tick %u\\n", ++n);
+	lapis_band_redraw();
 	clock_interval_to_deadline(2, NSEC_PER_SEC, &deadline);
 	thread_call_enter_delayed(lapis_tick_call, deadline);
 }
@@ -328,11 +331,17 @@ lapis_line_mark(unsigned int lines)
 }
 
 /* lapis: a status band n (0..7) across the screen, 60 rows high, from row 200 + 90 n: readable without text */
+static uint32_t lapis_band_color[8];
 void lapis_band(unsigned int n, uint32_t color);
+void lapis_band_redraw(void);
 void
 lapis_band(unsigned int n, uint32_t color)
 {
-	if (vinfo.v_baseaddr == 0 || vinfo.v_depth < 32 || n > 7) {
+	if (n > 7) {
+		return;
+	}
+	lapis_band_color[n] = color;    /* kept: the tick paints them again over the scrolling text */
+	if (vinfo.v_baseaddr == 0 || vinfo.v_depth < 32) {
 		return;
 	}
 	unsigned int stride = vinfo.v_rowbytes / 4, y0 = 200 + 90 * n;
@@ -340,6 +349,16 @@ lapis_band(unsigned int n, uint32_t color)
 		volatile uint32_t *row = (volatile uint32_t *)vinfo.v_baseaddr + y * stride;
 		for (unsigned int x = 0; x < vinfo.v_width; x++) {
 			row[x] = color;
+		}
+	}
+}
+
+void
+lapis_band_redraw(void)
+{
+	for (unsigned int n = 0; n < 8; n++) {
+		if (lapis_band_color[n] != 0) {
+			lapis_band(n, lapis_band_color[n]);
 		}
 	}
 }
