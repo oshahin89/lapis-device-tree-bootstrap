@@ -324,7 +324,7 @@ int64_t xw_watch(void)
 		return -1;	/* not a hakios kernel (the iOS 16 ones): leave cpu1 alone */
 	}
 	register uint64_t x0 __asm__("x0") = 0xc4000003ULL;	/* PSCI CPU_ON */
-	register uint64_t x1 __asm__("x1") = 0x100;		/* cpu1 */
+	register uint64_t x1 __asm__("x1") = 0x400;		/* cpu4, a big core: the one tcpu woke on lapis */
 	register uint64_t x2 __asm__("x2") = (uint64_t)(uintptr_t)sec_entry;
 	register uint64_t x3 __asm__("x3") = (uint64_t)(uintptr_t)(watch_stack + sizeof(watch_stack));
 	__asm__ volatile("smc #0" : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3) : :
