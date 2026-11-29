@@ -47,7 +47,8 @@ jobs:
 
       - name: Host tools
         run: |
-          brew install gawk llvm python@3.12 xz coreutils
+          brew install gawk llvm lld python@3.12 xz coreutils
+          echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
           echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-path
