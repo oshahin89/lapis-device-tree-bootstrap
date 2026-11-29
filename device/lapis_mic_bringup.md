@@ -384,3 +384,23 @@ It clears the gate when the bit is set and sets it again after every other
 register has been restored. It also prints two samples of the MT6369
 MTKAIF and pad monitors (`0x2390/91`, `0x23b0..0x23bb`, `0x23d4..0x23d6`,
 `0x23da`) while UL SGEN is still selected.
+
+The v9 run (`captures/lapis_mic_v9_2026-11-29.txt`) showed that the audio_h
+gate was already open under iOS: `CFG12=0x203000d`, power-down 0, select 3
+(APLL2). The analog and codec-tone phases were still silent, and the AFE
+tone again reached VUL9. All 17 MT6369 MTKAIF/pad monitor registers read
+zero, and `AFE_CG_EN_MON` read `0x35`.
+
+The vendor clock driver uses the 26 MHz parent for audio_h except while an
+APLL-based DAI is active: `mt6878_set_audio_h_parent` selects APLL1/APLL2
+for I2S and switches back to `CLK_CLK26M`. Android's capture trace never
+changes the select, so capture-only runs at 26 MHz. Our speaker setup
+inherited APLL2.
+
+v10 moves audio_h to the 26 MHz parent for the whole probe: `CLK_CFG_12_CLR`
+`0x30000`, then `CLK_CFG_UPDATE1` bit 19. It restores the previous select at
+the end. A fourth `ul-tone` phase enables the UL0 source's internal sine
+(`AFE_ADDA_UL0_SRC_CON2` DAC_EN with amplitude 6, frequency divider 1,
+sine mode 3; the mode encoding is unconfirmed) and then restores the register:
+- ul-tone silent: UL0 itself is not producing data.
+- ul-tone carries signal: the break is in the MTKAIF receiver or the link.

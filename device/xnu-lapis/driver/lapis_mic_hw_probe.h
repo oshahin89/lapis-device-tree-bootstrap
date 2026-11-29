@@ -207,6 +207,12 @@ au_mic_probe(void)
 	/* TOPCKGEN CLK_CFG_12 bit 23 gates top_audio_h_sel; Android clears it
 	 * (CLR register 0xd8) for capture and sets it again (0xd4) afterwards. */
 	bool audio_h_ungated = false;
+	/* Android runs capture-only with audio_h on its 26 MHz parent (sel 0);
+	 * our speaker setup leaves it on APLL2 (sel 3). */
+	unsigned audio_h_sel = 0;
+	bool audio_h_moved = false, ul_tone_activity = false;
+	uint32_t ul_con2_saved = 0;
+	bool ul_con2_touched = false;
 	unsigned generator_applied = 0;
 	uint32_t old[sizeof(offsets) / sizeof(offsets[0])];
 	uint8_t saved[sizeof(codec) / sizeof(codec[0])];
@@ -267,6 +273,14 @@ au_mic_probe(void)
 			au_sleep_ms(1);
 			audio_h_ungated = true;
 			printf("LAPIS MIC CLK: audio_h ungated, CFG12=%#x\n", au_rd(au_topck, 0xd0));
+		}
+		audio_h_sel = (cfg12 >> 16) & 3;
+		if (audio_h_sel) {
+			au_wr(au_topck, 0xd8, 3u << 16);      /* CLK_CFG_12_CLR: sel = 26 MHz */
+			au_wr(au_topck, 0x8, 1u << 19);       /* CLK_CFG_UPDATE1: audio_h */
+			au_sleep_ms(1);
+			audio_h_moved = true;
+			printf("LAPIS MIC CLK: audio_h parent 26M, CFG12=%#x\n", au_rd(au_topck, 0xd0));
 		}
 	}
 	printf("LAPIS MIC RX: ios 0x1194=%#x 0x1198=%#x 0x119c=%#x 0x11a0=%#x "
@@ -374,7 +388,22 @@ au_mic_probe(void)
 	au_wr(au_afe, 0x20, 0x04ac2ac1);
 	au_sleep_ms(60);
 	afe_tone_activity = au_mic_measure(ring, base, size, "afe-tone", 100);
+	au_wr(au_afe, 0x20, sgen_saved[0]);
+	au_wr(au_afe, 0x24, sgen_saved[1]);
+	sgen_touched = false;
+	/* UL0 source internal sine (AFE_ADDA_UL0_SRC_CON2): DAC_EN, no mute,
+	 * amplitude 6, frequency divider 1, sine mode 3 (UL voice mode 48 kHz). */
+	ul_con2_saved = au_rd(au_afe, 0xbd8);
+	ul_con2_touched = true;
+	au_wr(au_afe, 0xbd8, (1u << 27) | (6u << 21) | (1u << 16) | (3u << 12) |
+	    (6u << 9) | (1u << 4) | 3u);
+	au_sleep_ms(60);
+	ul_tone_activity = au_mic_measure(ring, base, size, "ul-tone", 100);
 stop:
+	if (ul_con2_touched) {
+		au_wr(au_afe, 0xbd8, ul_con2_saved);
+		if (au_rd(au_afe, 0xbd8) != ul_con2_saved) restored = false;
+	}
 	if (sgen_touched) {
 		au_wr(au_afe, 0x20, sgen_saved[0]);
 		au_wr(au_afe, 0x24, sgen_saved[1]);
@@ -417,10 +446,16 @@ stop:
 		uint32_t current = au_rd(au_gpio, gpio_offsets[i]);
 		au_wr(au_gpio, gpio_offsets[i], (current & ~gpio_mask[i]) | (gpio_saved[i] & gpio_mask[i]));
 	}
+	if (audio_h_moved) {
+		au_wr(au_topck, 0xd4, audio_h_sel << 16);
+		au_wr(au_topck, 0x8, 1u << 19);
+		if (((au_rd(au_topck, 0xd0) >> 16) & 3) != audio_h_sel) restored = false;
+	}
 	if (audio_h_ungated) au_wr(au_topck, 0xd4, 1u << 23);
 	printf("LAPIS MIC: analog_activity=%u codec_tone_activity=%u afe_tone_activity=%u "
-	    "restored=%u dma_stopped=%u\n",
+	    "ul_tone_activity=%u restored=%u dma_stopped=%u\n",
 	    (unsigned)mic_activity, (unsigned)tone_activity, (unsigned)afe_tone_activity,
+	    (unsigned)ul_tone_activity,
 	    (unsigned)restored, (unsigned)!dma_started);
 	return restored && !dma_started;
 }
