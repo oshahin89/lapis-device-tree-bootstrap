@@ -315,6 +315,9 @@ void sec_main(void)
 
 int64_t xw_watch(void)
 {
+#ifdef LAPIS_QEMU
+	return -1;	/* qemu_shim.py: no EL3 to take the PSCI smc */
+#endif
 	if (!live) {
 		if (slot)
 			fill(1900, 2200, RED);
