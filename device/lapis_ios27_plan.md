@@ -103,3 +103,22 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
     the AMFI and Sandbox stand-ins, brings up `MiniIOMobileFramebuffer` and one CPU, and stops
     at "Waiting on … IOMedia … Apple_HFS". That is the expected stop with no root image.
 - Next: step 2 (decrypt and `pacstrip` the 27.2.1 IPSW) and step 3 (the MT6878 board package).
+- **2026-11-29, step 2 done (offline, on this PC).** `tools/lapis27_unpack.sh` (after hakios
+  `unpack.sh`, using `aea.py` instead of `ipsw`) unpacked `iPhone12,3,iPhone12,5_27.2.1_24B156`
+  for board `d431ap` into `~/ios27`: rootfs 16 GB, SystemOS cryptex 7.1 GB, AppOS 22 MB,
+  `DeviceTree.im4p`, `var.skel`. Host needs: `7zip` (26.00), `libssl-dev`, python
+  `cryptography`, `liblzfse1`. AEA keys come from Apple's public fcs-key URL.
+  - The shared cache has 4,759 images and 934.6 M instruction words. `pacstrip census`
+    counted 34,277,001 rewritable PAC instructions: 6.95 M RETAA/B, 8.41 M BLRAA/B,
+    15.76 M PAC/AUT register forms, 2.0 M XPAC, 0.86 M BRAA/B, and the rest. Another 14.3 M
+    hint-space PAC stay as NOPs.
+  - `pacstrip cache ~/ios27/dyld-strip` (1 m 54 s) left 0 rewritable instructions and
+    rebuilt 372,711 page hashes in 80 CodeDirectories.
+  - Left over for the EL0 emulator: 789,705 words. 761,689 are Apple AMX (Accelerate,
+    3D/vision frameworks); the others are 1,130 FJCVTZS (JavaScriptCore), FCMA 25,270,
+    SHA3/SHA512 about 1,420, FHM 180, RCPC2 9, and one LDRAB with no LDR form.
+  - `fips26.py` has only 26.6.2's values ("the stored value is not in this cache"). For
+    27.2.1, read `In variable` and `MAC generated` from the first boot's `cc_fips_test` log and
+    pass them as `fips26.py DIR STORED COMPUTED`, or leave the `fips` boot task out for
+    the first boots.
+- Next: step 3, the MT6878 board package (needs the phone on adb for `/sys/firmware/fdt`).
