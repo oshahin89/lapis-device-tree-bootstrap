@@ -122,3 +122,16 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
     pass them as `fips26.py DIR STORED COMPUTED`, or leave the `fips` boot task out for
     the first boots.
 - Next: step 3, the MT6878 board package (needs the phone on adb for `/sys/firmware/fdt`).
+- **2026-11-29, step 3 done.** The device package is `device/xnu27/lapis/{board.dts,soc.dtsi}`,
+  built from the phone's live tree:
+  - GICv3: distributor `0xc000000`, redistributors `0xc040000`/`0x200000`;
+  - 8 cores, core-shift 8, small cores `0x0f`, PSCI `smc`;
+  - UFS `0x112b0000`, framebuffer `0xfd72f000`, I/O window `0x0c000000`+`0x14000000`;
+  - RAM 11.7 GB (MemTotal); no features yet.
+
+  `tools/boards.py check` passes. CI run 46250056738 built the kernel with
+  `HAKIOS_DEVICES=device/xnu27`, and its board table has 2 boards (lapis, qemu-virt).
+- Next: step 4. Teach `tools/lapis_mkadt.py` and the shim the hakios loader's device tree:
+  `/chosen/darwin-board`, `random-seed`, `/cpus` with `psci-method` and `small-core`, and
+  `/arm-io` with the `arm,gic-v3` node and `redistributor-stride` (`arch/arm64/boot/src/devicetree.c`,
+  `platform.h`). Then a kernel-only boot from `boot_b` with `cpus=1`.
