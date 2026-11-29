@@ -10,7 +10,7 @@ on:
   # working branch that touches this track starts it as well.
   push:
     branches: [codex/lapis-nt38771-ci]
-    paths: ['.github/workflows/lapis-xnu27.yml', 'device/xnu27/**']
+    paths: ['.github/workflows/lapis-xnu27.yml', 'device/xnu27/**', 'device/xnu27-patches/**']
   workflow_dispatch:
     inputs:
       hakios_commit:
@@ -61,6 +61,9 @@ jobs:
           # the lapis device package (device/xnu27/lapis): the kernel's board table gets its row
           export HAKIOS_DEVICES="$GITHUB_WORKSPACE/lapis/device/xnu27"
           python3 tools/boards.py check
+          # the tree, then the lapis edits (device/xnu27-patches): build.sh's update leaves them be
+          kernel/assemble.sh "$GITHUB_WORKSPACE/xnu-12377-hakios"
+          python3 "$GITHUB_WORKSPACE/lapis/device/xnu27-patches/apply.py" "$GITHUB_WORKSPACE/xnu-12377-hakios"
           kernel/build.sh -j"$(sysctl -n hw.ncpu)" 2>&1 | tee ../build.log
           test "${PIPESTATUS[0]}" -eq 0
 
