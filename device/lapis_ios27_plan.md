@@ -192,3 +192,22 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
   - Still open: the kernel's console text does not show on the panel, though plain stores through the
     same mapping do.
   - Next: a root for iOS 27.2.1 (RAM disk first, as hakios did, then UFS).
+- **2026-11-29, root images.** On this PC, with `gawk bison flex m4 autoconf automake
+  libplist-dev`, the iPhoneOS 16.5 SDK (theos/sdks sparse clone, `reference/sdks`) and ldid
+  built from ProcursusTeam/ldid (`reference/ldid`):
+  - a local hakios kernel build gives `xnu-clang`. Its `exporthdrs` step needs `uuid-dev`, which
+    the userland does not need;
+  - `inj26.sh` built 18 arm64e libraries and the HakiosAudio plug-in. 24B156 has no SpringBoard
+    addresses, so those hooks are left alone;
+  - `root26-darwin.sh` built `root26-darwin.apfs`, `flashboot.apfs` and 594 launchd jobs (`~/ios27`).
+    No board firmware;
+  - `mkimage26.py --prune` builds the system image.
+
+  The system image (~3 GB) cannot ride in the 64 MB `boot_b`, so the root will be on UFS: the user
+  agreed to overwrite the iOS 16 root on `iosroot` (`sdc92`, LUN 2, 4 KiB blocks).
+  - hakios's `ufs.c` cannot be used as is: it takes partitions from the UEFI loader's page, and its
+    native mode checks the GPT through the loader's mailbox, which a second core would have to serve.
+  - Plan: a small lapis block driver on hakios's own `ufshc.c` (`ufshc_probe` with an offer the
+    shim describes: controller `0x112b0000`, a DMA area, the shim's UTRL; `ufshc_set_luns`,
+    `ufshc_switch_in`, `ufshc_read`), exposing `iosroot` read only for hakios APFS as the root
+    (`flashboot.apfs` as md0, `root_apfs=`).
