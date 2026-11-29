@@ -232,10 +232,27 @@ static uint32_t read_tail(uint64_t *len_out)
 #define MAGENTA	0xffff00ffU
 #define CYAN	0xff00ffffU
 
+/* a strip at the very bottom blinking green/black twice a second while this core waits: alive, and
+ * the panel still shows the framebuffer */
+static uint64_t blink_next, blink_half;
+static int blink_on;
+
+static void blink(void)
+{
+	uint64_t t = now_ticks();
+	if (t < blink_next)
+		return;
+	blink_next = t + blink_half;
+	blink_on = !blink_on;
+	fill(FB_H - 160, FB_H, blink_on ? GREEN : 0xff000000U);
+}
+
 static void wait_until(uint64_t t)
 {
+	if (!blink_half)
+		blink_half = ticks_per_sec() / 4;
 	while (now_ticks() < t && !stop_watch)
-		;
+		blink();
 }
 
 /*
@@ -291,6 +308,8 @@ void sec_main(void)
 		hex(o, len, 6);
 		line(WATCH_Y0, hdr, YELLOW, 0xff400000U);
 		draw_tail(tail, n, WATCH_Y0 + CH, FB_H * 3 / 4, WHITE, 0xff101010U);
+		/* the kernel's own console, should its frame sit in write-back lines */
+		dc_civac(FB_BASE, (uint64_t)FB_STRIDE * WATCH_Y0);
 	}
 }
 
