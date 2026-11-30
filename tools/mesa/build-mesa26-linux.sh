@@ -7,6 +7,8 @@
 #    ~/.local/opt/llvm-20/usr merged with the debs' usr, .pc prefixes fixed);
 #  - the iOS cross build with that clang 20, the iPhoneOS 16.5 SDK in
 #    reference/sdks and theos' ld64 / install_name_tool / ldid.
+# Linked with -fixup_chains: iOS 27 dyld rejects ld64-609's bind opcodes in an
+# arm64e-marked image ("bad bind opcode 0x00").
 # The output is what CI's lapis-mesa26 artifact holds (signed ad hoc, the test
 # linked against the bbfw-slot path); adapt it for iOS 27 as for the artifact.
 #
@@ -81,9 +83,9 @@ strip = '$THEOS_BIN/strip'
 pkg-config = 'false'
 
 [built-in options]
-c_link_args = ['-fuse-ld=$THEOS_BIN/ld']
-cpp_link_args = ['-fuse-ld=$THEOS_BIN/ld']
-objc_link_args = ['-fuse-ld=$THEOS_BIN/ld']
+c_link_args = ['-fuse-ld=$THEOS_BIN/ld', '-Wl,-fixup_chains']
+cpp_link_args = ['-fuse-ld=$THEOS_BIN/ld', '-Wl,-fixup_chains']
+objc_link_args = ['-fuse-ld=$THEOS_BIN/ld', '-Wl,-fixup_chains']
 
 [host_machine]
 system = 'darwin'
@@ -109,7 +111,7 @@ fi
 rm -rf out && mkdir -p out
 LIB=build/src/gallium/targets/lapis/liblapis_gallium.dylib
 cp "$LIB" out/
-$LLVM_BIN/clang -target arm64-apple-ios16.0 -isysroot "$SDK" -fuse-ld=$THEOS_BIN/ld -O2 -Wall \
+$LLVM_BIN/clang -target arm64-apple-ios16.0 -isysroot "$SDK" -fuse-ld=$THEOS_BIN/ld -Wl,-fixup_chains -O2 -Wall \
 	-o out/lapis_galliumtest "$ROOT/tools/lapis_galliumtest/lapis_galliumtest.c" \
 	"$LIB" -framework IOKit -framework CoreFoundation
 "$THEOS_BIN/install_name_tool" -change @rpath/liblapis_gallium.dylib \

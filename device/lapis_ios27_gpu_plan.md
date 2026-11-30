@@ -100,3 +100,7 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   (-fuse-ld in link args only: in the compile flags it fails meson's probes). `tools/mesa/lapis27_mesa_adapt.sh`
   repoints, marks arm64e, signs and installs it into root26-darwin-tree. k47 = k45L kernel + the local Mesa (with the
   k47 trace patch) -- also the first boot test of a locally built Mesa.
+- k47 on the phone: the locally built test died at launch, `dyld[45]: bad bind opcode 0x00` -- theos' ld64-609 wrote
+  LC_DYLD_INFO_ONLY binds, and iOS 27's dyld does not take them in a header marked arm64e (CI's Xcode ld writes chained
+  fixups). build-mesa26-linux.sh now links with `-Wl,-fixup_chains` (both files LC_DYLD_CHAINED_FIXUPS); its next boot
+  test is k48. k47b = k47 with CI's Mesa (run 46488471157) for the trace.
