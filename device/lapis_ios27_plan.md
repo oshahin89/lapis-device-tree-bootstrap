@@ -372,3 +372,8 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
   effects (d22_speaker_general) in audiomxd; Latency and SafetyOffset are 0. No a64emu emulation logged.
   The user also saw SpringBoard/backboardd crash when swiping Settings away (the same push_surface assertion).
   k34: `ustacks=audiomxd ustacks_tname=IOThread ustacks_at=100 ustacks_ms=1000 ustacks_count=120`.
+- k34 (ustacks on audiomxd, thread name IOThread matched none): one long playback, `88.74 s written at 33266
+  frames a second` (0.693). A fixed ratio over 90 s, not load. 10.67 ms (512 frames) / (10.67 + 4.73) = 0.693, and
+  k33's sleep(2) ran 5.1 ms over: suspect every timed wake-up ~5 ms late. ARM coalescing caps at 1 ms (0 for RT),
+  but tcoal's idle_entry_timer_processing_hdeadline_threshold is 5 ms. k35: tbprobe measures 200 mach_wait_until
+  10 ms waits, ordinary and time-constraint.
