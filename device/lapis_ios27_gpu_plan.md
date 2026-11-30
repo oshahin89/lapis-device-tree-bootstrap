@@ -66,3 +66,8 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   unbound address: wait -2, group fatal 1`) stays in its group and `new group 1 after the fault: 10/10 ran`; `the GPU
   is there for programs (panthor requests)`; checks to 120 s fine (the one fault is the test's). Boot to the screen
   unchanged (~45 s, lapis tick 20, as k38..k42).
+- G2 first try, k44 (build27 kernel): no Mesa rebuild -- the last iOS 16 build (lapis-mesa26 run 45821783209,
+  Mesa 26.3.1 gallium panfrost, liblapis_gallium.dylib + lapis_galliumtest) repointed to /hakios/lib with theos'
+  install_name_tool, its header marked arm64e as hakios does for ld64.lld output, signed ad hoc, in
+  root26-darwin-tree (lib/, bin/) and run from rc.jobs. mkapfs -z keeps the small image at 4.7 MB; Android moves to
+  0x1e00000. The test logs through LapisGPU request 0x7f into the kernel's log.
