@@ -290,3 +290,12 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
   battery view, Siri's orb.
 - The log ended at the lock screen because SpringBoard turns the video console off (disableConsoleOutput)
   and the ring was fed from vcputc_options. Now fed from console_write / console_write_unbuffered (k19).
+
+### 2026-11-30: k19 -- five minutes at the lock screen, logged
+
+- The ring fed from console_write keeps going after SpringBoard: 280 KB, 150 flushes, `lapis tick 148`.
+- No crash, no kill, no jetsam in five minutes. Memory: about 5.2 GB available, compressor unused.
+- Noise only: lsd's "escape CPU monitor" (1066 lines), bluetoothd restarting with no Bluetooth (19 times).
+- hakios's input layer is up and waits for a driver: `hakios: input: touch screen service ..., buttons ...`.
+  hakios has ft5x06.c, fts.c, goodix.c feeding drivers/board/input.c; lapis needs its NT38771 (SPI3,
+  0x2B400, big-endian 108-byte reports, as on iOS 16) in that place: next.
