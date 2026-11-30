@@ -157,3 +157,14 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   name; 40 command buffers in order; nothing left allocated. The usual 16 background crashes (fileindexerd etc., as
   k46..hm2). Mesa is built here from now on. Next: step 3 -- IOSurface textures (the kernel maps a surface's pages
   into a GPU VM; LapisGPU import) -- and HakiosMetalCA.m built against lapis_hakios_metal.c.
+- G3 step 3 written (hm4), IOSurfaces: LapisGPU request 0x7c (struct lapis_surface, hakios's kHakiosSurface's 40
+  bytes): MiniIOSurfaceCopy, the pixels (s->memory from its second page, round_page(allocSize)) as a buffer of the
+  client -- same handle while open, the surface held until GEM close, 0x7e syncs it through the kernel view
+  (s->kbase + page), the program's mapping cacheable as everyone else's; surfaces around a program's own memory
+  (IOSurfaceAddress: icons) refused for now. lapis-drm: lapis_drm_surface() -> handle + a prime fd (a /dev/null dup)
+  that drmPrimeFDToHandle and lapis_drm_prime_size answer once; every cache sync also syncs the imported surfaces
+  through the kernel. Mesa (patches26/0001, regenerated per file from the tree): panthor_kmod_bo_import on Darwin
+  takes lapis-drm's size and leaves the BO un-IMPORTED (its own syncobj, no dma-buf sync); lapis_target.c's
+  lapis_gpu_tex_from_surface() imports it linear at the surface's offset and row bytes. hakios_metal_texture_new_iosurface
+  over it. Test: a 64x64 BGRA IOSurface filled green by the CPU, read on the GPU side, tri_flat drawn into it, read
+  back through IOSurfaceLock.

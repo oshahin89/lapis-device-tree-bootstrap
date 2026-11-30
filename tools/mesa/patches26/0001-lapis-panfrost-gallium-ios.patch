@@ -108,7 +108,7 @@ diff -ruN a/src/gallium/meson.build b/src/gallium/meson.build
 diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis/lapis_target.c
 --- a/src/gallium/targets/lapis/lapis_target.c
 +++ b/src/gallium/targets/lapis/lapis_target.c
-@@ -0,0 +1,1808 @@
+@@ -0,0 +1,1895 @@
 +/*
 + * Copyright 2026 the lapis port authors
 + * SPDX-License-Identifier: MIT
@@ -1087,6 +1087,93 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +   free(tex);
 +}
 +
++/*
++ * IOSurface SURFACE_ID's pixels as a 2D texture, the GPU drawing into and sampling the surface's own memory (step 3 of
++ * hakios_metal.h on the Mali): LapisGPU makes a buffer of the surface (0x7c), lapis-drm hands it to panfrost as a prime
++ * fd, and panfrost imports it as a linear image at the surface's offset and row bytes. WIDTH and HEIGHT 0: the
++ * surface's. INFO gets LapisGPU's description (struct lapis_surface: id, handle, size (2 words), offset, row bytes,
++ * width, height, FourCC, planes). NULL with the reason in ERROR.
++ */
++#include "frontend/winsys_handle.h"
++#include "drm-uapi/drm_fourcc.h"
++#include <fcntl.h>
++#include <unistd.h>
++extern int lapis_drm_surface(uint32_t surface_id, uint32_t out[10], int *fd);
++PUBLIC struct lapis_gpu_tex *lapis_gpu_tex_from_surface(struct lapis_gpu *gpu, uint32_t surface_id, unsigned format,
++                                                        unsigned width, unsigned height, uint32_t info[10],
++                                                        char *error, size_t error_size);
++
++PUBLIC struct lapis_gpu_tex *
++lapis_gpu_tex_from_surface(struct lapis_gpu *gpu, uint32_t surface_id, unsigned format, unsigned width,
++                           unsigned height, uint32_t info[10], char *error, size_t error_size)
++{
++   unsigned bpp;
++   enum pipe_format pf = mtl_format(format, &bpp);
++   if (!gpu || pf == PIPE_FORMAT_NONE) {
++      snprintf(error, error_size, "pixel format %u is not served over an IOSurface", format);
++      return NULL;
++   }
++   uint32_t r[10];
++   int fd = -1;
++   int e = lapis_drm_surface(surface_id, r, &fd);
++   if (e) {
++      snprintf(error, error_size, "IOSurface %u: LapisGPU gave no buffer for it: %s", surface_id,
++               e == ENOENT || e == EINVAL ? "no such surface" : e == ENOSYS ? "a surface around a program's own memory" :
++               strerror(e));
++      return NULL;
++   }
++   if (info)
++      memcpy(info, r, sizeof(r));
++   unsigned sw = r[6], sh = r[7], pitch = r[5], offset = r[4];
++   if (!width)
++      width = sw;
++   if (!height)
++      height = sh;
++   if (!width || !height || width > sw || height > sh || (uint64_t)width * bpp > pitch ||
++       (uint64_t)offset + (uint64_t)pitch * (height - 1) + (uint64_t)width * bpp > ((uint64_t)r[3] << 32 | r[2])) {
++      snprintf(error, error_size, "IOSurface %u (%ux%u, %u a row): a %ux%u texture of %u-byte pixels does not fit", surface_id,
++               sw, sh, pitch, width, height, bpp);
++      close(fd);
++      return NULL;
++   }
++   unsigned bind = PIPE_BIND_SAMPLER_VIEW;
++   if (gpu->screen->is_format_supported(gpu->screen, pf, PIPE_TEXTURE_2D, 0, 0, PIPE_BIND_RENDER_TARGET))
++      bind |= PIPE_BIND_RENDER_TARGET;
++   struct pipe_resource templ = {
++      .target = PIPE_TEXTURE_2D,
++      .format = pf,
++      .width0 = width,
++      .height0 = (uint16_t)height,
++      .depth0 = 1,
++      .array_size = 1,
++      .bind = bind,
++      .usage = PIPE_USAGE_DEFAULT,
++   };
++   struct winsys_handle wh;
++   memset(&wh, 0, sizeof(wh));
++   wh.type = WINSYS_HANDLE_TYPE_FD;
++   wh.handle = (unsigned)fd;
++   wh.stride = pitch;
++   wh.offset = offset;
++   wh.modifier = DRM_FORMAT_MOD_LINEAR;
++   wh.format = pf;
++   pthread_mutex_lock(&gpu->lock);
++   struct pipe_resource *res = gpu->screen->resource_from_handle(gpu->screen, &templ, &wh, PIPE_HANDLE_USAGE_FRAMEBUFFER_WRITE);
++   pthread_mutex_unlock(&gpu->lock);
++   close(fd);
++   if (!res) {
++      snprintf(error, error_size, "IOSurface %u: panfrost refused it as a %ux%u linear image, %u a row at offset %u",
++               surface_id, width, height, pitch, offset);
++      return NULL;
++   }
++   struct lapis_gpu_tex *t = calloc(1, sizeof(*t));
++   t->res = res;
++   t->width = width;
++   t->height = height;
++   t->bpp = bpp;
++   return t;
++}
++
 +/* the levels below level 0 made from it (blitCommandEncoder generateMipmapsForTexture:) */
 +PUBLIC void lapis_gpu_gen_mipmaps(struct lapis_gpu *gpu, struct lapis_gpu_tex *tex);
 +PUBLIC int lapis_gpu_tex_copy(struct lapis_gpu *gpu, struct lapis_gpu_tex *dst, unsigned dst_level, unsigned dx,
@@ -2017,6 +2104,39 @@ diff -ruN a/src/panfrost/lib/kmod/panthor_kmod.c b/src/panfrost/lib/kmod/panthor
  #include "pan_props.h"
  
  /* Maximum kmod BO label length, including NUL-terminator */
+@@ -536,6 +544,32 @@
+    if (drmPrimeFDToHandle(dev->fd, fd, &handle))
+       return NULL;
+ 
++#ifdef __APPLE__
++   /* lapis: a "dma-buf" is an IOSurface LapisGPU made a buffer of (lapis-drm's lapis_drm_surface): no lseek for its
++    * size, and no dma-buf to sync through -- it keeps its own syncobj like a buffer of ours (not IMPORTED), and
++    * lapis-drm keeps the CPU's caches right around it */
++   {
++      extern uint64_t lapis_drm_prime_size(uint32_t handle);
++      slot = util_sparse_array_get(&dev->handle_to_bo.array, handle);
++      if (!slot)
++         goto err_close_handle;
++      if (*slot) {
++         bo = *slot;
++         p_atomic_inc(&bo->refcnt);
++         return bo;
++      }
++      uint64_t lapis_size = lapis_drm_prime_size(handle);
++      if (!lapis_size)
++         goto err_close_handle;
++      bo = panthor_kmod_bo_import_handle(dev, handle, lapis_size);
++      if (!bo)
++         goto err_close_handle;
++      bo->flags &= ~PAN_KMOD_BO_FLAG_IMPORTED;
++      *slot = bo;
++      return bo;
++   }
++#endif
++
+    slot = util_sparse_array_get(&dev->handle_to_bo.array, handle);
+    if (!slot)
+       goto err_close_handle;
 diff -ruN a/src/util/u_endian.h b/src/util/u_endian.h
 --- a/src/util/u_endian.h
 +++ b/src/util/u_endian.h

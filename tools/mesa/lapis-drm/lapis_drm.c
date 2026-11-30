@@ -19,6 +19,7 @@
  * still on their way, each with its submission) is theirs.
  */
 #include <errno.h>
+#include <fcntl.h>
 #include <mach/mach.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -59,6 +60,7 @@ extern kern_return_t IOConnectUnmapMemory64(io_connect_t connect, uint32_t memor
  * from memory. Slow for big buffers, correct for a start.
  */
 static void sync_all_maps(void);
+static void surface_forget(uint32_t handle);
 
 #define LAPIS_WAIT              0x7d
 #define LAPIS_LOG               0x7f
@@ -700,6 +702,7 @@ drmIoctl(int fd, unsigned long request, void *arg)
 		error = 0;
 	} else if (nr == (DRM_IOCTL_GEM_CLOSE & 0xff)) {
 		unmap_handle(((struct drm_gem_close *)arg)->handle);
+		surface_forget(((struct drm_gem_close *)arg)->handle);
 		error = call(nr, arg, size);
 	} else if (nr == DRM_COMMAND_BASE + DRM_PANTHOR_GROUP_SUBMIT) {
 		error = group_submit(arg, size);
@@ -768,7 +771,6 @@ none(void)
 }
 
 int drmPrimeHandleToFD(int fd, uint32_t handle, uint32_t flags, int *prime_fd) { (void)fd; (void)handle; (void)flags; (void)prime_fd; return none(); }
-int drmPrimeFDToHandle(int fd, int prime_fd, uint32_t *handle) { (void)fd; (void)prime_fd; (void)handle; return none(); }
 int drmSyncobjFDToHandle(int fd, int obj_fd, uint32_t *handle) { (void)fd; (void)obj_fd; (void)handle; return none(); }
 int drmSyncobjHandleToFD(int fd, uint32_t handle, int *obj_fd) { (void)fd; (void)handle; (void)obj_fd; return none(); }
 
@@ -873,6 +875,145 @@ int drmGetNodeTypeFromFd(int fd) { (void)fd; return DRM_NODE_RENDER; }
 static struct { uintptr_t base; size_t size; uint32_t handle; bool live; } maps[MAPS];
 static pthread_mutex_t map_lock = PTHREAD_MUTEX_INITIALIZER;
 
+/*
+ * IOSurfaces imported as buffers (LapisGPU 0x7c): a surface's pages are mapped cacheable by its maker and the display
+ * as well, and Mesa need not map it at all, so each cache sync also has the kernel clean and invalidate every imported
+ * surface (0x7e over its kernel view: the caches are indexed by physical address, so that serves every mapping).
+ * A surface is handed to Mesa as a prime fd: a descriptor of ours (a dup of /dev/null) that drmPrimeFDToHandle and
+ * lapis_drm_prime_size know, once.
+ */
+#define LAPIS_SURFACE           0x7c
+#define LAPIS_SYNC              0x7e
+struct lapis_surface { uint32_t surface, handle; uint64_t size; uint32_t offset, rowBytes, width, height, pixelFormat, planes; };
+struct lapis_sync { uint32_t handle, pad; uint64_t offset, size; };
+#define SURFACES 256
+static uint32_t surface_handles[SURFACES];
+static struct { int fd; uint32_t handle; uint64_t size; } primes[64];
+static pthread_mutex_t surface_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void
+surfaces_sync(void)
+{
+	pthread_mutex_lock(&surface_lock);
+	for (unsigned i = 0; i < SURFACES; i++) {
+		if (surface_handles[i]) {
+			struct lapis_sync sy = { .handle = surface_handles[i] };
+			(void)call(LAPIS_SYNC, &sy, sizeof(sy));
+		}
+	}
+	pthread_mutex_unlock(&surface_lock);
+}
+
+static void
+surface_forget(uint32_t handle)
+{
+	pthread_mutex_lock(&surface_lock);
+	for (unsigned i = 0; i < SURFACES; i++) {
+		if (surface_handles[i] == handle)
+			surface_handles[i] = 0;
+	}
+	pthread_mutex_unlock(&surface_lock);
+}
+
+/* IOSurface SURFACE_ID as a buffer: its geometry into *OUT and a prime fd for Mesa's import into *FD; 0 or an errno */
+__attribute__((visibility("default"))) int lapis_drm_surface(uint32_t surface_id, uint32_t out[10], int *fd);
+int
+lapis_drm_surface(uint32_t surface_id, uint32_t out[10], int *fd)
+{
+	struct lapis_surface r = { .surface = surface_id };
+	int fd0 = lapis_drm_open();
+	if (fd0 < 0)
+		return ENODEV;
+	close(fd0);
+	int e = call(LAPIS_SURFACE, &r, sizeof(r));
+	if (e)
+		return e;
+	memcpy(out, &r, sizeof(r));
+	pthread_mutex_lock(&surface_lock);
+	bool known = false;
+	for (unsigned i = 0; i < SURFACES && !known; i++)
+		known = surface_handles[i] == r.handle;
+	for (unsigned i = 0; i < SURFACES && !known; i++) {
+		if (!surface_handles[i]) {
+			surface_handles[i] = r.handle;
+			known = true;
+		}
+	}
+	int pfd = open("/dev/null", O_RDONLY | O_CLOEXEC);
+	unsigned slot = 64;
+	for (unsigned i = 0; i < 64 && pfd >= 0; i++) {
+		if (primes[i].fd <= 0) {
+			slot = i;
+			break;
+		}
+	}
+	if (pfd >= 0 && slot < 64) {
+		primes[slot].fd = pfd;
+		primes[slot].handle = r.handle;
+		primes[slot].size = r.size;
+	} else if (pfd >= 0) {
+		close(pfd);
+		pfd = -1;
+	}
+	pthread_mutex_unlock(&surface_lock);
+	if (pfd < 0)
+		return EMFILE;
+	*fd = pfd;
+	struct lapis_sync sy = { .handle = r.handle };
+	(void)call(LAPIS_SYNC, &sy, sizeof(sy));    /* (what the CPU wrote into it, out to memory before the GPU reads) */
+	return 0;
+}
+
+/* a prime fd of lapis_drm_surface's: its handle and size, and the fd is forgotten (its owner closes it) */
+static bool
+prime_take(int prime_fd, uint32_t *handle, uint64_t *size)
+{
+	bool found = false;
+	pthread_mutex_lock(&surface_lock);
+	for (unsigned i = 0; i < 64; i++) {
+		if (primes[i].fd > 0 && primes[i].fd == prime_fd) {
+			*handle = primes[i].handle;
+			if (size)
+				*size = primes[i].size;
+			primes[i].fd = 0;
+			found = true;
+			break;
+		}
+	}
+	pthread_mutex_unlock(&surface_lock);
+	return found;
+}
+
+static uint64_t prime_last_size;
+static uint32_t prime_last_handle;
+
+int
+drmPrimeFDToHandle(int fd, int prime_fd, uint32_t *handle)
+{
+	(void)fd;
+	uint64_t size;
+	if (!prime_take(prime_fd, handle, &size)) {
+		errno = EINVAL;
+		return -1;
+	}
+	pthread_mutex_lock(&surface_lock);
+	prime_last_size = size;
+	prime_last_handle = *handle;
+	pthread_mutex_unlock(&surface_lock);
+	return 0;
+}
+
+/* the size of the buffer drmPrimeFDToHandle last gave HANDLE (panthor_kmod_bo_import, in place of lseek on a dma-buf) */
+__attribute__((visibility("default"))) uint64_t lapis_drm_prime_size(uint32_t handle);
+uint64_t
+lapis_drm_prime_size(uint32_t handle)
+{
+	pthread_mutex_lock(&surface_lock);
+	uint64_t size = prime_last_handle == handle ? prime_last_size : 0;
+	pthread_mutex_unlock(&surface_lock);
+	return size;
+}
+
 static void
 sync_all_maps(void)
 {
@@ -894,6 +1035,7 @@ sync_all_maps(void)
 	}
 	__asm__ volatile("dsb sy" ::: "memory");
 	pthread_mutex_unlock(&map_lock);
+	surfaces_sync();
 	spent += now_ns() - t0;
 	calls++;
 	/* what this costs (lapis v49e: 52 ms a clear): the first few, then every 50 */

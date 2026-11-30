@@ -16,6 +16,9 @@
  *               20 40 80 ff) -- its first triangle over the red (the bottom-left half: inside and outside checked),
  *               then both triangles over a Clear to blue with a scissor on the left half
  *   refusal 2   a draw into a pass with a depth attachment: refused by name
+ *   surface     (step 3) a 64x64 BGRA IOSurface filled green by the processor through the surface, wrapped as a
+ *               texture (the GPU's read sees the green), tri_flat's first triangle drawn into it, read back through
+ *               IOSurfaceLock: the colour inside, green outside
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -24,6 +27,9 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+
+#include <CoreFoundation/CoreFoundation.h>
+#include <IOSurface/IOSurfaceRef.h>
 
 #include "hakios-metal/hakios_metal.h"
 #include "fill_id_bc.h"     /* fill_id.bc as fill_id_bc[] (xxd -i) */
@@ -301,6 +307,91 @@ main(int argc, char **argv)
 		hakios_metal_texture_free(rt);
 		hakios_metal_texture_free(a);
 		hakios_metal_texture_free(b);
+	}
+
+	/* IOSurface (step 3) */
+	{
+		const unsigned w = 64, h = 64;
+		int iw = (int)w, ih = (int)h, bpe = 4, bpr = (int)w * 4;
+		unsigned fourcc = 'BGRA';
+		CFNumberRef nw = CFNumberCreate(NULL, kCFNumberIntType, &iw), nh = CFNumberCreate(NULL, kCFNumberIntType, &ih);
+		CFNumberRef nb = CFNumberCreate(NULL, kCFNumberIntType, &bpe), nr = CFNumberCreate(NULL, kCFNumberIntType, &bpr);
+		CFNumberRef nf = CFNumberCreate(NULL, kCFNumberIntType, &fourcc);
+		const void *keys[] = { kIOSurfaceWidth, kIOSurfaceHeight, kIOSurfaceBytesPerElement, kIOSurfaceBytesPerRow,
+			kIOSurfacePixelFormat };
+		const void *vals[] = { nw, nh, nb, nr, nf };
+		CFDictionaryRef props = CFDictionaryCreate(NULL, keys, vals, 5, &kCFTypeDictionaryKeyCallBacks,
+		    &kCFTypeDictionaryValueCallBacks);
+		IOSurfaceRef sf = IOSurfaceCreate(props);
+		CFRelease(props);
+		CFRelease(nw); CFRelease(nh); CFRelease(nb); CFRelease(nr); CFRelease(nf);
+		if (!sf) {
+			SAY("FAIL surface: IOSurfaceCreate gave nothing");
+			failures++;
+		} else {
+			unsigned id = IOSurfaceGetID(sf);
+			size_t row = IOSurfaceGetBytesPerRow(sf);
+			const uint32_t green = 0xff00ff00u, flat_bgra = 0xff204080u;
+			IOSurfaceLock(sf, 0, NULL);
+			uint8_t *base = IOSurfaceGetBaseAddress(sf);
+			for (unsigned y = 0; y < h; y++)
+				for (unsigned x = 0; x < w; x++)
+					((uint32_t *)(base + y * row))[x] = green;
+			IOSurfaceUnlock(sf, 0, NULL);
+			hakios_metal_texture *st = hakios_metal_texture_new_iosurface(dev, id, 0, 80, w, h, 1 | 2 | 4);
+			SAY("surface: IOSurface %u, %zu a row: texture %s%s", id, row, st ? "made" : "FAILED: ", st ? "" : hakios_metal_error());
+			CHECK(st != NULL, "surface texture");
+			if (st) {
+				static uint32_t px[64 * 64];
+				memset(px, 0, sizeof(px));
+				int r = hakios_metal_texture_read(st, 0, 0, w, h, px, w * 4);
+				unsigned not_green = 0;
+				for (unsigned i = 0; i < w * h; i++)
+					not_green += px[i] != green;
+				SAY("surface: the GPU side reads %d, %u of 4096 not the processor's green; (0,0) %08x", r, not_green, px[0]);
+				CHECK(r == 0 && not_green == 0, "surface read");
+				hakios_metal_program *p = hakios_metal_program_new_bitcode(tri_flat_vs_bc, sizeof(tri_flat_vs_bc),
+				    tri_flat_fs_bc, sizeof(tri_flat_fs_bc), 80);
+				struct hakios_metal_render_pass pass;
+				memset(&pass, 0, sizeof(pass));
+				pass.color0 = st;
+				pass.load_action = 1;
+				pass.store_action = 1;
+				hakios_metal_cb *cb = hakios_metal_cb_new(q);
+				int d = p ? hakios_metal_cb_draw(cb, p, &pass, NULL, NULL, 3, 0, 3, 1, NULL, NULL, 0, NULL, NULL, 0) : -1;
+				t0 = now_us();
+				hakios_metal_cb_commit(cb, NULL, NULL);
+				hakios_metal_cb_wait(cb);
+				IOSurfaceLock(sf, kIOSurfaceLockReadOnly, NULL);
+				base = IOSurfaceGetBaseAddress(sf);
+				uint32_t in = ((uint32_t *)(base + 61 * row))[2], out = ((uint32_t *)(base + 2 * row))[61];
+				unsigned inside_ok = 0, outside_ok = 0, inside_n = 0, outside_n = 0;
+				for (unsigned y = 0; y < h; y++)
+					for (unsigned x = 0; x < w; x++) {
+						uint32_t v = ((uint32_t *)(base + y * row))[x];
+						/* pixel centres strictly inside or outside the first triangle (x + y < 63 at row-flipped NDC) */
+						float nx = (x + 0.5f) / 32 - 1, ny = 1 - (y + 0.5f) / 32;
+						if (nx + ny < -0.05f) {
+							inside_n++;
+							inside_ok += v == flat_bgra;
+						} else if (nx + ny > 0.05f) {
+							outside_n++;
+							outside_ok += v == green;
+						}
+					}
+				IOSurfaceUnlock(sf, kIOSurfaceLockReadOnly, NULL);
+				SAY("surface: draw %d, status %d (%s) in %.0f us; read through the surface: (2,61) %08x (want %08x), "
+				    "(61,2) %08x (want %08x); %u of %u inside right, %u of %u outside green", d,
+				    hakios_metal_cb_status(cb), hakios_metal_cb_error(cb), now_us() - t0, in, flat_bgra, out, green,
+				    inside_ok, inside_n, outside_ok, outside_n);
+				CHECK(d == 0 && hakios_metal_cb_status(cb) == HAKIOS_METAL_COMPLETED && inside_ok == inside_n &&
+				    outside_ok == outside_n, "surface draw");
+				hakios_metal_cb_free(cb);
+				hakios_metal_program_free(p);
+				hakios_metal_texture_free(st);
+			}
+			CFRelease(sf);
+		}
 	}
 
 	/* order */

@@ -24,7 +24,8 @@ for k in fill_id tri_flat_vs tri_flat_fs; do
 done
 "$LLVM/clang" -target arm64-apple-ios16.0 -isysroot "$SDK" -fuse-ld="$TB/ld" -Wl,-fixup_chains -O2 -Wall -Wextra \
 	-Wno-unused-parameter -I"$HAKIOS_METAL_INC" -I"$W" -o "$OUT" \
-	"$ROOT/tools/lapis_metal/lapis_hakios_metal.c" "$ROOT/tools/lapis_metal/lapis_hmtest.c" "$GALLIUM"
+	"$ROOT/tools/lapis_metal/lapis_hakios_metal.c" "$ROOT/tools/lapis_metal/lapis_hmtest.c" "$GALLIUM" \
+	-framework IOSurface -framework CoreFoundation
 "$TB/otool" -l "$OUT" | grep -q LC_DYLD_CHAINED_FIXUPS || { echo "build-hmtest.sh: no chained fixups"; exit 1; }
 printf '\x02\x00\x00\x80' | dd of="$OUT" bs=1 seek=8 conv=notrunc status=none
 "$ROOT/reference/ldid/ldid" -Cadhoc -S "$OUT"

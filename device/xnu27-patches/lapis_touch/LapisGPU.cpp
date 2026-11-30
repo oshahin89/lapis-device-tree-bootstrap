@@ -33,6 +33,8 @@
 #include <IOKit/IOService.h>
 #include <IOKit/IOUserClient.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
+#include <IOKit/IOSubMemoryDescriptor.h>
+#include "MiniIOSurface.h"
 #include <kern/clock.h>
 #include <mach/mach_time.h>
 #include <mach/vm_param.h>
@@ -79,6 +81,7 @@ enum {
 	kPanthorGroupGetState   = 0x4a,
 	kPanthorTilerHeapCreate = 0x4b,
 	kPanthorTilerHeapDestroy = 0x4c,
+	kLapisSurface           = 0x7c,         /* ours: struct lapis_surface */
 	kLapisWait              = 0x7d,         /* ours: struct lapis_wait */
 	kLapisSync              = 0x7e,         /* ours: struct lapis_sync */
 	kLapisLog               = 0x7f,         /* ours: struct lapis_log */
@@ -135,6 +138,13 @@ struct lapis_wait { uint32_t group_handle, seq; int64_t timeout_ns; };
 /* kLapisSync: clean + invalidate the CPU caches over a buffer's bytes [offset, offset + size) (0 size: all):
  * buffers are cacheable and the GPU is not coherent, so a program syncs after writing and before reading */
 struct lapis_sync { uint32_t handle, pad; uint64_t offset, size; };
+/*
+ * kLapisSurface: IOSurface `surface`'s pixel memory as a buffer of this client (hakios's kHakiosSurface, the same
+ * 40 bytes): its handle (the same one while it is open), the buffer's size, and the surface's offset to its first
+ * pixel, row bytes, size, FourCC and planes. Mapped and bound as any buffer; 0x7e syncs it. Surfaces made around a
+ * program's own memory (IOSurfaceAddress) are not served yet.
+ */
+struct lapis_surface { uint32_t surface, handle; uint64_t size; uint32_t offset, rowBytes, width, height, pixelFormat, planes; };
 /* kLapisLog: a line from the program into the kernel's log (the UFS log on the phone) */
 struct lapis_log { char text[120]; };
 
@@ -158,8 +168,10 @@ static_assert(sizeof(struct drm_panthor_queue_submit) == 0x28, "panthor_drm.h la
 
 struct lg_bind { int vm; uint64_t va, size; };
 struct lg_buffer {
-	IOBufferMemoryDescriptor * memory;
+	IOMemoryDescriptor * memory;
 	uint64_t size;
+	uint8_t * kva;                  /* the kernel's view, for 0x7e */
+	MiniIOSurface * surface;        /* a surface's buffer: the surface, held until the buffer goes */
 	struct lg_bind binds[LG_BINDS];
 };
 
@@ -347,6 +359,7 @@ class LapisGPUUserClient : public IOUserClient
 
 	struct lg_buffer * buffer(uint32_t handle);
 	void freeBuffer(struct lg_buffer * b);
+	IOReturn surfaceBuffer(struct lapis_surface * r);
 	void forgetVM(int vm);
 	IOReturn devQuery(struct drm_panthor_dev_query * q);
 	IOReturn vmBind(struct drm_panthor_vm_bind * r);
@@ -395,6 +408,9 @@ LapisGPUUserClient::freeBuffer(struct lg_buffer * b)
 		}
 	}
 	b->memory->release();
+	if (b->surface != NULL) {
+		MiniIOSurfaceDrop(b->surface);
+	}
 	bzero(b, sizeof(*b));
 }
 
@@ -632,6 +648,71 @@ LapisGPUUserClient::free(void)
 	IOUserClient::free();
 }
 
+/*
+ * With the lock held. An IOSurface's pixels (MiniIOSurface: one page of shared state, then the pixels) as a buffer of
+ * this client, as hakios's BoardGPU surfaceBuffer() makes one: the surface held until the buffer is closed, the same
+ * handle again while it is open. Mesa imports it (lapis-drm's prime fd) as a linear texture over those rows.
+ */
+IOReturn
+LapisGPUUserClient::surfaceBuffer(struct lapis_surface * r)
+{
+	static unsigned said;
+	MiniIOSurface * s = MiniIOSurfaceCopy(r->surface);
+
+	if (s == NULL) {
+		return kIOReturnNotFound;
+	}
+	if (s->client != NULL) {
+		if (said++ < 20) {
+			IOLog("LapisGPU: surface %u is around a program's own memory: not served yet\n", r->surface);
+		}
+		MiniIOSurfaceDrop(s);
+		return kIOReturnUnsupported;
+	}
+	uint64_t size = round_page_64(s->info.allocSize);
+	r->size = size;
+	r->offset = s->info.offset;
+	r->rowBytes = s->info.bytesPerRow;
+	r->width = s->info.width;
+	r->height = s->info.height;
+	r->pixelFormat = s->info.pixelFormat;
+	r->planes = s->info.planeCount;
+	for (uint32_t i = 0; i < LG_BUFFERS; i++) {
+		if (fBuffers[i].memory != NULL && fBuffers[i].surface == s) {
+			r->handle = i + 1;
+			MiniIOSurfaceDrop(s);
+			return kIOReturnSuccess;
+		}
+	}
+	uint32_t handle = 0;
+	for (uint32_t n = 0; n < LG_BUFFERS; n++) {
+		uint32_t i = (fNextBuffer + n) % LG_BUFFERS;
+		if (fBuffers[i].memory == NULL) {
+			handle = i + 1;
+			break;
+		}
+	}
+	IOMemoryDescriptor * memory = handle && size && size <= LG_BUFFER_MAX ?
+	    IOSubMemoryDescriptor::withSubRange(s->memory, PAGE_SIZE, size, kIODirectionInOut) : NULL;
+	if (memory == NULL) {
+		MiniIOSurfaceDrop(s);
+		return kIOReturnNoMemory;
+	}
+	struct lg_buffer * b = &fBuffers[handle - 1];
+	b->memory = memory;
+	b->size = size;
+	b->kva = s->kbase + PAGE_SIZE;
+	b->surface = s;
+	fNextBuffer = handle;
+	r->handle = handle;
+	if (said++ < 20) {
+		IOLog("LapisGPU: surface %u as buffer %u: %ux%u '%c%c%c%c', %u a row, offset %u, %llu bytes\n", r->surface,
+		    handle, r->width, r->height, (char) (r->pixelFormat >> 24), (char) (r->pixelFormat >> 16),
+		    (char) (r->pixelFormat >> 8), (char) r->pixelFormat, r->rowBytes, r->offset, size);
+	}
+	return kIOReturnSuccess;
+}
+
 IOReturn
 LapisGPUUserClient::clientMemoryForType(UInt32 type, IOOptionBits * options, IOMemoryDescriptor ** memory)
 {
@@ -654,7 +735,8 @@ LapisGPUUserClient::clientMemoryForType(UInt32 type, IOOptionBits * options, IOM
 		}
 		b->memory->retain();
 		*memory = b->memory;
-		*options = wc ? kIOMapWriteCombineCache : 0;
+		/* (a surface's pixels are mapped cacheable everywhere else -- its maker, the display: so here too, and synced) */
+		*options = wc && b->surface == NULL ? kIOMapWriteCombineCache : 0;
 		ret = kIOReturnSuccess;
 	}
 	IOLockUnlock(gLapisGPULock);
@@ -683,6 +765,7 @@ LapisGPUUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments 
 		struct lapis_wait wait;
 		struct lapis_sync sync;
 		struct lapis_log log;
+		struct lapis_surface surface;
 	} r;
 	size_t size = args->structureInputSize;
 	IOReturn ret = kIOReturnSuccess;
@@ -772,6 +855,7 @@ LapisGPUUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments 
 		}
 		fBuffers[handle - 1].memory = memory;
 		fBuffers[handle - 1].size = bytes;
+		fBuffers[handle - 1].kva = (uint8_t *) memory->getBytesNoCopy();
 		fNextBuffer = handle;
 		r.bo.size = bytes;
 		r.bo.handle = handle;
@@ -824,10 +908,13 @@ LapisGPUUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments 
 		if (b == NULL || r.sync.offset > b->size || size > b->size - r.sync.offset) {
 			ret = kIOReturnBadArgument;
 		} else {
-			lgSync((uint8_t *) b->memory->getBytesNoCopy() + r.sync.offset, size);
+			lgSync(b->kva + r.sync.offset, size);
 		}
 		break;
 	}
+	case kLapisSurface:
+		ret = surfaceBuffer(&r.surface);
+		break;
 	case kLapisLog:
 		r.log.text[sizeof(r.log.text) - 1] = 0;
 		IOLog("LapisGPU client: %s\n", r.log.text);
