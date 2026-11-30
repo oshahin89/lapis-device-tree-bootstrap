@@ -333,3 +333,7 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
   battery; the big cores (DVFS); sound; vibration; GPU.
 - k25 (build17: apply.py 9, lapis_keys.c; `lapiskeys=1`, cpus=4, no ustacks): user-confirmed Power, Vol+ and
   Vol- work on iOS 27.
+- k26 (build18: apply.py 10 battery, 11 brightness; `lapisbattery=1 lapisbl=1`): user-confirmed battery and
+  charging work. Brightness does not change (it never worked from iOS on iOS 16 either): set aside for now by the
+  user. Vibration postponed to the sound round (hakios's haptic.c is the same AW86927, but its transport is GPIO
+  I2C on Qualcomm pins and it is fed by the audio HAL plug-in's Actuator device).
