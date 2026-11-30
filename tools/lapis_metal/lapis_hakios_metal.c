@@ -1890,8 +1890,8 @@ struct lapis_gpu_draw_args {
 	unsigned index_size;
 	int base_vertex;
 };
-extern int lapis_gpu_pass_begin2(struct lapis_gpu *gpu, struct lapis_gpu_tex *const targets[8], unsigned clear,
-    const double colors[8][4]);
+extern int lapis_gpu_pass_begin3(struct lapis_gpu *gpu, struct lapis_gpu_tex *const targets[8], const unsigned levels[8],
+    unsigned clear, const double colors[8][4]);
 extern void lapis_gpu_viewport(struct lapis_gpu *gpu, const double v[6]);
 extern void lapis_gpu_scissor(struct lapis_gpu *gpu, unsigned x, unsigned y, unsigned w, unsigned h);
 extern void lapis_gpu_blend_color(struct lapis_gpu *gpu, const float rgba[4]);
@@ -1902,6 +1902,7 @@ struct draw {
 	struct lapis_gpu_render *render;
 	hakios_metal_texture *target;     /* colour attachment 0 */
 	hakios_metal_texture *more[7];    /* 1..7 */
+	unsigned levels[8];               /* each one's mip level drawn into */
 	unsigned clear;                   /* the attachments a Clear load fills, one bit each */
 	double clear_color[4];
 	double more_clear[7][4];
@@ -1943,9 +1944,9 @@ pass_refusal(const struct hakios_metal_render_pass *pass)
 	if (pass->depth || pass->stencil)
 		return "a depth or stencil attachment is not served on the Mali yet";
 	for (unsigned i = 0; i < 7; i++)
-		if (pass->more[i].texture && (pass->more[i].level || pass->more[i].slice))
-			return "drawing into a level or slice past 0 of a colour attachment past 0 is not served on the Mali yet";
-	if (pass->color0_level || pass->color0_slice)
+		if (pass->more[i].texture && (pass->more[i].slice || pass->more[i].level >= pass->more[i].texture->levels))
+			return "drawing into a slice past 0, or a level past a texture's, is not served on the Mali yet";
+	if (pass->color0_slice || pass->color0_level >= pass->color0->levels)
 		return "drawing into a level or slice past 0 is not served on the Mali yet";
 	if (pass->visibility_mode)
 		return "visibility results are not served on the Mali yet";
@@ -1961,12 +1962,14 @@ static void
 draw_pass(struct draw *d, const struct hakios_metal_render_pass *pass)
 {
 	d->target = texture_ref(pass->color0);
+	d->levels[0] = pass->color0_level;
 	d->clear = pass->load_action == 2 ? 1u : 0u;
 	memcpy(d->clear_color, pass->clear_color, sizeof(d->clear_color));
 	for (unsigned i = 0; i < 7; i++) {
 		if (!pass->more[i].texture)
 			continue;
 		d->more[i] = texture_ref(pass->more[i].texture);
+		d->levels[i + 1] = pass->more[i].level;
 		if (pass->more[i].load_action == 2)
 			d->clear |= 2u << i;
 		memcpy(d->more_clear[i], pass->more[i].clear_color, sizeof(d->more_clear[i]));
@@ -2254,7 +2257,7 @@ run_draw(struct lapis_gpu *gpu, enum op_kind kind, struct draw *d, char *error, 
 		targets[i + 1] = d->more[i] ? d->more[i]->t : NULL;
 		memcpy(colors[i + 1], d->more_clear[i], sizeof(colors[i + 1]));
 	}
-	if (lapis_gpu_pass_begin2(gpu, targets, d->clear, colors) != 0) {
+	if (lapis_gpu_pass_begin3(gpu, targets, d->levels, d->clear, colors) != 0) {
 		snprintf(error, error_size, "the pass did not begin");
 		return -1;
 	}

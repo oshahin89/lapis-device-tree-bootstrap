@@ -233,3 +233,15 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   attachment the fragment function does not write is left alone: color_writes from outputs_written), and
   lapis_gpu_render_color_writes; the core passes the pass's attachments and blend_at through.
   tools/mesa/regen-patch-file.sh rebuilds one file's section of patches26/0001 from the tree and checks it.
+- **g4b on the phone:** black again, but the draws went through (only 110 draws + 111 clears refused, all for a mip
+  level past 0; textures over buffers 62, 3D 10, compressed 1). backboardd never crashed; the log ends at tick 95.
+  Why black: hakios's display (MiniIOMobileFramebuffer show()) waits for a surface's `drawn` mark -- set by their
+  Adreno driver per submission, waited in BoardGPU.cpp MiniIOSurfaceDrawn -- before it copies the surface to the
+  panel with the CPU; LapisGPU sets none (a CSF submission names no buffers), so the copy came at once, before the GPU
+  was done, through cache lines still holding the surface's first zeros. Also slow: lapis-drm's cache sync cleans
+  every mapping (35-41 MB) on every sync, 3.3 ms x 11 650, and each sync asks the kernel to sync every imported surface
+  (0x7e, ~1 ms x 23 000) -- to cut next.
+- g4c: apply.py 16 -- MiniIOSurfaceDrawn first calls lapis_gpu_surface_drawn (lapis_gpu.c): every LapisGPU
+  submission made so far done (the core submits at commit, the render server swaps after), then the surface's lines
+  cleaned and invalidated (flush_dcache64 over kpixels, allocSize). And mip levels as attachments
+  (lapis_gpu_pass_begin3, levels per attachment, the pass the smallest level's size).

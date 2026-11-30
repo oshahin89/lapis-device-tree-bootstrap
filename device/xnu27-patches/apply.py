@@ -777,6 +777,19 @@ def lapis_touch(root):
          '\t\thakios_lapis_battery_init();\n'
          '\t}\n')
 
+    # 16: the display waits for LapisGPU (lapis_gpu.c lapis_gpu_surface_drawn): with metal=1 the render server draws
+    # its frames on the Mali, and show() copied the surface before the GPU was done, through stale cache lines --
+    # a black screen with every draw done (g4b)
+    edit(root, 'iokit/Kernel/BoardGPU.cpp', 'bool\nMiniIOSurfaceDrawn(MiniIOSurface * surface, uint64_t milliseconds)\n',
+         '/* lapis: lapis_gpu.c, for MiniIOSurfaceDrawn (apply.py 16) */\n'
+         'extern "C" bool lapis_gpu_surface_drawn(void * pixels, uint64_t size, uint64_t milliseconds);\n\n')
+    edit(root, 'iokit/Kernel/BoardGPU.cpp', '\tif (fence != 0 && gGPULock != NULL) {\n',
+         '\t{\t/* lapis: the Mali\'s submissions, and the surface\'s cache lines (apply.py 16) */\n'
+         '\t\tif (!lapis_gpu_surface_drawn(surface->kpixels, surface->info.allocSize, milliseconds)) {\n'
+         '\t\t\treturn false;\n'
+         '\t\t}\n'
+         '\t}\n')
+
 
 if __name__ == '__main__':
     if len(sys.argv) != 2:

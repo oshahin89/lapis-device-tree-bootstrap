@@ -1281,6 +1281,43 @@ lapis_gpu_group_fatal(int n)
 	return n >= 1 && n < 8 && lg_slots[n].fatal;
 }
 
+/*
+ * For the display (MiniIOMobileFramebuffer show() -> BoardGPU.cpp MiniIOSurfaceDrawn, apply.py 16): a surface about to
+ * be copied to the panel, PIXELS (the kernel's view of its memory) for SIZE bytes. hakios's Adreno driver marks the
+ * surfaces each submission writes and the display waits for that one; a CSF submission names no buffers, so here the
+ * display waits for every LapisGPU submission made so far -- the render server commits a frame's command buffer (the
+ * core submits at commit) before it swaps the frame's surface -- and then cleans and invalidates the surface's lines,
+ * so the copy reads what the GPU wrote and not the zeros the surface was made with (g4b: a black screen with every
+ * draw done). True when the GPU is done within MILLISECONDS (or is not up).
+ */
+bool lapis_gpu_surface_drawn(void *pixels, uint64_t size, uint64_t milliseconds);
+
+bool
+lapis_gpu_surface_drawn(void *pixels, uint64_t size, uint64_t milliseconds)
+{
+	if (!lg_ring) {
+		return true;
+	}
+	uint64_t t0 = lg_now_us(), limit = milliseconds * 1000;
+	for (int n = 1; n < 8; n++) {
+		if (!lg_slots[n].active || lg_slots[n].fatal) {
+			continue;
+		}
+		uint32_t seq = lg_groups[n].seq;
+		if (seq == 0) {
+			continue;
+		}
+		uint64_t used = lg_now_us() - t0;
+		if (lapis_gpu_group_wait(n, seq, used < limit ? limit - used : 0) == -1) {
+			return false;
+		}
+	}
+	if (pixels != NULL && size != 0) {
+		flush_dcache64((addr64_t)(uintptr_t)pixels, (unsigned)size, FALSE);
+	}
+	return true;
+}
+
 uint32_t
 lapis_gpu_group_seq(int n)
 {

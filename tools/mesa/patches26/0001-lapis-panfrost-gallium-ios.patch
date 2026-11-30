@@ -108,7 +108,7 @@ diff -ruN a/src/gallium/meson.build b/src/gallium/meson.build
 diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis/lapis_target.c
 --- a/src/gallium/targets/lapis/lapis_target.c
 +++ b/src/gallium/targets/lapis/lapis_target.c
-@@ -0,0 +1,1967 @@
+@@ -0,0 +1,1983 @@
 +/*
 + * Copyright 2026 the lapis port authors
 + * SPDX-License-Identifier: MIT
@@ -1811,29 +1811,45 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +   return lapis_gpu_pass_begin2(gpu, t, clear ? 1 : 0, c);
 +}
 +
++/* ... each attachment's mip level LEVELS[i] (NULL: 0); the pass is as big as the smallest of those levels */
++PUBLIC int lapis_gpu_pass_begin3(struct lapis_gpu *gpu, struct lapis_gpu_tex *const targets[8], const unsigned levels[8],
++                                 unsigned clear, const double colors[8][4]);
++
 +PUBLIC int
 +lapis_gpu_pass_begin2(struct lapis_gpu *gpu, struct lapis_gpu_tex *const targets[8], unsigned clear,
 +                      const double colors[8][4])
 +{
++   return lapis_gpu_pass_begin3(gpu, targets, NULL, clear, colors);
++}
++
++PUBLIC int
++lapis_gpu_pass_begin3(struct lapis_gpu *gpu, struct lapis_gpu_tex *const targets[8], const unsigned levels[8],
++                      unsigned clear, const double colors[8][4])
++{
 +   struct lapis_gpu_tex *target = targets[0];
 +   if (!target)
 +      return -1;
++   for (unsigned i = 0; i < 8; i++)
++      if (targets[i] && levels && levels[i] > targets[i]->res->last_level)
++         return -1;
 +   pthread_mutex_lock(&gpu->lock);
 +   if (!lapis_cso)
 +      lapis_cso = cso_create_context(gpu->ctx, 0);
 +   struct pipe_framebuffer_state fb;
 +   memset(&fb, 0, sizeof(fb));
-+   fb.width = target->width;
-+   fb.height = target->height;
++   fb.width = UINT16_MAX;
++   fb.height = UINT16_MAX;
 +   fb.layers = 1;
 +   for (unsigned i = 0; i < 8; i++) {
 +      if (!targets[i])
 +         continue;
++      unsigned level = levels ? levels[i] : 0;
 +      fb.nr_cbufs = i + 1;
 +      fb.cbufs[i].format = targets[i]->res->format;
 +      fb.cbufs[i].texture = targets[i]->res;
-+      fb.width = MIN2(fb.width, targets[i]->width);
-+      fb.height = MIN2(fb.height, targets[i]->height);
++      fb.cbufs[i].level = (uint8_t)level;
++      fb.width = MIN2(fb.width, u_minify(targets[i]->width, level));
++      fb.height = MIN2(fb.height, u_minify(targets[i]->height, level));
 +   }
 +   cso_set_framebuffer(lapis_cso, &fb);
 +   pass_w = fb.width;
