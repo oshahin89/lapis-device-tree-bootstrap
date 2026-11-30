@@ -710,6 +710,7 @@ def lapis_touch(root):
     shutil.copyfile(os.path.join(here, 'lapis_touch/lapis_battery.c'), os.path.join(board, 'lapis_battery.c'))
     shutil.copyfile(os.path.join(here, 'lapis_touch/lapis_sound.c'), os.path.join(board, 'lapis_sound.c'))
     shutil.copyfile(os.path.join(here, 'lapis_touch/lapis_cpufreq.c'), os.path.join(board, 'lapis_cpufreq.c'))
+    shutil.copyfile(os.path.join(here, 'lapis_touch/lapis_haptic.c'), os.path.join(board, 'lapis_haptic.c'))
     fw = open(os.path.join(repo, 'device/novatek_ts_fw_tm_hyperos4.bin'), 'rb').read()
     if hashlib.sha256(fw).hexdigest() != NVT_FW_SHA256 or len(fw) != 196608 or fw[0x2f000] + fw[0x2f001] != 0xff:
         sys.exit('apply.py: the NT38771 firmware is not the one expected')
@@ -727,6 +728,7 @@ def lapis_touch(root):
          'bsd/dev/board/lapis_battery.c\tstandard\n'
          'bsd/dev/board/lapis_sound.c\tstandard\n'
          'bsd/dev/board/lapis_cpufreq.c\tstandard\n'
+         'bsd/dev/board/lapis_haptic.c\tstandard\n'
          'bsd/dev/board/nt38771_report_parser.c\tstandard\n'
          'bsd/dev/board/nt38771_touch_state.c\tstandard\n'
          'bsd/dev/board/nt38771_pipeline.c\tstandard\n', before=False)
@@ -747,6 +749,8 @@ def lapis_touch(root):
          '\t{\t/* lapis: the speakers (apply.py 12) */\n'
          '\t\textern void hakios_lapis_sound_init(void);\n'
          '\t\thakios_lapis_sound_init();\n'
+         '\t\textern void hakios_lapis_haptic_init(void);\t/* apply.py 14: boot-arg lapishaptic=1 */\n'
+         '\t\thakios_lapis_haptic_init();\n'
          '\t}\n', before=False)
     # 13: the CPU frequency (lapis_touch/lapis_cpufreq.c): the big cluster's DVFS domain enabled as Android's
     # mediatek-cpufreq-hw does, and a LUT index asked for; boot-arg lapisbig=1, first of the drivers
