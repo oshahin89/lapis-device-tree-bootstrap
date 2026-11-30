@@ -344,3 +344,9 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
   restarted as pid 233); the user saw the ringtone choice fall back to the default. 17 processes crashed in all.
 - k29 (build21): the chime at the driver's start (`lapissound_chime=1` default), and `systrace=1` (hakios's
   user crash report: registers, slide, message text, stack) to see why audiomxd crashes.
+- k29 (`systrace=1`): the user heard the boot chime (the amps' path works); some ringtones play, choppy, some do
+  not (iOS 27 fetches newer ones as MobileAssets: no network here; the image is pruned too); keyboard clicks
+  silent. systrace=1 logs every failed syscall of every process (36 MB, the ring wrapped): crash reports
+  (`userabort: NAME aborts ... called from:`, `usertrap:`) work, the sound part was lost. k27's HAL wrote at
+  33112 frames/s for 48000: the audio server keeps up with only ~69% (4 A55s at 2 GHz shared with software
+  rendering; the big cores still ~25 MHz). k30: `systrace=1 systrace_name=audiomxd`.
