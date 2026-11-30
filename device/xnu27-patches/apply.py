@@ -620,6 +620,7 @@ def lapis_touch(root):
         shutil.copyfile(os.path.join(repo, 'device', name), os.path.join(board, name))
     shutil.copyfile(os.path.join(here, 'lapis_touch/lapis_touch.c'), os.path.join(board, 'lapis_touch.c'))
     shutil.copyfile(os.path.join(here, 'lapis_touch/lapis_keys.c'), os.path.join(board, 'lapis_keys.c'))
+    shutil.copyfile(os.path.join(here, 'lapis_touch/lapis_battery.c'), os.path.join(board, 'lapis_battery.c'))
     fw = open(os.path.join(repo, 'device/novatek_ts_fw_tm_hyperos4.bin'), 'rb').read()
     if hashlib.sha256(fw).hexdigest() != NVT_FW_SHA256 or len(fw) != 196608 or fw[0x2f000] + fw[0x2f001] != 0xff:
         sys.exit('apply.py: the NT38771 firmware is not the one expected')
@@ -634,6 +635,7 @@ def lapis_touch(root):
          '# lapis: the NT38771 touch screen (apply.py 8)\n'
          'bsd/dev/board/lapis_touch.c\tstandard\n'
          'bsd/dev/board/lapis_keys.c\tstandard\n'
+         'bsd/dev/board/lapis_battery.c\tstandard\n'
          'bsd/dev/board/nt38771_report_parser.c\tstandard\n'
          'bsd/dev/board/nt38771_touch_state.c\tstandard\n'
          'bsd/dev/board/nt38771_pipeline.c\tstandard\n', before=False)
@@ -654,6 +656,8 @@ def lapis_touch(root):
          '\t{\t/* lapis: Power, Vol+ and Vol- (apply.py 9) */\n'
          '\t\textern void hakios_lapis_keys_init(void);\n'
          '\t\thakios_lapis_keys_init();\n'
+         '\t\textern void hakios_lapis_battery_init(void);\t/* apply.py 10: boot-arg lapisbattery=1 */\n'
+         '\t\thakios_lapis_battery_init();\n'
          '\t}\n')
 
 
