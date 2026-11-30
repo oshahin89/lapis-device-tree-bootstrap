@@ -380,3 +380,9 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
 - k35 (tbprobe lateness): timers are fine -- real-time thread `late by 0.022 ms on average, 0.010 .. 0.049 ms`;
   ordinary 0.036 ms a minute on (2.6 ms only at boot, under load). Not late wake-ups. k36: the sink logs the HAL's
   writes per stretch (count, sizes, gaps min/avg/max, gaps over 30 ms) to tell short writes from skipped cycles.
+- k36 (sink write stats): `HAL writes: 2261, 512..1024 frames (1024 x2114, 512 x147), every 29707 us on average
+  (3..69808 us), 937 gaps over 30 ms` -- each 21.3 ms of sound costs the I/O thread ~30 ms. Not the clock, not
+  wake-ups (k35): computation. The ratio did not move from 4 cores to 8 at 2 GHz, as if the I/O thread always runs
+  on an A55. audiomxd runs the speaker's chains (Library/Audio/Tunings/D431/VAD/d43_speaker_*.austrip) on it.
+  tools/lapis27_mkimage.py: mkimage26 --prune with those left out; the system image rebuilt (the one before:
+  ~/ios27/system27-prune.apfs.spk).
