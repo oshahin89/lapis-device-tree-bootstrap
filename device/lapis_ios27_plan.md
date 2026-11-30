@@ -311,3 +311,8 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
   the two hooks the unlock launches Setup.app (inject26.c's comment: the software renderer cannot draw it).
 - k21: inj26.sh with BUILD=24B119 into ~/ios27/obj-sb24b119, its libhakios-sb.dylib signed ad hoc into
   root26-darwin-tree/lib, root26-darwin.apfs rebuilt (old: root26-darwin.apfs.sb-unpatched). Same kernel.
+- k21 (all 24B119 SpringBoard hooks): `activation answered here, setup assistant refused`, battery UI hooks
+  ok, long press checked. The same frames as k20 (touch mode 0x1, swaps 7/8) but the Apple logo stays: the
+  block inject_sb.c puts on SpringBoard's main queue (1 s, "hakios: battery: SOC=...") never runs, so the
+  main thread is stuck from early on. Nothing else happens for 7 minutes.
+- k22: only the activation and setup hooks (no battery IMPs, long press, poster, snapshot): to tell which.
