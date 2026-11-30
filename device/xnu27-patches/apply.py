@@ -708,6 +708,7 @@ def lapis_touch(root):
     shutil.copyfile(os.path.join(here, 'lapis_touch/lapis_touch.c'), os.path.join(board, 'lapis_touch.c'))
     shutil.copyfile(os.path.join(here, 'lapis_touch/lapis_keys.c'), os.path.join(board, 'lapis_keys.c'))
     shutil.copyfile(os.path.join(here, 'lapis_touch/lapis_battery.c'), os.path.join(board, 'lapis_battery.c'))
+    shutil.copyfile(os.path.join(here, 'lapis_touch/lapis_sound.c'), os.path.join(board, 'lapis_sound.c'))
     fw = open(os.path.join(repo, 'device/novatek_ts_fw_tm_hyperos4.bin'), 'rb').read()
     if hashlib.sha256(fw).hexdigest() != NVT_FW_SHA256 or len(fw) != 196608 or fw[0x2f000] + fw[0x2f001] != 0xff:
         sys.exit('apply.py: the NT38771 firmware is not the one expected')
@@ -723,6 +724,7 @@ def lapis_touch(root):
          'bsd/dev/board/lapis_touch.c\tstandard\n'
          'bsd/dev/board/lapis_keys.c\tstandard\n'
          'bsd/dev/board/lapis_battery.c\tstandard\n'
+         'bsd/dev/board/lapis_sound.c\tstandard\n'
          'bsd/dev/board/nt38771_report_parser.c\tstandard\n'
          'bsd/dev/board/nt38771_touch_state.c\tstandard\n'
          'bsd/dev/board/nt38771_pipeline.c\tstandard\n', before=False)
@@ -737,6 +739,13 @@ def lapis_touch(root):
          '\t\t}\n'
          '\t}\n', before=False)
 
+    # 12: the speakers (lapis_touch/lapis_sound.c): a sink of /dev/hakios-audio feeding the AFE -> I2S OUT4 -> the two
+    # TFA9865 amps, as on iOS 16; boot-arg lapissound=1, after hakios_audio_init() made the device
+    edit(root, 'bsd/dev/board/drivers.c', '\thakios_audio_init();           /* /dev/hakios-audio: what Darwin plays, to a sink */\n',
+         '\t{\t/* lapis: the speakers (apply.py 12) */\n'
+         '\t\textern void hakios_lapis_sound_init(void);\n'
+         '\t\thakios_lapis_sound_init();\n'
+         '\t}\n', before=False)
     # 9: the buttons (lapis_touch/lapis_keys.c: Power and Vol+ from the MT6363 through PMIF, Vol- from GPIO 54),
     # into the same queue as HAKIOS_BUTTON_*, with boot-arg lapiskeys=1, before the Qualcomm ones
     edit(root, 'bsd/dev/board/drivers.c', '\tif (CONFIG_QCOM_BUTTONS) {\n',
