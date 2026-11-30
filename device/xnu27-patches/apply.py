@@ -227,6 +227,13 @@ lapis_log_writer(__unused void *arg, __unused wait_result_t wr)
 				lapis_band(5, e == EPERM ? 0xffff00ffu : e == ENXIO ? 0xff0000ffu : e == EIO ? LAPIS_RED :
 				    e == EINVAL ? 0xffffff00u : e == ETIMEDOUT ? 0xffffffffu : 0xff808080u);
 				printf("lapis log: a sweetlog write failed: %d\\n", e);
+				/* k12, k13: no write landed and no screen was readable; a panic stops on this, with the
+				 * driver's own reason (REFUSED ..., OCS/sense ...) on the lines just above it */
+				uint32_t keep_going = 0;
+				if (!PE_parse_boot_argn("lapis_log_soft", &keep_going, sizeof(keep_going)) || keep_going == 0) {
+					panic("lapis log: the first sweetlog write failed with %d (EPERM 1: refused, ENXIO 6: list not "
+					    "in, EIO 5: device error, EINVAL 22, ETIMEDOUT 60)", e);
+				}
 			}
 			if (e == 0) {
 				done = total;
