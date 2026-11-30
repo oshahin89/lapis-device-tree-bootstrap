@@ -111,3 +111,8 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   back and reused buffers (its command streams too) while the GPU still ran them: the readback lag since k44, and
   after the 100 quick clears nothing ran any more (green, triangle, 100 frames all ffbf40ff). Fix (LapisGPU.cpp): seq 0
   only answers the number, always successfully. k48 = that kernel (local, 5 s) + CI's Mesa.
+- **2026-11-30, G2 done (k48, log from the phone):** real numbers (`submission 104 completed`, 105..109); after the
+  loop clear 99's ffbf40ff, then the green ff00ff00 at once and 100 ms later; the triangle's first draw center
+  ff0000ff, corner ffff8000 (both right); 100 frames (clear + coloured triangle) fenced, center ff80403f; no faults.
+  Mesa 26 panfrost clears, draws and reads back right on iOS 27. Open for later: 89 ms per triangle frame (clears
+  were 0.3 ms) -- look at it when G3/G4 draws for real. Next: G3, hakios_metal.h over panfrost.
