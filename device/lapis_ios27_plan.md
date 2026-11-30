@@ -323,3 +323,11 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
   281 s in -[UIApplication _firstCommitBlock] / _reportMainSceneUpdateFinished. Not a hang: an activated
   SpringBoard builds the home screen before its first commit, in software on one core, for minutes.
 - k24: the same with `--cpus 4` / `cpus=4` (the A55s, as on iOS 16).
+
+### 2026-11-30: k24 -- iOS 27's home screen, touch working
+
+- User-confirmed: k24 reaches the home screen and touch works (swipe up unlocks).
+- k24 = build16 kernel (touch driver, apply.py 1-8) + root26-darwin.apfs with libhakios-sb.dylib (activation +
+  setup hooks only, 24B119 addresses) + `--cpus 4` / `cpus=4` + lapisnt=1 (+ ustacks boot-args, harmless).
+- Next candidates: drop the ustacks args; buttons (Power/Vol via PMIF and GPIO 54, as on iOS 16); brightness;
+  battery; the big cores (DVFS); sound; vibration; GPU.
