@@ -71,3 +71,8 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   install_name_tool, its header marked arm64e as hakios does for ld64.lld output, signed ad hoc, in
   root26-darwin-tree (lib/, bin/) and run from rc.jobs. mkapfs -z keeps the small image at 4.7 MB; Android moves to
   0x1e00000. The test logs through LapisGPU request 0x7f into the kernel's log.
+- k44 on the phone: **Mesa runs on iOS 27** -- `gallium: screen in 96 ms: Mali-G615 MC2 (Panfrost) / Mesa / Arm`, a
+  tiler heap, clears fenced (100 clears, 248 us each). But every readback is one clear behind: 00000000 for the
+  first, the first clear's ffff8000 after the second and after 100 more and a green. UCI is on (EL0 dc civac
+  works) and the cache syncs ran after every wait. iOS 16 read right -- on 4 A55s (cpus=4). k44c4: the same image
+  with --cpus 4 / cpus=4, no lapisbig, to see whether the A78s matter.
