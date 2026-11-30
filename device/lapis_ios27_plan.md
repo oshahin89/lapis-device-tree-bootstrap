@@ -316,3 +316,10 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
   block inject_sb.c puts on SpringBoard's main queue (1 s, "hakios: battery: SOC=...") never runs, so the
   main thread is stuck from early on. Nothing else happens for 7 minutes.
 - k22: only the activation and setup hooks (no battery IMPs, long press, poster, snapshot): to tell which.
+- k22 (activation + setup hooks only): the Apple logo again. k23 = k22 + `ustacks=SpringBoard ustacks_at=150
+  ustacks_ms=60000 ustacks_count=3 ustacks_threads=1`; symbolized with `tools/lapis27_symdsc.py ~/ios27/dyld
+  SLIDE ADDR...` (image + nearest local symbol from the .symbols subcache): SpringBoard's main thread is
+  *running* -- 161 s in -[UITextField _initWithFrame:...] -> TIInputModeController (keyboard languages), 221 s and
+  281 s in -[UIApplication _firstCommitBlock] / _reportMainSceneUpdateFinished. Not a hang: an activated
+  SpringBoard builds the home screen before its first commit, in software on one core, for minutes.
+- k24: the same with `--cpus 4` / `cpus=4` (the A55s, as on iOS 16).
