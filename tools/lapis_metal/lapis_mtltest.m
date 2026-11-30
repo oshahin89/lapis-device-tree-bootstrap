@@ -56,7 +56,7 @@ tag(uint8_t *e, const char *t, const void *value, uint16_t n)
 }
 
 static size_t
-entry(uint8_t *e, const char *name, uint8_t type, uint64_t offset, uint64_t size)
+entry(uint8_t *e, const char *name, uint8_t type, uint64_t md_offset, uint64_t offset, uint64_t size)
 {
 	size_t at = 4;
 	at += tag(e + at, "NAME", name, (uint16_t)(strlen(name) + 1));
@@ -64,7 +64,10 @@ entry(uint8_t *e, const char *name, uint8_t type, uint64_t offset, uint64_t size
 	uint8_t vers[8];
 	put16(vers, 2); put16(vers + 2, 8); put16(vers + 4, 4); put16(vers + 6, 0);
 	at += tag(e + at, "VERS", vers, 8);
+	/* OFFT: the function's public metadata, private metadata and module, each from its own section's start */
 	uint8_t offt[24] = { 0 };
+	put64(offt, md_offset);
+	put64(offt + 8, md_offset);
 	put64(offt + 16, offset);
 	at += tag(e + at, "OFFT", offt, 24);
 	uint8_t mdsz[8];
@@ -84,20 +87,32 @@ make_library(void)
 		{ "tri_flat_vs", 0, tri_flat_vs_bc, sizeof(tri_flat_vs_bc) },
 		{ "tri_flat_fs", 1, tri_flat_fs_bc, sizeof(tri_flat_fs_bc) },
 	};
+	/*
+	 * Metal reads a function's public and private metadata itself (functionConstantsDictionary: hm8 aborted in
+	 * MTLLibraryDataWithArchive::readFunctionPublicOrPrivateMetadata, "unexpected end of file", with none there):
+	 * each function gets an entry of no tags in both sections -- its 4-byte length (8) and ENDT.
+	 */
 	static uint8_t list[1024];
-	size_t lsize = 4, msize = 0;
+	size_t lsize = 4, msize = 0, mdsize = 3 * 8;
 	put32(list, 3);
 	for (int i = 0; i < 3; i++) {
-		lsize += entry(list + lsize, f[i].name, f[i].type, msize, f[i].size);
+		lsize += entry(list + lsize, f[i].name, f[i].type, (uint64_t)i * 8, msize, f[i].size);
 		msize += f[i].size;
 	}
-	size_t total = 0x58 + lsize + msize;
+	size_t total = 0x58 + lsize + 2 * mdsize + msize;
 	uint8_t *b = calloc(1, total);
 	memcpy(b, "MTLB", 4);
 	put16(b + 4, 32769);
 	put16(b + 6, 2);
 	memcpy(b + 0x58, list, lsize);
-	size_t at = 0x58 + lsize;
+	size_t pub = 0x58 + lsize, priv = pub + mdsize, at = priv + mdsize;
+	for (int i = 0; i < 3; i++) {
+		put32(b + pub + i * 8, 8);
+		memcpy(b + pub + i * 8 + 4, "ENDT", 4);
+		put32(b + priv + i * 8, 8);
+		memcpy(b + priv + i * 8 + 4, "ENDT", 4);
+	}
+	size_t modules = at;
 	for (int i = 0; i < 3; i++) {
 		memcpy(b + at, f[i].bc, f[i].size);
 		at += f[i].size;
@@ -105,7 +120,11 @@ make_library(void)
 	put64(b + 0x10, total);
 	put64(b + 0x18, 0x58);
 	put64(b + 0x20, lsize - 4);
-	put64(b + 0x48, 0x58 + lsize);
+	put64(b + 0x28, pub);
+	put64(b + 0x30, mdsize);
+	put64(b + 0x38, priv);
+	put64(b + 0x40, mdsize);
+	put64(b + 0x48, modules);
 	put64(b + 0x50, msize);
 	return [NSData dataWithBytesNoCopy:b length:total freeWhenDone:YES];
 }

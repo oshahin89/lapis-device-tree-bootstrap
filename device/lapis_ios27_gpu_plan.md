@@ -200,3 +200,12 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   refuses any process but backboardd: `lapis_mtltest is not shown the device: the window server is (metal_all=1:
   every process; metal_procs=NAME,NAME: those too)`. hm8 = the same image with boot-arg metal_procs=lapis_mtltest
   (safe: without metal= Metal finds the plug-in in no other process).
+- **hm8 on the phone: Metal.framework over the Mali.** The device made through the plug-in (`Adreno (hakios-metal,
+  chip 0xb8a31030)` -- hakios's name string, the GPU id ours), MTLDevice 1; buffers: blit copy + fill, 0 of 100000
+  wrong; the in-memory .metallib opened, its three functions with Metal's types (kernel 3, vertex 1, fragment 2);
+  fill_id's compute pipeline made in 27 ms and dispatched through MTLComputeCommandEncoder with -setBytes:, 1024 of
+  1024 right. Then making the render pipeline aborted in Metal itself: -[_MTLFunctionInternal
+  functionConstantsDictionary] -> readFunctionPublicOrPrivateMetadata "Invalid library file/data (unexpected end of
+  file)": the test's .metallib had no metadata sections. A real one of the 27.2.1 image (usr/libexec/default.metallib)
+  has, per function, `08 00 00 00 ENDT` in both the public (header 0x28/0x30) and private (0x38/0x40) sections, OFFT
+  section-relative; the test now writes that. hm9.
