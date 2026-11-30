@@ -71,11 +71,35 @@ static const int16_t au_tone[48] = {
 static uint32_t au_queue[AU_QUEUE_FRAMES];
 static volatile uint32_t au_queue_head, au_queue_tail;  /* written by the sink / by the feeder */
 static uint64_t au_accepted, au_dropped;
+/* how the HAL writes (k35: its timed waits wake on time, yet it keeps up at 0.69): per write, its frames and the time
+ * since the one before, while one stretch of sound lasts; said with the feeder's counts */
+static uint64_t au_w_last, au_w_calls, au_w_gap_sum, au_w_gap_max, au_w_gap_min = ~0ULL, au_w_long;
+static uint32_t au_w_min = ~0u, au_w_max, au_w_sizes[4], au_w_size_n[4];
 
 static uint32_t
 lapis_sink(const int16_t *frames, uint32_t count)
 {
 	uint32_t head = au_queue_head, tail = __atomic_load_n(&au_queue_tail, __ATOMIC_ACQUIRE);
+	uint64_t now = mach_absolute_time();
+
+	if (au_w_last != 0) {
+		uint64_t gap = now - au_w_last;
+		au_w_gap_sum += gap;
+		au_w_gap_max = gap > au_w_gap_max ? gap : au_w_gap_max;
+		au_w_gap_min = gap < au_w_gap_min ? gap : au_w_gap_min;
+		au_w_long += gap > 390000ULL;     /* over 30 ms (13 MHz) */
+	}
+	au_w_last = now;
+	au_w_calls++;
+	au_w_min = count < au_w_min ? count : au_w_min;
+	au_w_max = count > au_w_max ? count : au_w_max;
+	for (unsigned k = 0; k < 4; k++) {
+		if (au_w_size_n[k] == 0 || au_w_sizes[k] == count) {
+			au_w_sizes[k] = count;
+			au_w_size_n[k]++;
+			break;
+		}
+	}
 	uint32_t room = AU_QUEUE_FRAMES - (head - tail), n = count < room ? count : room;
 
 	for (uint32_t i = 0; i < n; i++) {
@@ -325,6 +349,23 @@ au_stream_pump(void)
 	printf("LAPIS SOUND: accepted %llu dropped %llu fed %llu silent %llu frames\n",
 	    (unsigned long long)au_accepted, (unsigned long long)au_dropped,
 	    (unsigned long long)played, (unsigned long long)underruns);
+	{
+		uint64_t avg = au_w_calls > 1 ? au_w_gap_sum / (au_w_calls - 1) : 0, a_ns = 0, mn_ns = 0, mx_ns = 0;
+		absolutetime_to_nanoseconds(avg, &a_ns);
+		absolutetime_to_nanoseconds(au_w_gap_min == ~0ULL ? 0 : au_w_gap_min, &mn_ns);
+		absolutetime_to_nanoseconds(au_w_gap_max, &mx_ns);
+		printf("LAPIS SOUND: HAL writes: %llu, %u..%u frames (%u x%u, %u x%u, %u x%u, %u x%u), every %llu us on average "
+		    "(%llu..%llu us), %llu gaps over 30 ms\n", au_w_calls, au_w_min == ~0u ? 0 : au_w_min, au_w_max,
+		    au_w_sizes[0], au_w_size_n[0], au_w_sizes[1], au_w_size_n[1], au_w_sizes[2], au_w_size_n[2], au_w_sizes[3],
+		    au_w_size_n[3], a_ns / 1000, mn_ns / 1000, mx_ns / 1000, au_w_long);
+		au_w_last = au_w_calls = au_w_gap_sum = au_w_gap_max = au_w_long = 0;
+		au_w_gap_min = ~0ULL;
+		au_w_min = ~0u;
+		au_w_max = 0;
+		for (unsigned k = 0; k < 4; k++) {
+			au_w_sizes[k] = au_w_size_n[k] = 0;
+		}
+	}
 	return ok;
 }
 
