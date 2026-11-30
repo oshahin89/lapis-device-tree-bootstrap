@@ -196,3 +196,7 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   -- buffers with a blit copy and fill, an in-memory .metallib (hakios's layout) of fill_id + tri_flat_vs/fs and the
   three functions' types, fill_id's compute pipeline with -setBytes:, a render pipeline into a 64x64 RGBA8 target
   cleared red, tri_flat's first triangle, getBytes:. Run from rc.jobs in place of hmtest.
+- hm7 on the phone: the plug-in loads in 38 ms, HakiosMetalDevice registered as a subclass of _MTLDevice; its init
+  refuses any process but backboardd: `lapis_mtltest is not shown the device: the window server is (metal_all=1:
+  every process; metal_procs=NAME,NAME: those too)`. hm8 = the same image with boot-arg metal_procs=lapis_mtltest
+  (safe: without metal= Metal finds the plug-in in no other process).
