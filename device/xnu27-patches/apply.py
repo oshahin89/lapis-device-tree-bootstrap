@@ -453,6 +453,8 @@ ufshc_write_log(uint32_t lba, const uint8_t *src, uint32_t blocks)
 	c.upiu[14] = (uint8_t)(bytes >> 8);
 	c.upiu[15] = (uint8_t)bytes;
 	c.upiu[16] = 0x2a;                      /* WRITE(10) */
+	c.upiu[17] = 0x08;                      /* FUA: on the medium before the answer, not in the device's cache
+	                                         * (the lock-screen boot's flushes were lost to a long Power press) */
 	c.upiu[18] = (uint8_t)(lba >> 24);
 	c.upiu[19] = (uint8_t)(lba >> 16);
 	c.upiu[20] = (uint8_t)(lba >> 8);
