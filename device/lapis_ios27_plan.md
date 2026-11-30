@@ -248,3 +248,16 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
   then switched back to UEFI's, `lapis ufs: this kernel's list did not go in`, init found no root, and the
   kernel returned after `load_init_program: /sbin/launchd`.
 - Fix: apply.py edit 7 asks again (up to 4 times) while the proof's answer is a UNIT ATTENTION in our list.
+
+### 2026-11-30: k16, k17
+
+- k16 (proof asked again): the UFS works -- the second TEST UNIT READY came back GOOD, `/dev/ufs_iosroot` is
+  read by the kernel's own driver, block 0 is APFS. Then `exec: SIGKILL to init[1]` (namespace 9 = EXEC,
+  code 1 = BAD_MACHO) and `unexpected SIGKILL of init`.
+- Cause: hakios links init, stage0, child, var_store with `-static` (lib/libmini, no dyld). Without Apple's
+  ld64 on this PC they were linked by ld64.lld, which ignores `-static` and wrote `/usr/lib/dyld` into them;
+  md0 has no dyld. The workflow's `mini` job now builds them on macOS with Apple's ld64 (artifact
+  `lapis-xnu27-mini`); they went into flashboot-tree and root26-darwin-tree and both images were rebuilt
+  (the old ones kept as `*.apfs.lld` in ~/ios27).
+- QEMU with the k16 kernel: stage0 mounts md1 on /hakios, init runs and waits for the UFS (none in QEMU)
+  and halts. k17 = the same kernel with the new RAM disks.
