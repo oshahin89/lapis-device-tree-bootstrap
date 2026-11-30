@@ -130,6 +130,25 @@ def main(root):
          '\tif (lapis_log_write_ok(upiu, dw0)) {\t/* lapis: the sweetlog area alone (apply.py 6) */\n'
          '\t\treturn NULL;\n'
          '\t}\n', before=False)
+    # 7: the proof's first TEST UNIT READY after the reset answers CHECK CONDITION, UNIT ATTENTION (sense key 6,
+    # asc 29: a reset occurred), response 01, in this kernel's own list (k15's pstore log, 2026-11-30): the
+    # controller did run it from this list. The UNIT ATTENTION is cleared by that answer: ask again.
+    edit(root, 'bsd/dev/board/ufshc.c',
+         '\tocs = s->utrd[2] & 0xff;\n\thc_proofs++;\n',
+         '\tfor (int lapis_try = 0; lapis_try < 4 && e == EIO && (s->utrd[2] & 0xff) == OCS_SUCCESS &&\n'
+         '\t    (((volatile const uint8_t *)s->ucd)[UCD_RESPONSE] & 0x3f) == UPIU_RESPONSE &&\n'
+         '\t    (((volatile const uint8_t *)s->ucd)[UCD_RESPONSE + 34 + 2] & 0x0f) == 6; lapis_try++) {\n'
+         '\t\t/* lapis: UNIT ATTENTION came back in this list: TEST UNIT READY again (apply.py 7) */\n'
+         '\t\thc_say("ufs: native: lapis: the proof came back with UNIT ATTENTION in this list: TEST UNIT READY again\\n");\n'
+         '\t\thc_make_tur(&c, (uint8_t)__builtin_ctz(hc_lun_mask), SLOT_PROOF);\n'
+         '\t\te = hc_place(s, &c, 0);\n'
+         '\t\tif (e == 0) {\n'
+         '\t\t\te = hc_ring(s);\n'
+         '\t\t}\n'
+         '\t\tif (e == 0) {\n'
+         '\t\t\te = hc_complete(s, "the proof\'s TEST UNIT READY", true);\n'
+         '\t\t}\n'
+         '\t}\n')
     path = os.path.join(root, 'bsd/dev/board/ufshc.c')
     with open(path) as f:
         hc = f.read()
