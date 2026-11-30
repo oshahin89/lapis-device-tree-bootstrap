@@ -150,3 +150,10 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   bitcode alone (entry NULL). Fix in lapis_target.c (patches26/0001, hunk +6): no name given -> the module's own
   entry point's (info.entry_point). hm3 = that Mesa built here (incremental, 13 s; the first locally built Mesa to
   boot) + the same test.
+- **hm3 on the phone: G3 step 2 passes (0 failures)**, with the first locally built Mesa (chained fixups) booted:
+  everything of step 1; texture round trip 0 of 4096 wrong; blit 0 wrong, nothing outside; clear 0 of 4096 not red
+  (1.1 ms); tri_flat's program made in 7 ms; its first triangle: inside (2,61) ff804020, outside (61,2) ff0000ff
+  (1.5 ms); the square under a scissor on the left half: 0 of 2048 wrong each side; a depth attachment refused by
+  name; 40 command buffers in order; nothing left allocated. The usual 16 background crashes (fileindexerd etc., as
+  k46..hm2). Mesa is built here from now on. Next: step 3 -- IOSurface textures (the kernel maps a surface's pages
+  into a GPU VM; LapisGPU import) -- and HakiosMetalCA.m built against lapis_hakios_metal.c.
