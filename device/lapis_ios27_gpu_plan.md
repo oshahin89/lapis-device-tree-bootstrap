@@ -104,3 +104,10 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   LC_DYLD_INFO_ONLY binds, and iOS 27's dyld does not take them in a header marked arm64e (CI's Xcode ld writes chained
   fixups). build-mesa26-linux.sh now links with `-Wl,-fixup_chains` (both files LC_DYLD_CHAINED_FIXUPS); its next boot
   test is k48. k47b = k47 with CI's Mesa (run 46488471157) for the trace.
+- **k47b (CI Mesa) found it:** the trace says `submission 0 completed` -- lapis-drm got number 0 for its submission.
+  After each submit it asks the group's last number (LapisGPU request 0x7d with seq 0, timeout 0), and the kernel also
+  waited (no time) on that number: "not done yet" returned kIOReturnTimeout, and MIG drops a failed reply's out-data,
+  so Mesa got seq 0 -- a fence that is always done -- for every submission the GPU had not finished at once. Mesa read
+  back and reused buffers (its command streams too) while the GPU still ran them: the readback lag since k44, and
+  after the 100 quick clears nothing ran any more (green, triangle, 100 frames all ffbf40ff). Fix (LapisGPU.cpp): seq 0
+  only answers the number, always successfully. k48 = that kernel (local, 5 s) + CI's Mesa.

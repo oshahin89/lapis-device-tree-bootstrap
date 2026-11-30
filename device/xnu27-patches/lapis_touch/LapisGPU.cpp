@@ -701,8 +701,14 @@ LapisGPUUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments 
 		if (slot <= 0 || slot >= LG_GROUPS || !(fGroups & (1u << slot))) {
 			return kIOReturnNotFound;
 		}
+		/*
+		 * seq 0 asks for the group's last submission's number, and only that: it must not also wait. MIG drops a
+		 * reply's out-data when the call fails, so a "not done yet" here handed lapis-drm number 0 -- a fence that
+		 * is always done -- for every submission the GPU had not finished at once (k47: Mesa read back and reused
+		 * buffers, its command streams too, while the GPU still ran them; the readback lag since k44).
+		 */
 		uint32_t seq = r.wait.seq ? r.wait.seq : lapis_gpu_group_seq(slot);
-		int w = seq == 0 ? 0 : lapis_gpu_group_wait(slot, seq,
+		int w = (seq == 0 || r.wait.seq == 0) ? 0 : lapis_gpu_group_wait(slot, seq,
 		    r.wait.timeout_ns > 0 ? (uint64_t) r.wait.timeout_ns / 1000 : 0);
 		r.wait.seq = seq;
 		ret = w == 0 ? kIOReturnSuccess : w == -1 ? kIOReturnTimeout : kIOReturnIOError;
