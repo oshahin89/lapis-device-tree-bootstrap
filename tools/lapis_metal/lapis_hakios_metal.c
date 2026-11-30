@@ -4,9 +4,12 @@
  * Adreno driver, answered here over liblapis_gallium's lapis_gpu_* interface (Mesa 26 panfrost over LapisGPU, with
  * hakios's AIR front end inside: AIR -> NIR -> panfrost). device_lapis_ios27_gpu_plan.md, stage G3.
  *
- * What is served, step 1: the device, buffers, .metallib libraries, compute kernels (with function constants) and
+ * What is served -- step 1: the device, buffers, .metallib libraries, compute kernels (with function constants) and
  * their resources, queues and command buffers with copy, fill and buffer-only dispatches, commit with a callback in
- * commit order, wait, status, error. Everything else answers as hakios's core answers what it does not serve: NULL
+ * commit order, wait, status, error; step 2: 1D and 2D textures of the process's own (levels; replace and read of
+ * level 0), samplers, programs (a vertex and a fragment function, constants, blending, a vertex descriptor), draws
+ * (plain, instanced, indexed) into colour attachment 0 with viewport, scissor and blend colour, clear passes,
+ * same-size texture blits, mipmaps. Everything else answers as hakios's core answers what it does not serve: NULL
  * or -1, with the reason in hakios_metal_error().
  *
  * The model: liblapis_gallium has one gallium context per process; a command buffer records its work and, at commit,
@@ -56,6 +59,11 @@ extern void lapis_gpu_compute_free(struct lapis_gpu *gpu, struct lapis_gpu_compu
 extern int lapis_gpu_dispatch(struct lapis_gpu *gpu, struct lapis_gpu_compute *c, struct lapis_gpu_buf *const *bufs,
     const uint64_t *offsets, unsigned num_bufs, const uint32_t grid[3], const uint32_t block[3]);
 
+struct lapis_gpu_tex;
+extern void lapis_gpu_gen_mipmaps(struct lapis_gpu *gpu, struct lapis_gpu_tex *tex);
+extern int lapis_gpu_tex_copy(struct lapis_gpu *gpu, struct lapis_gpu_tex *dst, unsigned dst_level, unsigned dx, unsigned dy,
+    struct lapis_gpu_tex *src, unsigned src_level, unsigned sx, unsigned sy, unsigned w, unsigned h);
+
 #define EXPORT __attribute__((visibility("default")))
 
 /* --- errors --- */
@@ -70,7 +78,7 @@ fail(const char *fmt, ...)
 	va_end(ap);
 }
 
-#define NOT_SERVED(what) fail("%s is not served on the Mali yet (lapis G3 step 1: buffers, copy, fill, compute)", what)
+#define NOT_SERVED(what) fail("%s is not served on the Mali yet (lapis G3)", what)
 
 EXPORT const char *
 hakios_metal_error(void)
@@ -486,7 +494,14 @@ hakios_metal_argument_buffer_layout(const void *bitcode, size_t size, unsigned s
 }
 
 /* --- queues and command buffers --- */
-enum op_kind { OP_COPY, OP_FILL, OP_DISPATCH };
+enum op_kind { OP_COPY, OP_FILL, OP_DISPATCH, OP_DRAW, OP_CLEAR, OP_BLIT, OP_MIPMAPS };
+
+/* (step 2's objects, defined with their calls below) */
+struct draw;
+static void draw_release(struct draw *d);
+static void texture_unref(hakios_metal_texture *t);
+static struct lapis_gpu_tex *tex_of(hakios_metal_texture *t);
+static int run_draw(struct lapis_gpu *gpu, enum op_kind kind, struct draw *d, char *error, size_t error_size);
 
 struct op {
 	enum op_kind kind;
@@ -498,6 +513,9 @@ struct op {
 	unsigned count;
 	hakios_metal_buffer **bufs;
 	uint64_t *offsets;
+	struct draw *draw;                   /* draw, clear */
+	hakios_metal_texture *ta, *tb;       /* blit: from, to; mipmaps: ta */
+	unsigned rect[8];                    /* blit: from level, x, y, w, h, to level, x, y */
 };
 
 struct hakios_metal_queue {
@@ -526,6 +544,9 @@ struct hakios_metal_cb {
 	pthread_mutex_t lock;
 	pthread_cond_t done;
 	bool freed_by_owner, callback_done;
+	hakios_metal_texture *vtex[31];      /* the vertex stage's textures and samplers for the draws that follow */
+	hakios_metal_sampler *vsamp[16];
+	bool indirect;                       /* the next draw was made indirect */
 };
 
 static void
@@ -541,6 +562,9 @@ ops_release(hakios_metal_cb *cb)
 			buffer_unref(o->bufs[j]);
 		free(o->bufs);
 		free(o->offsets);
+		draw_release(o->draw);
+		texture_unref(o->ta);
+		texture_unref(o->tb);
 	}
 	free(cb->ops);
 	cb->ops = NULL;
@@ -917,6 +941,21 @@ hakios_metal_cb_commit(hakios_metal_cb *cb, void (*callback)(hakios_metal_cb *cb
 				}
 				break;
 			}
+			case OP_DRAW:
+			case OP_CLEAR:
+				if (run_draw(gpu, o->kind, o->draw, cb->error, sizeof(cb->error)) != 0)
+					cb->failed = true;
+				break;
+			case OP_BLIT:
+				if (lapis_gpu_tex_copy(gpu, tex_of(o->tb), o->rect[5], o->rect[6], o->rect[7], tex_of(o->ta), o->rect[0], o->rect[1],
+				    o->rect[2], o->rect[3], o->rect[4]) != 0) {
+					cb->failed = true;
+					snprintf(cb->error, sizeof(cb->error), "panfrost refused the blit");
+				}
+				break;
+			case OP_MIPMAPS:
+				lapis_gpu_gen_mipmaps(gpu, tex_of(o->ta));
+				break;
 			}
 		}
 		cb->fence = lapis_gpu_flush(gpu);
@@ -977,23 +1016,25 @@ EXPORT void
 hakios_metal_cb_counts(hakios_metal_cb *cb, unsigned *passes, unsigned *draws, unsigned *dispatches, unsigned *copies,
     unsigned *clears)
 {
-	unsigned d = 0, c = 0;
+	unsigned d = 0, c = 0, dr = 0, cl = 0;
 	for (unsigned i = 0; cb && i < cb->num_ops; i++) {
-		if (cb->ops[i].kind == OP_DISPATCH)
-			d++;
-		else
-			c++;
+		switch (cb->ops[i].kind) {
+		case OP_DISPATCH: d++; break;
+		case OP_DRAW: dr++; break;
+		case OP_CLEAR: cl++; break;
+		default: c++; break;
+		}
 	}
 	if (passes)
-		*passes = 0;
+		*passes = dr + cl;
 	if (draws)
-		*draws = 0;
+		*draws = dr;
 	if (dispatches)
 		*dispatches = d;
 	if (copies)
 		*copies = c;
 	if (clears)
-		*clears = 0;
+		*clears = cl;
 }
 
 EXPORT int
@@ -1013,21 +1054,303 @@ hakios_metal_cb_append(hakios_metal_cb *cb, hakios_metal_cb *other)
 	return cb->failed ? -1 : 0;
 }
 
-/* --- what step 1 does not serve: the answers hakios's core gives for what it does not serve --- */
+/* --- textures (G3 step 2): liblapis_gallium's, linear, 1D or 2D, in Metal's own pixel formats --- */
+struct lapis_gpu_tex;
+extern struct lapis_gpu_tex *lapis_gpu_tex_new3(struct lapis_gpu *gpu, unsigned width, unsigned height, unsigned format,
+    unsigned levels, unsigned mtl_type);
+extern void lapis_gpu_tex_free(struct lapis_gpu *gpu, struct lapis_gpu_tex *tex);
+extern int lapis_gpu_tex_read(struct lapis_gpu *gpu, struct lapis_gpu_tex *tex, unsigned x, unsigned y, unsigned w, unsigned h,
+    void *dst, size_t dst_stride);
+extern int lapis_gpu_tex_write(struct lapis_gpu *gpu, struct lapis_gpu_tex *tex, unsigned x, unsigned y, unsigned w, unsigned h,
+    const void *src, size_t src_stride);
+extern void lapis_gpu_gen_mipmaps(struct lapis_gpu *gpu, struct lapis_gpu_tex *tex);
+extern int lapis_gpu_tex_copy(struct lapis_gpu *gpu, struct lapis_gpu_tex *dst, unsigned dst_level, unsigned dx, unsigned dy,
+    struct lapis_gpu_tex *src, unsigned src_level, unsigned sx, unsigned sy, unsigned w, unsigned h);
 
-EXPORT hakios_metal_texture *hakios_metal_texture_new(hakios_metal_device *d, unsigned t, unsigned f, unsigned w, unsigned h, unsigned u)
-{ (void)d; (void)t; (void)f; (void)w; (void)h; (void)u; NOT_SERVED("a texture"); return NULL; }
+struct hakios_metal_texture {
+	int refs;
+	hakios_metal_device *device;
+	struct lapis_gpu_tex *t;
+	unsigned type, format, width, height, levels, usage, bpp;
+	uint64_t bytes;
+};
+
+/* bytes a pixel of MTLPixelFormat F as liblapis_gallium stores it (its mtl_format table), 0 when it does not take F */
+static unsigned
+format_bpp(unsigned f)
+{
+	switch (f) {
+	case 1: case 10: case 12: case 13: case 14:
+		return 1;
+	case 20: case 22: case 23: case 24: case 25: case 30: case 32: case 33: case 34: case 40: case 43:
+		return 2;
+	case 53: case 54: case 55: case 60: case 62: case 63: case 64: case 65: case 70: case 71: case 72: case 73: case 74:
+	case 80: case 81: case 90: case 91: case 92: case 93: case 94:
+		return 4;
+	case 103: case 104: case 105: case 110: case 112: case 113: case 114: case 115:
+	case 550: case 552: case 553: case 554: case 555:
+		return 8;
+	case 123: case 124: case 125:
+		return 16;
+	default:
+		return 0;
+	}
+}
+
+static struct lapis_gpu_tex *
+tex_of(hakios_metal_texture *t)
+{
+	return t->t;
+}
+
+static hakios_metal_texture *
+texture_ref(hakios_metal_texture *t)
+{
+	if (t)
+		__atomic_add_fetch(&t->refs, 1, __ATOMIC_RELAXED);
+	return t;
+}
+
+static void
+texture_unref(hakios_metal_texture *t)
+{
+	if (t && __atomic_sub_fetch(&t->refs, 1, __ATOMIC_ACQ_REL) == 0) {
+		lapis_gpu_tex_free(t->device->gpu, t->t);
+		__atomic_sub_fetch(&t->device->allocated, t->bytes, __ATOMIC_RELAXED);
+		free(t);
+	}
+}
+
+static uint64_t
+plan(unsigned bpp, unsigned w, unsigned h, unsigned levels)
+{
+	uint64_t total = 0;
+	for (unsigned l = 0; l < levels; l++) {
+		unsigned lw = w >> l ? w >> l : 1, lh = h >> l ? h >> l : 1;
+		total += (uint64_t)lw * lh * bpp;
+	}
+	return total;
+}
+
+EXPORT hakios_metal_texture *
+hakios_metal_texture_new_levels(hakios_metal_device *device, unsigned type, unsigned pixel_format, unsigned width,
+    unsigned height, unsigned levels, unsigned usage)
+{
+	if (!device) {
+		fail("no device");
+		return NULL;
+	}
+	if (type != 0 && type != 2) {
+		fail("texture type %u: 1D (0) and 2D (2) are served on the Mali so far", type);
+		return NULL;
+	}
+	unsigned bpp = format_bpp(pixel_format);
+	if (!bpp) {
+		fail("pixel format %u is not served on the Mali", pixel_format);
+		return NULL;
+	}
+	if (!width || !height || width > 16384 || height > 16384) {
+		fail("a %u x %u texture: 1 to 16384 a side", width, height);
+		return NULL;
+	}
+	unsigned max_levels = 1;
+	for (unsigned s = width > height ? width : height; s > 1; s >>= 1)
+		max_levels++;
+	if (!levels || levels > max_levels) {
+		fail("%u levels for a %u x %u texture: 1 to %u", levels, width, height, max_levels);
+		return NULL;
+	}
+	struct lapis_gpu_tex *lt = lapis_gpu_tex_new3(device->gpu, width, height, pixel_format, levels, type);
+	if (!lt) {
+		fail("panfrost made no %u x %u texture of format %u", width, height, pixel_format);
+		return NULL;
+	}
+	hakios_metal_texture *t = calloc(1, sizeof(*t));
+	t->refs = 1;
+	t->device = device;
+	t->t = lt;
+	t->type = type;
+	t->format = pixel_format;
+	t->width = width;
+	t->height = type == 0 ? 1 : height;
+	t->levels = levels;
+	t->usage = usage;
+	t->bpp = bpp;
+	t->bytes = plan(bpp, width, t->height, levels);
+	__atomic_add_fetch(&device->allocated, t->bytes, __ATOMIC_RELAXED);
+	return t;
+}
+
+EXPORT hakios_metal_texture *
+hakios_metal_texture_new(hakios_metal_device *device, unsigned type, unsigned pixel_format, unsigned width, unsigned height,
+    unsigned usage)
+{
+	return hakios_metal_texture_new_levels(device, type, pixel_format, width, height, 1, usage);
+}
+
+EXPORT void hakios_metal_texture_free(hakios_metal_texture *t) { texture_unref(t); }
+EXPORT unsigned hakios_metal_texture_origin(hakios_metal_texture *t) { (void)t; return 0; }
+EXPORT unsigned hakios_metal_texture_levels(hakios_metal_texture *t) { return t ? t->levels : 0; }
+EXPORT unsigned hakios_metal_texture_samples(hakios_metal_texture *t) { (void)t; return 1; }
+EXPORT unsigned hakios_metal_texture_depth(hakios_metal_texture *t) { (void)t; return 1; }
+EXPORT unsigned hakios_metal_texture_width(hakios_metal_texture *t) { return t ? t->width : 0; }
+EXPORT unsigned hakios_metal_texture_height(hakios_metal_texture *t) { return t ? t->height : 0; }
+EXPORT unsigned hakios_metal_texture_format(hakios_metal_texture *t) { return t ? t->format : 0; }
+EXPORT unsigned hakios_metal_texture_type(hakios_metal_texture *t) { return t ? t->type : 0; }
+EXPORT unsigned hakios_metal_texture_usage(hakios_metal_texture *t) { return t ? t->usage : 0; }
+EXPORT unsigned hakios_metal_texture_bytes_per_pixel(hakios_metal_texture *t) { return t ? t->bpp : 0; }
+EXPORT uint64_t hakios_metal_texture_allocated_bytes(hakios_metal_texture *t) { return t ? t->bytes : 0; }
+EXPORT unsigned hakios_metal_texture_iosurface(hakios_metal_texture *t) { (void)t; return 0; }
+/* the GPU's rows are panfrost's, not mapped into the process: replace and read copy them */
+EXPORT void *hakios_metal_texture_contents(hakios_metal_texture *t) { (void)t; return NULL; }
+EXPORT uint64_t hakios_metal_texture_bytes_per_row(hakios_metal_texture *t) { return t ? (uint64_t)t->width * t->bpp : 0; }
+EXPORT uint64_t hakios_metal_texture_gpu_address(hakios_metal_texture *t) { return (uint64_t)(uintptr_t)t; }
+EXPORT uint64_t hakios_metal_texture_resource_id(hakios_metal_texture *t) { return (uint64_t)(uintptr_t)t; }
+
+EXPORT int
+hakios_metal_format_block(unsigned pixel_format, unsigned *block_w, unsigned *block_h, unsigned *bytes)
+{
+	unsigned bpp = format_bpp(pixel_format);
+	if (!bpp) {
+		fail("pixel format %u is not served on the Mali", pixel_format);
+		return 0;
+	}
+	if (block_w)
+		*block_w = 1;
+	if (block_h)
+		*block_h = 1;
+	if (bytes)
+		*bytes = bpp;
+	return 1;
+}
+
+EXPORT int
+hakios_metal_texture_plan_bytes(unsigned type, unsigned pixel_format, unsigned width, unsigned height, unsigned depth,
+    unsigned levels, unsigned samples, unsigned usage, uint64_t *bytes)
+{
+	(void)usage;
+	unsigned bpp = format_bpp(pixel_format);
+	if ((type != 0 && type != 2) || !bpp || depth > 1 || samples > 1 || !width || !height) {
+		fail("a texture of type %u, format %u, depth %u, %u samples is not served on the Mali", type, pixel_format, depth,
+		    samples);
+		return -1;
+	}
+	*bytes = plan(bpp, width, type == 0 ? 1 : height, levels ? levels : 1);
+	return 0;
+}
+
+static int
+region_ok(hakios_metal_texture *t, unsigned level, unsigned x, unsigned y, unsigned w, unsigned h, uint64_t bytes_per_row)
+{
+	if (!t) {
+		fail("no texture");
+		return 0;
+	}
+	if (level != 0) {
+		fail("mip level %u from the processor: level 0 is served on the Mali so far", level);
+		return 0;
+	}
+	if (!w || !h || x > t->width || w > t->width - x || y > t->height || h > t->height - y) {
+		fail("region %u,%u %ux%u outside the %ux%u texture", x, y, w, h, t->width, t->height);
+		return 0;
+	}
+	if (bytes_per_row < (uint64_t)w * t->bpp) {
+		fail("%llu bytes a row for %u pixels of %u bytes", (unsigned long long)bytes_per_row, w, t->bpp);
+		return 0;
+	}
+	return 1;
+}
+
+EXPORT int
+hakios_metal_texture_replace_level(hakios_metal_texture *t, unsigned level, unsigned x, unsigned y, unsigned w, unsigned h,
+    const void *bytes, uint64_t bytes_per_row)
+{
+	if (!region_ok(t, level, x, y, w, h, bytes_per_row))
+		return -1;
+	if (lapis_gpu_tex_write(t->device->gpu, t->t, x, y, w, h, bytes, (size_t)bytes_per_row) != 0) {
+		fail("panfrost refused the write");
+		return -1;
+	}
+	return 0;
+}
+
+EXPORT int
+hakios_metal_texture_read_level(hakios_metal_texture *t, unsigned level, unsigned x, unsigned y, unsigned w, unsigned h,
+    void *bytes, uint64_t bytes_per_row)
+{
+	if (!region_ok(t, level, x, y, w, h, bytes_per_row))
+		return -1;
+	if (lapis_gpu_tex_read(t->device->gpu, t->t, x, y, w, h, bytes, (size_t)bytes_per_row) != 0) {
+		fail("panfrost could not map the texture");
+		return -1;
+	}
+	return 0;
+}
+
+EXPORT int
+hakios_metal_texture_replace(hakios_metal_texture *t, unsigned x, unsigned y, unsigned w, unsigned h, const void *bytes,
+    uint64_t bytes_per_row)
+{
+	return hakios_metal_texture_replace_level(t, 0, x, y, w, h, bytes, bytes_per_row);
+}
+
+EXPORT int
+hakios_metal_texture_read(hakios_metal_texture *t, unsigned x, unsigned y, unsigned w, unsigned h, void *bytes,
+    uint64_t bytes_per_row)
+{
+	return hakios_metal_texture_read_level(t, 0, x, y, w, h, bytes, bytes_per_row);
+}
+
+EXPORT int
+hakios_metal_texture_replace_3d(hakios_metal_texture *t, unsigned level, unsigned x, unsigned y, unsigned z, unsigned w,
+    unsigned h, unsigned d, const void *bytes, uint64_t bytes_per_row, uint64_t bytes_per_image)
+{
+	(void)bytes_per_image;
+	if (z != 0 || d != 1) {
+		fail("slices %u..%u: one slice is served on the Mali so far", z, z + d - 1);
+		return -1;
+	}
+	return hakios_metal_texture_replace_level(t, level, x, y, w, h, bytes, bytes_per_row);
+}
+
+EXPORT int
+hakios_metal_texture_read_3d(hakios_metal_texture *t, unsigned level, unsigned x, unsigned y, unsigned z, unsigned w,
+    unsigned h, unsigned d, void *bytes, uint64_t bytes_per_row, uint64_t bytes_per_image)
+{
+	(void)bytes_per_image;
+	if (z != 0 || d != 1) {
+		fail("slices %u..%u: one slice is served on the Mali so far", z, z + d - 1);
+		return -1;
+	}
+	return hakios_metal_texture_read_level(t, level, x, y, w, h, bytes, bytes_per_row);
+}
+
+EXPORT int
+hakios_metal_buffer_holds_region(hakios_metal_buffer *buffer, uint64_t offset, hakios_metal_texture *texture, unsigned w,
+    unsigned h, unsigned d, uint64_t bytes_per_row, uint64_t bytes_per_image)
+{
+	if (!buffer || !texture || !w || !h) {
+		fail("no buffer, no texture or an empty region");
+		return -1;
+	}
+	uint64_t need = (uint64_t)(h - 1) * bytes_per_row + (uint64_t)w * texture->bpp;
+	if (d > 1)
+		need += (uint64_t)(d - 1) * bytes_per_image;
+	if (offset > buffer->length || need > buffer->length - offset) {
+		fail("the region needs %llu bytes from %llu of a %llu-byte buffer", (unsigned long long)need,
+		    (unsigned long long)offset, (unsigned long long)buffer->length);
+		return -1;
+	}
+	return 0;
+}
+
+/* what is not served yet: IOSurface (step 3, the kernel must map a surface for the GPU), compression, multisampling,
+ * views, swizzles, textures over buffers, 3D, arrays, cubes */
 EXPORT hakios_metal_texture *hakios_metal_texture_new_compressed(hakios_metal_device *d, unsigned f, unsigned w, unsigned h, unsigned u)
 { (void)d; (void)f; (void)w; (void)h; (void)u; NOT_SERVED("a compressed texture"); return NULL; }
-EXPORT unsigned hakios_metal_texture_origin(hakios_metal_texture *t) { (void)t; return 0; }
-EXPORT hakios_metal_texture *hakios_metal_texture_new_levels(hakios_metal_device *d, unsigned t, unsigned f, unsigned w, unsigned h,
-    unsigned l, unsigned u)
-{ (void)d; (void)t; (void)f; (void)w; (void)h; (void)l; (void)u; NOT_SERVED("a mipmapped texture"); return NULL; }
-EXPORT unsigned hakios_metal_texture_levels(hakios_metal_texture *t) { (void)t; return 1; }
 EXPORT hakios_metal_texture *hakios_metal_texture_new_multisample(hakios_metal_device *d, unsigned f, unsigned w, unsigned h,
     unsigned s, unsigned u)
 { (void)d; (void)f; (void)w; (void)h; (void)s; (void)u; NOT_SERVED("a multisample texture"); return NULL; }
-EXPORT unsigned hakios_metal_texture_samples(hakios_metal_texture *t) { (void)t; return 1; }
 EXPORT hakios_metal_texture *hakios_metal_texture_new_iosurface(hakios_metal_device *d, unsigned id, unsigned p, unsigned f,
     unsigned w, unsigned h, unsigned u)
 { (void)d; (void)id; (void)p; (void)f; (void)w; (void)h; (void)u; NOT_SERVED("an IOSurface texture"); return NULL; }
@@ -1042,25 +1365,6 @@ EXPORT hakios_metal_texture *hakios_metal_texture_new_swizzled(hakios_metal_text
 EXPORT hakios_metal_texture *hakios_metal_texture_new_view(hakios_metal_texture *t, unsigned f, unsigned ty, unsigned bl,
     unsigned l, unsigned bs, unsigned s)
 { (void)t; (void)f; (void)ty; (void)bl; (void)l; (void)bs; (void)s; NOT_SERVED("a texture view"); return NULL; }
-EXPORT int hakios_metal_texture_plan_bytes(unsigned t, unsigned f, unsigned w, unsigned h, unsigned d, unsigned l, unsigned s,
-    unsigned u, uint64_t *bytes)
-{ (void)t; (void)f; (void)w; (void)h; (void)d; (void)l; (void)s; (void)u; (void)bytes; NOT_SERVED("a texture's size"); return -1; }
-EXPORT uint64_t hakios_metal_texture_allocated_bytes(hakios_metal_texture *t) { (void)t; return 0; }
-EXPORT unsigned hakios_metal_texture_iosurface(hakios_metal_texture *t) { (void)t; return 0; }
-EXPORT uint64_t hakios_metal_texture_resource_id(hakios_metal_texture *t) { return (uint64_t)(uintptr_t)t; }
-EXPORT uint64_t hakios_metal_sampler_resource_id(hakios_metal_sampler *s) { return (uint64_t)(uintptr_t)s; }
-EXPORT void hakios_metal_texture_free(hakios_metal_texture *t) { (void)t; }
-EXPORT void *hakios_metal_texture_contents(hakios_metal_texture *t) { (void)t; return NULL; }
-EXPORT uint64_t hakios_metal_texture_bytes_per_row(hakios_metal_texture *t) { (void)t; return 0; }
-EXPORT uint64_t hakios_metal_texture_gpu_address(hakios_metal_texture *t) { (void)t; return 0; }
-EXPORT unsigned hakios_metal_texture_width(hakios_metal_texture *t) { (void)t; return 0; }
-EXPORT unsigned hakios_metal_texture_height(hakios_metal_texture *t) { (void)t; return 0; }
-EXPORT unsigned hakios_metal_texture_format(hakios_metal_texture *t) { (void)t; return 0; }
-EXPORT unsigned hakios_metal_texture_type(hakios_metal_texture *t) { (void)t; return 0; }
-EXPORT unsigned hakios_metal_texture_usage(hakios_metal_texture *t) { (void)t; return 0; }
-EXPORT unsigned hakios_metal_texture_bytes_per_pixel(hakios_metal_texture *t) { (void)t; return 0; }
-EXPORT int hakios_metal_format_block(unsigned f, unsigned *bw, unsigned *bh, unsigned *bytes)
-{ (void)f; (void)bw; (void)bh; (void)bytes; NOT_SERVED("a pixel format"); return 0; }
 EXPORT hakios_metal_texture *hakios_metal_texture_new_3d(hakios_metal_device *d, unsigned f, unsigned w, unsigned h, unsigned dp, unsigned u)
 { (void)d; (void)f; (void)w; (void)h; (void)dp; (void)u; NOT_SERVED("a 3D texture"); return NULL; }
 EXPORT hakios_metal_texture *hakios_metal_texture_new_array(hakios_metal_device *d, unsigned f, unsigned w, unsigned h, unsigned l, unsigned u)
@@ -1073,44 +1377,263 @@ EXPORT hakios_metal_texture *hakios_metal_texture_new_cube(hakios_metal_device *
 EXPORT hakios_metal_texture *hakios_metal_texture_new_layered(hakios_metal_device *d, unsigned t, unsigned f, unsigned w, unsigned h,
     unsigned l, unsigned lv, unsigned u)
 { (void)d; (void)t; (void)f; (void)w; (void)h; (void)l; (void)lv; (void)u; NOT_SERVED("a layered mipmapped texture"); return NULL; }
-EXPORT unsigned hakios_metal_texture_depth(hakios_metal_texture *t) { (void)t; return 1; }
-EXPORT int hakios_metal_texture_replace_3d(hakios_metal_texture *t, unsigned l, unsigned x, unsigned y, unsigned z, unsigned w,
-    unsigned h, unsigned d, const void *b, uint64_t bpr, uint64_t bpi)
-{ (void)t; (void)l; (void)x; (void)y; (void)z; (void)w; (void)h; (void)d; (void)b; (void)bpr; (void)bpi; NOT_SERVED("texture writes"); return -1; }
-EXPORT int hakios_metal_texture_read_3d(hakios_metal_texture *t, unsigned l, unsigned x, unsigned y, unsigned z, unsigned w,
-    unsigned h, unsigned d, void *b, uint64_t bpr, uint64_t bpi)
-{ (void)t; (void)l; (void)x; (void)y; (void)z; (void)w; (void)h; (void)d; (void)b; (void)bpr; (void)bpi; NOT_SERVED("texture reads"); return -1; }
-EXPORT int hakios_metal_texture_replace(hakios_metal_texture *t, unsigned x, unsigned y, unsigned w, unsigned h, const void *b, uint64_t bpr)
-{ (void)t; (void)x; (void)y; (void)w; (void)h; (void)b; (void)bpr; NOT_SERVED("texture writes"); return -1; }
-EXPORT int hakios_metal_texture_read(hakios_metal_texture *t, unsigned x, unsigned y, unsigned w, unsigned h, void *b, uint64_t bpr)
-{ (void)t; (void)x; (void)y; (void)w; (void)h; (void)b; (void)bpr; NOT_SERVED("texture reads"); return -1; }
-EXPORT int hakios_metal_texture_replace_level(hakios_metal_texture *t, unsigned l, unsigned x, unsigned y, unsigned w, unsigned h,
-    const void *b, uint64_t bpr)
-{ (void)t; (void)l; (void)x; (void)y; (void)w; (void)h; (void)b; (void)bpr; NOT_SERVED("texture writes"); return -1; }
-EXPORT int hakios_metal_texture_read_level(hakios_metal_texture *t, unsigned l, unsigned x, unsigned y, unsigned w, unsigned h,
-    void *b, uint64_t bpr)
-{ (void)t; (void)l; (void)x; (void)y; (void)w; (void)h; (void)b; (void)bpr; NOT_SERVED("texture reads"); return -1; }
-EXPORT int hakios_metal_buffer_holds_region(hakios_metal_buffer *b, uint64_t o, hakios_metal_texture *t, unsigned w, unsigned h,
-    unsigned d, uint64_t bpr, uint64_t bpi)
-{ (void)b; (void)o; (void)t; (void)w; (void)h; (void)d; (void)bpr; (void)bpi; NOT_SERVED("texture regions"); return -1; }
-EXPORT hakios_metal_sampler *hakios_metal_sampler_new(hakios_metal_device *d, const struct hakios_metal_sampler_desc *desc)
-{ (void)d; (void)desc; NOT_SERVED("a sampler"); return NULL; }
-EXPORT void hakios_metal_sampler_free(hakios_metal_sampler *s) { (void)s; }
-EXPORT const uint32_t *hakios_metal_sampler_words(hakios_metal_sampler *s) { (void)s; return NULL; }
 
-EXPORT hakios_metal_program *hakios_metal_program_new(hakios_metal_library *vl, const char *vs, hakios_metal_library *fl,
-    const char *fs, unsigned f)
-{ (void)vl; (void)vs; (void)fl; (void)fs; (void)f; NOT_SERVED("a render program"); return NULL; }
-EXPORT hakios_metal_program *hakios_metal_program_new_bitcode(const void *v, size_t vn, const void *fb, size_t fn, unsigned f)
-{ (void)v; (void)vn; (void)fb; (void)fn; (void)f; NOT_SERVED("a render program"); return NULL; }
-EXPORT hakios_metal_program *hakios_metal_program_new_bitcode_constants(const void *v, size_t vn, const hakios_metal_constant *vc,
-    unsigned vcn, const void *fb, size_t fn, const hakios_metal_constant *fc, unsigned fcn, unsigned f)
-{ (void)v; (void)vn; (void)vc; (void)vcn; (void)fb; (void)fn; (void)fc; (void)fcn; (void)f; NOT_SERVED("a render program"); return NULL; }
-EXPORT hakios_metal_program *hakios_metal_program_new_bitcode_linked(const void *v, size_t vn, const hakios_metal_constant *vc,
-    unsigned vcn, const void *fb, size_t fn, const hakios_metal_constant *fc, unsigned fcn, const hakios_metal_linked *l,
-    unsigned ln, unsigned f)
-{ (void)v; (void)vn; (void)vc; (void)vcn; (void)fb; (void)fn; (void)fc; (void)fcn; (void)l; (void)ln; (void)f;
-  NOT_SERVED("a render program"); return NULL; }
+/* --- samplers --- */
+struct lapis_gpu_sampler_desc {
+	unsigned min_filter, mag_filter, mip_filter, s, t, r, normalized, border, compare, max_aniso;
+	float lod_min, lod_max;
+};
+extern void *lapis_gpu_sampler_new(struct lapis_gpu *gpu, const struct lapis_gpu_sampler_desc *d);
+extern void lapis_gpu_sampler_free(struct lapis_gpu *gpu, void *sampler);
+
+struct hakios_metal_sampler {
+	int refs;
+	hakios_metal_device *device;
+	void *cso;
+};
+
+static hakios_metal_sampler *
+sampler_ref(hakios_metal_sampler *s)
+{
+	if (s)
+		__atomic_add_fetch(&s->refs, 1, __ATOMIC_RELAXED);
+	return s;
+}
+
+static void
+sampler_unref(hakios_metal_sampler *s)
+{
+	if (s && __atomic_sub_fetch(&s->refs, 1, __ATOMIC_ACQ_REL) == 0) {
+		lapis_gpu_sampler_free(s->device->gpu, s->cso);
+		free(s);
+	}
+}
+
+EXPORT hakios_metal_sampler *
+hakios_metal_sampler_new(hakios_metal_device *device, const struct hakios_metal_sampler_desc *desc)
+{
+	if (!device || !desc) {
+		fail("no device or no descriptor");
+		return NULL;
+	}
+	if (desc->s_address > 5 || desc->t_address > 5 || desc->r_address > 5 || desc->min_filter > 1 || desc->mag_filter > 1 ||
+	    desc->mip_filter > 2 || desc->compare_function > 7 || desc->border_color > 2) {
+		fail("a sampler mode past Metal's numbers");
+		return NULL;
+	}
+	struct lapis_gpu_sampler_desc d = {
+		.min_filter = desc->min_filter, .mag_filter = desc->mag_filter, .mip_filter = desc->mip_filter,
+		.s = desc->s_address, .t = desc->t_address, .r = desc->r_address, .normalized = desc->normalized_coordinates != 0,
+		.border = desc->border_color, .compare = desc->compare_function, .max_aniso = desc->max_anisotropy,
+		.lod_min = desc->lod_min_clamp, .lod_max = desc->lod_max_clamp,
+	};
+	void *cso = lapis_gpu_sampler_new(device->gpu, &d);
+	if (!cso) {
+		fail("panfrost made no sampler");
+		return NULL;
+	}
+	hakios_metal_sampler *s = calloc(1, sizeof(*s));
+	s->refs = 1;
+	s->device = device;
+	s->cso = cso;
+	return s;
+}
+
+EXPORT void hakios_metal_sampler_free(hakios_metal_sampler *s) { sampler_unref(s); }
+EXPORT const uint32_t *hakios_metal_sampler_words(hakios_metal_sampler *s) { (void)s; return NULL; }
+EXPORT uint64_t hakios_metal_sampler_resource_id(hakios_metal_sampler *s) { return (uint64_t)(uintptr_t)s; }
+
+/* --- programs: a vertex and a fragment function made into panfrost shaders by liblapis_gallium (render_new2) --- */
+struct lapis_gpu_render;
+struct lapis_gpu_render_desc {
+	unsigned blend_enabled, rgb_op, alpha_op, src_rgb, dst_rgb, src_alpha, dst_alpha, write_mask;
+	struct { unsigned format, offset, buffer; } attribs[31];
+	struct { unsigned stride, step_function, step_rate; } layouts[31];
+	const struct lapis_gpu_constant *vs_consts, *fs_consts;
+	unsigned num_vs_consts, num_fs_consts;
+};
+extern struct lapis_gpu_render *lapis_gpu_render_new2(struct lapis_gpu *gpu, const void *vs, size_t vs_size,
+    const char *vs_entry, const void *fs, size_t fs_size, const char *fs_entry, const struct lapis_gpu_render_desc *desc,
+    char *error, size_t error_size);
+extern void lapis_gpu_render_free(struct lapis_gpu *gpu, struct lapis_gpu_render *r);
+
+#define MAX_RENDERS 16
+
+struct hakios_metal_program {
+	int refs;
+	hakios_metal_device *device;
+	void *vs, *fs;
+	size_t vs_size, fs_size;
+	struct lapis_gpu_constant *vs_consts, *fs_consts;
+	struct lapis_gpu_render_desc desc;
+	pthread_mutex_t lock;
+	struct lapis_gpu_render *render;       /* for desc as it is now; NULL when desc changed since */
+	struct lapis_gpu_render *old[MAX_RENDERS];   /* earlier ones, which recorded draws may still name */
+	unsigned num_old;
+	char name[8];
+};
+
+static hakios_metal_program *
+program_ref(hakios_metal_program *p)
+{
+	__atomic_add_fetch(&p->refs, 1, __ATOMIC_RELAXED);
+	return p;
+}
+
+static void
+program_unref(hakios_metal_program *p)
+{
+	if (p && __atomic_sub_fetch(&p->refs, 1, __ATOMIC_ACQ_REL) == 0) {
+		struct lapis_gpu *gpu = p->device->gpu;
+		lapis_gpu_render_free(gpu, p->render);
+		for (unsigned i = 0; i < p->num_old; i++)
+			lapis_gpu_render_free(gpu, p->old[i]);
+		free(p->vs);
+		free(p->fs);
+		free(p->vs_consts);
+		free(p->fs_consts);
+		pthread_mutex_destroy(&p->lock);
+		free(p);
+	}
+}
+
+/* the panfrost shaders for the program's state as it is now; NULL with the reason */
+static struct lapis_gpu_render *
+program_render(hakios_metal_program *p)
+{
+	pthread_mutex_lock(&p->lock);
+	if (!p->render) {
+		char why[400] = "";
+		p->render = lapis_gpu_render_new2(p->device->gpu, p->vs, p->vs_size, NULL, p->fs, p->fs_size, NULL, &p->desc, why,
+		    sizeof(why));
+		if (!p->render)
+			fail("%s", why[0] ? why : "the program did not compile");
+	}
+	struct lapis_gpu_render *r = p->render;
+	pthread_mutex_unlock(&p->lock);
+	return r;
+}
+
+/* the state changed: the next draw compiles again (the old shaders stay for draws already recorded) */
+static void
+program_dirty(hakios_metal_program *p)
+{
+	pthread_mutex_lock(&p->lock);
+	if (p->render) {
+		if (p->num_old == MAX_RENDERS) {
+			/* (a program re-described this often keeps only the latest; the oldest go with the program) */
+			lapis_gpu_render_free(p->device->gpu, p->old[0]);
+			memmove(p->old, p->old + 1, (MAX_RENDERS - 1) * sizeof(p->old[0]));
+			p->num_old--;
+		}
+		p->old[p->num_old++] = p->render;
+		p->render = NULL;
+	}
+	pthread_mutex_unlock(&p->lock);
+}
+
+static struct lapis_gpu_constant *
+consts_copy(const hakios_metal_constant *c, unsigned n)
+{
+	struct lapis_gpu_constant *out = n ? calloc(n, sizeof(*out)) : NULL;
+	for (unsigned i = 0; i < n; i++) {
+		out[i].index = (int32_t)c[i].index;
+		out[i].bits = c[i].bits;
+	}
+	return out;
+}
+
+EXPORT hakios_metal_program *
+hakios_metal_program_new_bitcode_linked(const void *vs_bitcode, size_t vs_size, const hakios_metal_constant *vs_constants,
+    unsigned vs_count, const void *fs_bitcode, size_t fs_size, const hakios_metal_constant *fs_constants, unsigned fs_count,
+    const hakios_metal_linked *linked, unsigned count, unsigned color_pixel_format)
+{
+	(void)linked;
+	hakios_metal_device *device = hakios_metal_open();
+	if (!device)
+		return NULL;
+	if (count) {
+		NOT_SERVED("a pipeline with linked functions");
+		return NULL;
+	}
+	if (!vs_bitcode || !vs_size) {
+		fail("a program without a vertex function");
+		return NULL;
+	}
+	if (!fs_bitcode || !fs_size) {
+		NOT_SERVED("a pipeline without a fragment function");
+		return NULL;
+	}
+	if (color_pixel_format && !format_bpp(color_pixel_format)) {
+		fail("colour attachment format %u is not served on the Mali", color_pixel_format);
+		return NULL;
+	}
+	hakios_metal_program *p = calloc(1, sizeof(*p));
+	p->refs = 1;
+	p->device = device;
+	pthread_mutex_init(&p->lock, NULL);
+	p->vs = malloc(vs_size);
+	memcpy(p->vs, vs_bitcode, vs_size);
+	p->vs_size = vs_size;
+	p->fs = malloc(fs_size);
+	memcpy(p->fs, fs_bitcode, fs_size);
+	p->fs_size = fs_size;
+	p->vs_consts = consts_copy(vs_constants, vs_count);
+	p->fs_consts = consts_copy(fs_constants, fs_count);
+	p->desc.write_mask = 0xf;
+	p->desc.vs_consts = p->vs_consts;
+	p->desc.num_vs_consts = vs_count;
+	p->desc.fs_consts = p->fs_consts;
+	p->desc.num_fs_consts = fs_count;
+	snprintf(p->name, sizeof(p->name), "vs+fs");
+	if (!program_render(p)) {     /* compiled now, so a refusal is the pipeline's */
+		char why[512];
+		snprintf(why, sizeof(why), "%s", last_error);
+		program_unref(p);
+		fail("%s", why);
+		return NULL;
+	}
+	return p;
+}
+
+EXPORT hakios_metal_program *
+hakios_metal_program_new_bitcode_constants(const void *vs_bitcode, size_t vs_size, const hakios_metal_constant *vs_constants,
+    unsigned vs_count, const void *fs_bitcode, size_t fs_size, const hakios_metal_constant *fs_constants, unsigned fs_count,
+    unsigned color_pixel_format)
+{
+	return hakios_metal_program_new_bitcode_linked(vs_bitcode, vs_size, vs_constants, vs_count, fs_bitcode, fs_size,
+	    fs_constants, fs_count, NULL, 0, color_pixel_format);
+}
+
+EXPORT hakios_metal_program *
+hakios_metal_program_new_bitcode(const void *vs_bitcode, size_t vs_size, const void *fs_bitcode, size_t fs_size,
+    unsigned color_pixel_format)
+{
+	return hakios_metal_program_new_bitcode_linked(vs_bitcode, vs_size, NULL, 0, fs_bitcode, fs_size, NULL, 0, NULL, 0,
+	    color_pixel_format);
+}
+
+EXPORT hakios_metal_program *
+hakios_metal_program_new(hakios_metal_library *vs_library, const char *vs, hakios_metal_library *fs_library, const char *fs,
+    unsigned color_pixel_format)
+{
+	const void *vbc, *fbc;
+	size_t vn, fn;
+	if (!vs_library || !fs_library || !vs || !fs) {
+		fail("no library or no function name");
+		return NULL;
+	}
+	if (lapis_gpu_metallib_function(vs_library->data, vs_library->size, vs, &vbc, &vn) != 0) {
+		fail("the library has no function %s", vs);
+		return NULL;
+	}
+	if (lapis_gpu_metallib_function(fs_library->data, fs_library->size, fs, &fbc, &fn) != 0) {
+		fail("the library has no function %s", fs);
+		return NULL;
+	}
+	return hakios_metal_program_new_bitcode(vbc, vn, fbc, fn, color_pixel_format);
+}
+
 EXPORT hakios_metal_program *hakios_metal_program_specialize(hakios_metal_program *b, const void *fb, size_t fn,
     const hakios_metal_constant *fc, unsigned fcn, unsigned bi, const void *bytes, size_t len)
 { (void)b; (void)fb; (void)fn; (void)fc; (void)fcn; (void)bi; (void)bytes; (void)len; NOT_SERVED("a specialized program"); return NULL; }
@@ -1120,72 +1643,450 @@ EXPORT hakios_metal_program *hakios_metal_program_specialize_part(hakios_metal_p
 EXPORT int hakios_metal_function_control_bytes(const void *fb, size_t fn, const hakios_metal_constant *fc, unsigned fcn,
     unsigned bi, size_t len, uint8_t *mask)
 { (void)fb; (void)fn; (void)fc; (void)fcn; (void)bi; (void)len; (void)mask; NOT_SERVED("control bytes"); return -1; }
+
+EXPORT void hakios_metal_program_free(hakios_metal_program *p) { program_unref(p); }
+EXPORT const char *hakios_metal_program_name(hakios_metal_program *p) { return p ? p->name : ""; }
 EXPORT unsigned hakios_metal_program_stage_words(hakios_metal_program *p, unsigned s) { (void)p; (void)s; return 0; }
-EXPORT void hakios_metal_program_free(hakios_metal_program *p) { (void)p; }
-EXPORT const char *hakios_metal_program_name(hakios_metal_program *p) { (void)p; return ""; }
+/* (liblapis_gallium checks a draw's bindings itself and does not hand a program's resources out) */
 EXPORT unsigned hakios_metal_program_resource_count(hakios_metal_program *p, unsigned s) { (void)p; (void)s; return 0; }
 EXPORT int hakios_metal_program_resource(hakios_metal_program *p, unsigned s, unsigned i, unsigned *k, unsigned *x, unsigned *b)
 { (void)p; (void)s; (void)i; (void)k; (void)x; (void)b; return -1; }
-EXPORT int hakios_metal_program_set_vertex_attribute(hakios_metal_program *p, unsigned i, unsigned f, unsigned o, unsigned b)
-{ (void)p; (void)i; (void)f; (void)o; (void)b; NOT_SERVED("a vertex descriptor"); return -1; }
-EXPORT int hakios_metal_program_set_vertex_layout(hakios_metal_program *p, unsigned b, unsigned s, unsigned f, unsigned r)
-{ (void)p; (void)b; (void)s; (void)f; (void)r; NOT_SERVED("a vertex descriptor"); return -1; }
-EXPORT void hakios_metal_program_set_blend(hakios_metal_program *p, int e, unsigned ro, unsigned ao, unsigned sr, unsigned dr,
-    unsigned sa, unsigned da, unsigned m)
-{ (void)p; (void)e; (void)ro; (void)ao; (void)sr; (void)dr; (void)sa; (void)da; (void)m; }
-EXPORT int hakios_metal_program_set_samples(hakios_metal_program *p, unsigned s) { (void)p; return s == 1 ? 0 : -1; }
-EXPORT int hakios_metal_program_set_blend_at(hakios_metal_program *p, unsigned i, int e, unsigned ro, unsigned ao, unsigned sr,
-    unsigned dr, unsigned sa, unsigned da, unsigned m)
-{ (void)p; (void)i; (void)e; (void)ro; (void)ao; (void)sr; (void)dr; (void)sa; (void)da; (void)m; return -1; }
-EXPORT unsigned hakios_metal_program_color_writes(hakios_metal_program *p) { (void)p; return 0; }
 
-EXPORT int hakios_metal_cb_draw(hakios_metal_cb *cb, hakios_metal_program *p, const struct hakios_metal_render_pass *pass,
-    const struct hakios_metal_viewport *v, const struct hakios_metal_scissor *s, unsigned prim, unsigned vs, unsigned vc,
-    unsigned ic, hakios_metal_buffer *const *vb, const uint64_t *vo, unsigned vn, hakios_metal_buffer *const *fb,
-    const uint64_t *fo, unsigned fn)
-{ (void)p; (void)pass; (void)v; (void)s; (void)prim; (void)vs; (void)vc; (void)ic; (void)vb; (void)vo; (void)vn; (void)fb;
-  (void)fo; (void)fn; return cb ? refuse(cb, "a draw is not served on the Mali yet") : -1; }
-EXPORT int hakios_metal_cb_draw2(hakios_metal_cb *cb, hakios_metal_program *p, const struct hakios_metal_render_pass *pass,
-    const struct hakios_metal_viewport *v, const struct hakios_metal_scissor *s, unsigned prim, unsigned vs, unsigned vc,
-    unsigned ic, hakios_metal_buffer *const *vb, const uint64_t *vo, unsigned vn, hakios_metal_buffer *const *fb,
-    const uint64_t *fo, unsigned fn, hakios_metal_texture *const *ft, unsigned ftn, hakios_metal_sampler *const *fsm, unsigned fsn)
-{ (void)p; (void)pass; (void)v; (void)s; (void)prim; (void)vs; (void)vc; (void)ic; (void)vb; (void)vo; (void)vn; (void)fb;
-  (void)fo; (void)fn; (void)ft; (void)ftn; (void)fsm; (void)fsn; return cb ? refuse(cb, "a draw is not served on the Mali yet") : -1; }
-EXPORT int hakios_metal_cb_draw3(hakios_metal_cb *cb, hakios_metal_program *p, const struct hakios_metal_render_pass *pass,
-    const struct hakios_metal_viewport *v, const struct hakios_metal_scissor *s, unsigned prim, unsigned vs, unsigned vc,
-    unsigned ic, unsigned bi, hakios_metal_buffer *const *vb, const uint64_t *vo, unsigned vn, hakios_metal_buffer *const *fb,
-    const uint64_t *fo, unsigned fn, hakios_metal_texture *const *ft, unsigned ftn, hakios_metal_sampler *const *fsm, unsigned fsn)
-{ (void)p; (void)pass; (void)v; (void)s; (void)prim; (void)vs; (void)vc; (void)ic; (void)bi; (void)vb; (void)vo; (void)vn; (void)fb;
-  (void)fo; (void)fn; (void)ft; (void)ftn; (void)fsm; (void)fsn; return cb ? refuse(cb, "a draw is not served on the Mali yet") : -1; }
-EXPORT int hakios_metal_cb_draw_indexed(hakios_metal_cb *cb, hakios_metal_program *p, const struct hakios_metal_render_pass *pass,
-    const struct hakios_metal_viewport *v, const struct hakios_metal_scissor *s, unsigned prim, unsigned icount, unsigned itype,
-    hakios_metal_buffer *ib, uint64_t io, unsigned ic, int bv, unsigned bi, hakios_metal_buffer *const *vb, const uint64_t *vo,
-    unsigned vn, hakios_metal_buffer *const *fb, const uint64_t *fo, unsigned fn, hakios_metal_texture *const *ft, unsigned ftn,
-    hakios_metal_sampler *const *fsm, unsigned fsn)
-{ (void)p; (void)pass; (void)v; (void)s; (void)prim; (void)icount; (void)itype; (void)ib; (void)io; (void)ic; (void)bv; (void)bi;
-  (void)vb; (void)vo; (void)vn; (void)fb; (void)fo; (void)fn; (void)ft; (void)ftn; (void)fsm; (void)fsn;
-  return cb ? refuse(cb, "a draw is not served on the Mali yet") : -1; }
-EXPORT void hakios_metal_cb_set_vertex_textures(hakios_metal_cb *cb, hakios_metal_texture *const *t, unsigned tn,
-    hakios_metal_sampler *const *s, unsigned sn)
-{ (void)cb; (void)t; (void)tn; (void)s; (void)sn; }
-EXPORT int hakios_metal_cb_clear(hakios_metal_cb *cb, const struct hakios_metal_render_pass *pass)
-{ (void)pass; return cb ? refuse(cb, "a clear pass is not served on the Mali yet") : -1; }
-EXPORT int hakios_metal_cb_blit(hakios_metal_cb *cb, hakios_metal_texture *f, unsigned fl, unsigned sx, unsigned sy, unsigned sw,
-    unsigned sh, hakios_metal_texture *t, unsigned tl, unsigned dx, unsigned dy, unsigned dw, unsigned dh, int lin)
-{ (void)f; (void)fl; (void)sx; (void)sy; (void)sw; (void)sh; (void)t; (void)tl; (void)dx; (void)dy; (void)dw; (void)dh; (void)lin;
-  return cb ? refuse(cb, "a texture blit is not served on the Mali yet") : -1; }
+EXPORT int
+hakios_metal_program_set_vertex_attribute(hakios_metal_program *p, unsigned index, unsigned format, unsigned offset,
+    unsigned buffer_index)
+{
+	if (!p || index > 30 || buffer_index > 30) {
+		fail("attribute %u of buffer %u: 0 to 30", index, buffer_index);
+		return -1;
+	}
+	p->desc.attribs[index].format = format;
+	p->desc.attribs[index].offset = offset;
+	p->desc.attribs[index].buffer = buffer_index;
+	program_dirty(p);
+	return 0;
+}
+
+EXPORT int
+hakios_metal_program_set_vertex_layout(hakios_metal_program *p, unsigned buffer_index, unsigned stride, unsigned step_function,
+    unsigned step_rate)
+{
+	if (!p || buffer_index > 30) {
+		fail("layout of buffer %u: 0 to 30", buffer_index);
+		return -1;
+	}
+	p->desc.layouts[buffer_index].stride = stride;
+	p->desc.layouts[buffer_index].step_function = step_function;
+	p->desc.layouts[buffer_index].step_rate = step_rate;
+	program_dirty(p);
+	return 0;
+}
+
+EXPORT void
+hakios_metal_program_set_blend(hakios_metal_program *p, int enabled, unsigned rgb_op, unsigned alpha_op, unsigned src_rgb,
+    unsigned dst_rgb, unsigned src_alpha, unsigned dst_alpha, unsigned write_mask)
+{
+	if (!p)
+		return;
+	p->desc.blend_enabled = enabled != 0;
+	p->desc.rgb_op = rgb_op;
+	p->desc.alpha_op = alpha_op;
+	p->desc.src_rgb = src_rgb;
+	p->desc.dst_rgb = dst_rgb;
+	p->desc.src_alpha = src_alpha;
+	p->desc.dst_alpha = dst_alpha;
+	p->desc.write_mask = write_mask;
+	program_dirty(p);
+}
+
+EXPORT int
+hakios_metal_program_set_blend_at(hakios_metal_program *p, unsigned index, int enabled, unsigned rgb_op, unsigned alpha_op,
+    unsigned src_rgb, unsigned dst_rgb, unsigned src_alpha, unsigned dst_alpha, unsigned write_mask)
+{
+	if (index > 7)
+		return -1;
+	if (index == 0)
+		hakios_metal_program_set_blend(p, enabled, rgb_op, alpha_op, src_rgb, dst_rgb, src_alpha, dst_alpha, write_mask);
+	return 0;   /* (attachments 1..7 are refused at the draw: one colour attachment on the Mali so far) */
+}
+
+EXPORT int hakios_metal_program_set_samples(hakios_metal_program *p, unsigned s) { (void)p; return s == 1 ? 0 : -1; }
+EXPORT unsigned hakios_metal_program_color_writes(hakios_metal_program *p) { return p && p->desc.write_mask ? 1 : 0; }
+
+/* --- draws, clears, blits, mipmaps: recorded as ops, run at commit --- */
+struct lapis_gpu_draw_args {
+	struct lapis_gpu_buf *vbufs[31], *fbufs[31];
+	uint64_t voffs[31], foffs[31];
+	struct lapis_gpu_tex *vtex[31], *ftex[31];
+	void *vsamp[16], *fsamp[16];
+	unsigned mtl_prim, start, count, instances, base_instance;
+	struct lapis_gpu_buf *ibuf;
+	uint64_t ioff;
+	unsigned index_size;
+	int base_vertex;
+};
+extern int lapis_gpu_pass_begin(struct lapis_gpu *gpu, struct lapis_gpu_tex *target, int clear, const double rgba[4]);
+extern void lapis_gpu_viewport(struct lapis_gpu *gpu, const double v[6]);
+extern void lapis_gpu_scissor(struct lapis_gpu *gpu, unsigned x, unsigned y, unsigned w, unsigned h);
+extern void lapis_gpu_blend_color(struct lapis_gpu *gpu, const float rgba[4]);
+extern int lapis_gpu_draw2(struct lapis_gpu *gpu, struct lapis_gpu_render *r, const struct lapis_gpu_draw_args *a);
+
+struct draw {
+	hakios_metal_program *program;
+	struct lapis_gpu_render *render;
+	hakios_metal_texture *target;
+	int clear;
+	double clear_color[4];
+	float blend_color[4];
+	int has_viewport, has_scissor;
+	double viewport[6];
+	unsigned scissor[4];
+	struct lapis_gpu_draw_args args;
+	/* the references the draw holds */
+	hakios_metal_buffer *bufs[63];        /* 31 vertex, 31 fragment, the index buffer */
+	hakios_metal_texture *texs[62];
+	hakios_metal_sampler *samps[32];
+};
+
+static void
+draw_release(struct draw *d)
+{
+	if (!d)
+		return;
+	program_unref(d->program);
+	texture_unref(d->target);
+	for (unsigned i = 0; i < 63; i++)
+		buffer_unref(d->bufs[i]);
+	for (unsigned i = 0; i < 62; i++)
+		texture_unref(d->texs[i]);
+	for (unsigned i = 0; i < 32; i++)
+		sampler_unref(d->samps[i]);
+	free(d);
+}
+
+/* what a pass descriptor asks that the Mali path does not do yet; NULL when it is all served */
+static const char *
+pass_refusal(const struct hakios_metal_render_pass *pass)
+{
+	if (!pass || !pass->color0)
+		return "a pass without colour attachment 0";
+	if (pass->depth || pass->stencil)
+		return "a depth or stencil attachment is not served on the Mali yet";
+	for (unsigned i = 0; i < 7; i++)
+		if (pass->more[i].texture)
+			return "colour attachments past 0 are not served on the Mali yet";
+	if (pass->color0_level || pass->color0_slice)
+		return "drawing into a level or slice past 0 is not served on the Mali yet";
+	if (pass->visibility_mode)
+		return "visibility results are not served on the Mali yet";
+	if (pass->cull_mode)
+		return "culling is not served on the Mali yet";
+	if (pass->depth_state_set || pass->stencil_state_set)
+		return "depth and stencil tests are not served on the Mali yet";
+	return NULL;
+}
+
+static int
+record_draw(hakios_metal_cb *cb, hakios_metal_program *program, const struct hakios_metal_render_pass *pass,
+    const struct hakios_metal_viewport *viewport, const struct hakios_metal_scissor *scissor, unsigned primitive,
+    unsigned start, unsigned count, unsigned instance_count, unsigned base_instance, hakios_metal_buffer *index_buffer,
+    uint64_t index_offset, unsigned index_type, int base_vertex,
+    hakios_metal_buffer *const *vs_buffers, const uint64_t *vs_offsets, unsigned vs_count,
+    hakios_metal_buffer *const *fs_buffers, const uint64_t *fs_offsets, unsigned fs_count,
+    hakios_metal_texture *const *fs_textures, unsigned fs_texture_count,
+    hakios_metal_sampler *const *fs_samplers, unsigned fs_sampler_count);
+
+EXPORT int
+hakios_metal_cb_draw_indexed(hakios_metal_cb *cb, hakios_metal_program *program, const struct hakios_metal_render_pass *pass,
+    const struct hakios_metal_viewport *viewport, const struct hakios_metal_scissor *scissor, unsigned primitive,
+    unsigned index_count, unsigned index_type, hakios_metal_buffer *index_buffer, uint64_t index_offset,
+    unsigned instance_count, int base_vertex, unsigned base_instance,
+    hakios_metal_buffer *const *vs_buffers, const uint64_t *vs_offsets, unsigned vs_count,
+    hakios_metal_buffer *const *fs_buffers, const uint64_t *fs_offsets, unsigned fs_count,
+    hakios_metal_texture *const *fs_textures, unsigned fs_texture_count,
+    hakios_metal_sampler *const *fs_samplers, unsigned fs_sampler_count)
+{
+	if (!cb || !recording(cb))
+		return -1;
+	if (!index_buffer)
+		return refuse(cb, "an indexed draw without an index buffer");
+	if (index_type > 1)
+		return refuse(cb, "index type %u: UInt16 (0) and UInt32 (1)", index_type);
+	if (base_vertex < 0)
+		return refuse(cb, "a negative base vertex");
+	uint64_t isize = index_type ? 4 : 2;
+	if (index_offset % isize || index_offset > index_buffer->length ||
+	    (uint64_t)index_count * isize > index_buffer->length - index_offset)
+		return refuse(cb, "%u indices at %llu of a %llu-byte index buffer", index_count, (unsigned long long)index_offset,
+		    (unsigned long long)index_buffer->length);
+	return record_draw(cb, program, pass, viewport, scissor, primitive, 0, index_count, instance_count, base_instance,
+	    index_buffer, index_offset, index_type, base_vertex, vs_buffers, vs_offsets, vs_count, fs_buffers, fs_offsets,
+	    fs_count, fs_textures, fs_texture_count, fs_samplers, fs_sampler_count);
+}
+
+EXPORT int
+hakios_metal_cb_draw3(hakios_metal_cb *cb, hakios_metal_program *program, const struct hakios_metal_render_pass *pass,
+    const struct hakios_metal_viewport *viewport, const struct hakios_metal_scissor *scissor, unsigned primitive,
+    unsigned vertex_start, unsigned vertex_count, unsigned instance_count, unsigned base_instance,
+    hakios_metal_buffer *const *vs_buffers, const uint64_t *vs_offsets, unsigned vs_count,
+    hakios_metal_buffer *const *fs_buffers, const uint64_t *fs_offsets, unsigned fs_count,
+    hakios_metal_texture *const *fs_textures, unsigned fs_texture_count,
+    hakios_metal_sampler *const *fs_samplers, unsigned fs_sampler_count)
+{
+	if (!cb || !recording(cb))
+		return -1;
+	return record_draw(cb, program, pass, viewport, scissor, primitive, vertex_start, vertex_count, instance_count,
+	    base_instance, NULL, 0, 0, 0, vs_buffers, vs_offsets, vs_count, fs_buffers, fs_offsets, fs_count, fs_textures,
+	    fs_texture_count, fs_samplers, fs_sampler_count);
+}
+
+EXPORT int
+hakios_metal_cb_draw2(hakios_metal_cb *cb, hakios_metal_program *program, const struct hakios_metal_render_pass *pass,
+    const struct hakios_metal_viewport *viewport, const struct hakios_metal_scissor *scissor, unsigned primitive,
+    unsigned vertex_start, unsigned vertex_count, unsigned instance_count,
+    hakios_metal_buffer *const *vs_buffers, const uint64_t *vs_offsets, unsigned vs_count,
+    hakios_metal_buffer *const *fs_buffers, const uint64_t *fs_offsets, unsigned fs_count,
+    hakios_metal_texture *const *fs_textures, unsigned fs_texture_count,
+    hakios_metal_sampler *const *fs_samplers, unsigned fs_sampler_count)
+{
+	return hakios_metal_cb_draw3(cb, program, pass, viewport, scissor, primitive, vertex_start, vertex_count, instance_count,
+	    0, vs_buffers, vs_offsets, vs_count, fs_buffers, fs_offsets, fs_count, fs_textures, fs_texture_count, fs_samplers,
+	    fs_sampler_count);
+}
+
+EXPORT int
+hakios_metal_cb_draw(hakios_metal_cb *cb, hakios_metal_program *program, const struct hakios_metal_render_pass *pass,
+    const struct hakios_metal_viewport *viewport, const struct hakios_metal_scissor *scissor, unsigned primitive,
+    unsigned vertex_start, unsigned vertex_count, unsigned instance_count,
+    hakios_metal_buffer *const *vs_buffers, const uint64_t *vs_offsets, unsigned vs_count,
+    hakios_metal_buffer *const *fs_buffers, const uint64_t *fs_offsets, unsigned fs_count)
+{
+	return hakios_metal_cb_draw3(cb, program, pass, viewport, scissor, primitive, vertex_start, vertex_count, instance_count,
+	    0, vs_buffers, vs_offsets, vs_count, fs_buffers, fs_offsets, fs_count, NULL, 0, NULL, 0);
+}
+
+EXPORT int
+hakios_metal_cb_clear(hakios_metal_cb *cb, const struct hakios_metal_render_pass *pass)
+{
+	if (!cb || !recording(cb))
+		return -1;
+	const char *why = pass_refusal(pass);
+	if (why)
+		return refuse(cb, "%s", why);
+	if (pass->load_action != 2)
+		return 0;    /* a pass with no draw and no Clear writes nothing */
+	struct draw *d = calloc(1, sizeof(*d));
+	d->target = texture_ref(pass->color0);
+	d->clear = 1;
+	memcpy(d->clear_color, pass->clear_color, sizeof(d->clear_color));
+	op_add(cb, OP_CLEAR)->draw = d;
+	return 0;
+}
+
+EXPORT int
+hakios_metal_cb_blit(hakios_metal_cb *cb, hakios_metal_texture *from, unsigned from_level, unsigned sx, unsigned sy,
+    unsigned sw, unsigned sh, hakios_metal_texture *to, unsigned to_level, unsigned dx, unsigned dy, unsigned dw,
+    unsigned dh, int linear)
+{
+	(void)linear;
+	if (!cb || !recording(cb))
+		return -1;
+	if (!from || !to)
+		return refuse(cb, "a blit without a texture");
+	if (sw != dw || sh != dh)
+		return refuse(cb, "a scaling blit (%ux%u to %ux%u) is not served on the Mali yet", sw, sh, dw, dh);
+	if (from->format != to->format)
+		return refuse(cb, "a blit from format %u to %u", from->format, to->format);
+	if (from_level >= from->levels || to_level >= to->levels)
+		return refuse(cb, "a blit of level %u to %u", from_level, to_level);
+	unsigned fw = from->width >> from_level ? from->width >> from_level : 1;
+	unsigned fh = from->height >> from_level ? from->height >> from_level : 1;
+	unsigned tw = to->width >> to_level ? to->width >> to_level : 1;
+	unsigned th = to->height >> to_level ? to->height >> to_level : 1;
+	if (!sw || !sh || sx > fw || sw > fw - sx || sy > fh || sh > fh - sy || dx > tw || dw > tw - dx || dy > th ||
+	    dh > th - dy)
+		return refuse(cb, "a blit outside a texture");
+	struct op *o = op_add(cb, OP_BLIT);
+	o->ta = texture_ref(from);
+	o->tb = texture_ref(to);
+	o->rect[0] = from_level; o->rect[1] = sx; o->rect[2] = sy; o->rect[3] = sw; o->rect[4] = sh;
+	o->rect[5] = to_level; o->rect[6] = dx; o->rect[7] = dy;
+	return 0;
+}
+
+EXPORT int
+hakios_metal_cb_generate_mipmaps(hakios_metal_cb *cb, hakios_metal_texture *t)
+{
+	if (!cb || !recording(cb))
+		return -1;
+	if (!t)
+		return refuse(cb, "mipmaps of no texture");
+	if (t->levels > 1)
+		op_add(cb, OP_MIPMAPS)->ta = texture_ref(t);
+	return 0;
+}
+
+EXPORT void
+hakios_metal_cb_set_vertex_textures(hakios_metal_cb *cb, hakios_metal_texture *const *textures, unsigned texture_count,
+    hakios_metal_sampler *const *samplers, unsigned sampler_count)
+{
+	if (!cb)
+		return;
+	memset(cb->vtex, 0, sizeof(cb->vtex));
+	memset(cb->vsamp, 0, sizeof(cb->vsamp));
+	for (unsigned i = 0; i < texture_count && i < 31; i++)
+		cb->vtex[i] = textures[i];
+	for (unsigned i = 0; i < sampler_count && i < 16; i++)
+		cb->vsamp[i] = samplers[i];
+}
+
 EXPORT int hakios_metal_cb_blit_rotated(hakios_metal_cb *cb, hakios_metal_texture *f, hakios_metal_texture *t, unsigned r)
 { (void)f; (void)t; (void)r; return cb ? refuse(cb, "a rotated blit is not served on the Mali yet") : -1; }
-EXPORT int hakios_metal_cb_generate_mipmaps(hakios_metal_cb *cb, hakios_metal_texture *t)
-{ (void)t; return cb ? refuse(cb, "mipmap generation is not served on the Mali yet") : -1; }
 EXPORT int hakios_metal_cb_dispatch_indirect(hakios_metal_cb *cb, hakios_metal_kernel *k, hakios_metal_buffer *a, uint64_t ao,
     const unsigned th[3], hakios_metal_buffer *const *b, const uint64_t *o, unsigned n, hakios_metal_texture *const *t,
     unsigned tn, hakios_metal_sampler *const *s, unsigned sn)
 { (void)k; (void)a; (void)ao; (void)th; (void)b; (void)o; (void)n; (void)t; (void)tn; (void)s; (void)sn;
   return cb ? refuse(cb, "an indirect dispatch is not served on the Mali yet") : -1; }
-EXPORT void hakios_metal_cb_set_indirect(hakios_metal_cb *cb, hakios_metal_buffer *a, uint64_t o) { (void)cb; (void)a; (void)o; }
+EXPORT void hakios_metal_cb_set_indirect(hakios_metal_cb *cb, hakios_metal_buffer *a, uint64_t o)
+{ if (cb) { cb->indirect = a != NULL; (void)o; } }
 EXPORT void hakios_metal_cb_set_threadgroup_length(hakios_metal_cb *cb, unsigned l) { (void)cb; (void)l; }
 
+static int
+record_draw(hakios_metal_cb *cb, hakios_metal_program *program, const struct hakios_metal_render_pass *pass,
+    const struct hakios_metal_viewport *viewport, const struct hakios_metal_scissor *scissor, unsigned primitive,
+    unsigned start, unsigned count, unsigned instance_count, unsigned base_instance, hakios_metal_buffer *index_buffer,
+    uint64_t index_offset, unsigned index_type, int base_vertex,
+    hakios_metal_buffer *const *vs_buffers, const uint64_t *vs_offsets, unsigned vs_count,
+    hakios_metal_buffer *const *fs_buffers, const uint64_t *fs_offsets, unsigned fs_count,
+    hakios_metal_texture *const *fs_textures, unsigned fs_texture_count,
+    hakios_metal_sampler *const *fs_samplers, unsigned fs_sampler_count)
+{
+	if (!program)
+		return refuse(cb, "a draw without a program");
+	const char *why = pass_refusal(pass);
+	if (why)
+		return refuse(cb, "%s", why);
+	if (cb->indirect) {
+		cb->indirect = false;
+		return refuse(cb, "an indirect draw is not served on the Mali yet");
+	}
+	if (primitive > 4)
+		return refuse(cb, "primitive type %u", primitive);
+	if (vs_count > 31 || fs_count > 31 || fs_texture_count > 31 || fs_sampler_count > 16)
+		return refuse(cb, "more than 31 buffers or textures, or 16 samplers, in a stage");
+	if (!count || !instance_count)
+		return hakios_metal_cb_clear(cb, pass);   /* nothing drawn: what the pass's Clear does, if it has one */
+	struct lapis_gpu_render *render = program_render(program);
+	if (!render)
+		return refuse(cb, "%s", last_error);
+	struct draw *d = calloc(1, sizeof(*d));
+	d->program = program_ref(program);
+	d->render = render;
+	d->target = texture_ref(pass->color0);
+	d->clear = pass->load_action == 2;
+	memcpy(d->clear_color, pass->clear_color, sizeof(d->clear_color));
+	memcpy(d->blend_color, pass->blend_color, sizeof(d->blend_color));
+	if (viewport) {
+		d->has_viewport = 1;
+		d->viewport[0] = viewport->x;
+		d->viewport[1] = viewport->y;
+		d->viewport[2] = viewport->width;
+		d->viewport[3] = viewport->height;
+		d->viewport[4] = viewport->znear;
+		d->viewport[5] = viewport->zfar;
+	}
+	if (scissor) {
+		d->has_scissor = 1;
+		d->scissor[0] = scissor->x;
+		d->scissor[1] = scissor->y;
+		d->scissor[2] = scissor->width;
+		d->scissor[3] = scissor->height;
+	}
+	struct lapis_gpu_draw_args *a = &d->args;
+	for (unsigned i = 0; i < vs_count; i++) {
+		if (vs_buffers[i]) {
+			d->bufs[i] = buffer_ref(vs_buffers[i]);
+			a->vbufs[i] = vs_buffers[i]->buf;
+			a->voffs[i] = vs_offsets ? vs_offsets[i] : 0;
+		}
+	}
+	for (unsigned i = 0; i < fs_count; i++) {
+		if (fs_buffers[i]) {
+			d->bufs[31 + i] = buffer_ref(fs_buffers[i]);
+			a->fbufs[i] = fs_buffers[i]->buf;
+			a->foffs[i] = fs_offsets ? fs_offsets[i] : 0;
+		}
+	}
+	for (unsigned i = 0; i < 31; i++) {
+		if (cb->vtex[i]) {
+			d->texs[i] = texture_ref(cb->vtex[i]);
+			a->vtex[i] = cb->vtex[i]->t;
+		}
+	}
+	for (unsigned i = 0; i < fs_texture_count; i++) {
+		if (fs_textures[i]) {
+			d->texs[31 + i] = texture_ref(fs_textures[i]);
+			a->ftex[i] = fs_textures[i]->t;
+		}
+	}
+	for (unsigned i = 0; i < 16; i++) {
+		if (cb->vsamp[i]) {
+			d->samps[i] = sampler_ref(cb->vsamp[i]);
+			a->vsamp[i] = cb->vsamp[i]->cso;
+		}
+	}
+	for (unsigned i = 0; i < fs_sampler_count; i++) {
+		if (fs_samplers[i]) {
+			d->samps[16 + i] = sampler_ref(fs_samplers[i]);
+			a->fsamp[i] = fs_samplers[i]->cso;
+		}
+	}
+	a->mtl_prim = primitive;
+	a->start = start;
+	a->count = count;
+	a->instances = instance_count;
+	a->base_instance = base_instance;
+	if (index_buffer) {
+		d->bufs[62] = buffer_ref(index_buffer);
+		a->ibuf = index_buffer->buf;
+		a->ioff = index_offset;
+		a->index_size = index_type ? 4 : 2;
+		a->base_vertex = base_vertex;
+	}
+	op_add(cb, OP_DRAW)->draw = d;
+	return 0;
+}
+
+
+/* a recorded draw or clear on the context, at commit (submit_lock held): each is a whole pass, as hakios's are */
+static int
+run_draw(struct lapis_gpu *gpu, enum op_kind kind, struct draw *d, char *error, size_t error_size)
+{
+	if (lapis_gpu_pass_begin(gpu, d->target->t, d->clear, d->clear_color) != 0) {
+		snprintf(error, error_size, "the pass did not begin");
+		return -1;
+	}
+	if (kind == OP_CLEAR)
+		return 0;
+	if (d->has_viewport)
+		lapis_gpu_viewport(gpu, d->viewport);
+	if (d->has_scissor)
+		lapis_gpu_scissor(gpu, d->scissor[0], d->scissor[1], d->scissor[2], d->scissor[3]);
+	lapis_gpu_blend_color(gpu, d->blend_color);
+	int r = lapis_gpu_draw2(gpu, d->render, &d->args);
+	if (r != 0) {
+		/* liblapis_gallium's codes: -(1000+i) a vertex buffer, -(2000+i) a texture, -(3000+i) a sampler, -(4000+i) a
+		 * constant buffer; 10000 more for the fragment stage's; -1 a vertex descriptor's buffer */
+		int m = -r, stage = m >= 10000;
+		m %= 10000;
+		const char *what = m >= 4000 ? "constant buffer" : m >= 3000 ? "sampler" : m >= 2000 ? "texture" : m >= 1000 ?
+		    "buffer" : "vertex descriptor buffer";
+		snprintf(error, error_size, "the %s function uses %s %d and nothing is bound there", stage ? "fragment" : "vertex",
+		    what, m >= 1000 ? m % 1000 : -1);
+		return -1;
+	}
+	return 0;
+}
 /* profiling and tiling knobs of the Adreno core: nothing to measure or tile here */
 EXPORT void hakios_metal_cb_set_profile(hakios_metal_cb *cb, int on) { (void)cb; (void)on; }
 EXPORT int hakios_metal_cb_pass_time(hakios_metal_cb *cb, unsigned i, unsigned *k, unsigned *w, unsigned *h, unsigned *d, double *us)

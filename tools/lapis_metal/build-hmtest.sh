@@ -18,8 +18,10 @@ export LD_LIBRARY_PATH=$H/usr/lib/x86_64-linux-gnu:$H/usr/lib/llvm-20/lib
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 
-"$LLVM/llvm-as" "$ROOT/tools/lapis_metal/kernels/fill_id.ll" -o "$W/fill_id.bc"
-(cd "$W" && xxd -i fill_id.bc | sed 's/unsigned char/static const unsigned char/; s/unsigned int/static const unsigned int/') > "$W/fill_id_bc.h"
+for k in fill_id tri_flat_vs tri_flat_fs; do
+	"$LLVM/llvm-as" "$ROOT/tools/lapis_metal/kernels/$k.ll" -o "$W/$k.bc"
+	(cd "$W" && xxd -i $k.bc | sed 's/unsigned char/static const unsigned char/; s/unsigned int/static const unsigned int/') > "$W/${k}_bc.h"
+done
 "$LLVM/clang" -target arm64-apple-ios16.0 -isysroot "$SDK" -fuse-ld="$TB/ld" -Wl,-fixup_chains -O2 -Wall -Wextra \
 	-Wno-unused-parameter -I"$HAKIOS_METAL_INC" -I"$W" -o "$OUT" \
 	"$ROOT/tools/lapis_metal/lapis_hakios_metal.c" "$ROOT/tools/lapis_metal/lapis_hmtest.c" "$GALLIUM"

@@ -135,3 +135,12 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   binary linked here with theos ld64 -fixup_chains that ran on iOS 27: the local Mesa build's linking is right too.
   Next, step 2: textures, samplers, clears, draws, blits and IOSurface textures over lapis_gpu_tex_* / render_new2 /
   draw2 (what HakiosMetalCA.m needs to draw), then HakiosMetalCA.m built against the core.
+- G3 step 2 written (hm2): textures (1D/2D, levels, replace/read of level 0 through lapis_gpu_tex_write/read: the
+  GPU's rows are not mapped into the process, so texture_contents is NULL), samplers, programs (render_new2 with
+  constants, blending and vertex descriptors; recompiled on the next draw after a change, the old shaders kept for
+  draws already recorded), draws (plain, instanced, indexed) into colour attachment 0 -- each a whole pass:
+  pass_begin + viewport + scissor + blend colour + draw2 at commit --, clear passes, same-size blits (tex_copy),
+  mipmaps. Refused by name: depth/stencil, attachments past 0, culling, visibility, indirect, scaling/rotated blits,
+  IOSurface (step 3: the kernel has to map a surface for the GPU), compressed/multisample/3D/array/cube/views,
+  linked functions, no-fragment pipelines, specialisation. The test adds a texture round trip, a 16x16 blit, a clear,
+  hakios's tri_flat (first triangle; then the square with a scissor over a Clear) and a depth-attachment refusal.

@@ -9,6 +9,13 @@
  *               dispatched over 64 x 16 threads with c = 0x1234 from a constant buffer: out[gid] = gid * 0x9E3779B1 + c
  *   order       40 command buffers, each a fill, committed back to back: callbacks in commit order, all completed
  *   refusal     a dispatch with its [[buffer(1)]] missing: refused by name, the command buffer in error
+ *   texture     (step 2) a 64x64 RGBA8 texture written and read back by the processor; a 16x16 region blitted into
+ *               another texture by the GPU
+ *   clear       a clear pass to red, read back
+ *   draw        hakios's tri_flat (vertex: two triangles from vertex_id, no buffer; fragment: one colour, RGBA8
+ *               20 40 80 ff) -- its first triangle over the red (the bottom-left half: inside and outside checked),
+ *               then both triangles over a Clear to blue with a scissor on the left half
+ *   refusal 2   a draw into a pass with a depth attachment: refused by name
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -20,6 +27,8 @@
 
 #include "hakios-metal/hakios_metal.h"
 #include "fill_id_bc.h"     /* fill_id.bc as fill_id_bc[] (xxd -i) */
+#include "tri_flat_vs_bc.h"
+#include "tri_flat_fs_bc.h"
 
 static int failures;
 
@@ -165,6 +174,133 @@ main(int argc, char **argv)
 			hakios_metal_buffer_free(out);
 			hakios_metal_buffer_free(cbuf);
 		}
+	}
+
+	/* textures, clears, draws (step 2) */
+	{
+		const uint32_t red = 0xff0000ffu, blue = 0xffff0000u, flat = 0xff804020u;
+		hakios_metal_texture *rt = hakios_metal_texture_new(dev, 2, 70, 64, 64, 1 | 4);
+		hakios_metal_texture *a = hakios_metal_texture_new(dev, 2, 70, 64, 64, 1);
+		hakios_metal_texture *b = hakios_metal_texture_new(dev, 2, 70, 64, 64, 1);
+		struct hakios_metal_sampler_desc sd = { .normalized_coordinates = 1, .lod_max_clamp = 1000.0f, .max_anisotropy = 1 };
+		hakios_metal_sampler *smp = hakios_metal_sampler_new(dev, &sd);
+		SAY("texture: made %s %s %s, sampler %s%s%s", rt ? "rt" : "-", a ? "a" : "-", b ? "b" : "-", smp ? "yes" : "no",
+		    (rt && a && b && smp) ? "" : ": ", (rt && a && b && smp) ? "" : hakios_metal_error());
+		static uint32_t px[64 * 64], back[64 * 64];
+		if (rt && a && b) {
+			for (unsigned i = 0; i < 64 * 64; i++)
+				px[i] = 0x01000000u * (i & 0xff) + i * 0x9E37u;
+			int w = hakios_metal_texture_replace(a, 0, 0, 64, 64, px, 64 * 4);
+			memset(back, 0, sizeof(back));
+			int r = hakios_metal_texture_read(a, 0, 0, 64, 64, back, 64 * 4);
+			unsigned bad = 0;
+			for (unsigned i = 0; i < 64 * 64; i++)
+				bad += back[i] != px[i];
+			SAY("texture: replace %d, read %d, %u of 4096 pixels wrong", w, r, bad);
+			CHECK(w == 0 && r == 0 && bad == 0, "texture round trip");
+
+			uint32_t zero[64 * 64];
+			memset(zero, 0, sizeof(zero));
+			hakios_metal_texture_replace(b, 0, 0, 64, 64, zero, 64 * 4);
+			hakios_metal_cb *cb = hakios_metal_cb_new(q);
+			int bl = hakios_metal_cb_blit(cb, a, 0, 4, 4, 16, 16, b, 0, 20, 20, 16, 16, 0);
+			hakios_metal_cb_commit(cb, NULL, NULL);
+			hakios_metal_cb_wait(cb);
+			hakios_metal_texture_read(b, 0, 0, 64, 64, back, 64 * 4);
+			unsigned in = 0, out = 0;
+			for (unsigned y = 0; y < 64; y++)
+				for (unsigned x = 0; x < 64; x++) {
+					bool inside = x >= 20 && x < 36 && y >= 20 && y < 36;
+					uint32_t want = inside ? px[(y - 16) * 64 + (x - 16)] : 0;
+					if (back[y * 64 + x] != want)
+						*(inside ? &in : &out) += 1;
+				}
+			SAY("blit: %d, status %d (%s): %u of 256 inside wrong, %u outside touched", bl, hakios_metal_cb_status(cb),
+			    hakios_metal_cb_error(cb), in, out);
+			CHECK(bl == 0 && hakios_metal_cb_status(cb) == HAKIOS_METAL_COMPLETED && in == 0 && out == 0, "blit");
+			hakios_metal_cb_free(cb);
+
+			struct hakios_metal_render_pass pass;
+			memset(&pass, 0, sizeof(pass));
+			pass.color0 = rt;
+			pass.load_action = 2;
+			pass.store_action = 1;
+			pass.clear_color[0] = 1;
+			pass.clear_color[3] = 1;
+			cb = hakios_metal_cb_new(q);
+			int c = hakios_metal_cb_clear(cb, &pass);
+			t0 = now_us();
+			hakios_metal_cb_commit(cb, NULL, NULL);
+			hakios_metal_cb_wait(cb);
+			hakios_metal_texture_read(rt, 0, 0, 64, 64, back, 64 * 4);
+			unsigned not_red = 0;
+			for (unsigned i = 0; i < 64 * 64; i++)
+				not_red += back[i] != red;
+			SAY("clear: %d, status %d (%s) in %.0f us: %u of 4096 not red; (0,0) %08x", c, hakios_metal_cb_status(cb),
+			    hakios_metal_cb_error(cb), now_us() - t0, not_red, back[0]);
+			CHECK(c == 0 && hakios_metal_cb_status(cb) == HAKIOS_METAL_COMPLETED && not_red == 0, "clear");
+			hakios_metal_cb_free(cb);
+
+			t0 = now_us();
+			hakios_metal_program *p = hakios_metal_program_new_bitcode(tri_flat_vs_bc, sizeof(tri_flat_vs_bc), tri_flat_fs_bc,
+			    sizeof(tri_flat_fs_bc), 70);
+			if (!p) {
+				SAY("FAIL tri_flat did not compile: %s", hakios_metal_error());
+				failures++;
+			} else {
+				SAY("draw: program %s made in %.0f us", hakios_metal_program_name(p), now_us() - t0);
+				pass.load_action = 1;
+				cb = hakios_metal_cb_new(q);
+				int d = hakios_metal_cb_draw(cb, p, &pass, NULL, NULL, 3, 0, 3, 1, NULL, NULL, 0, NULL, NULL, 0);
+				t0 = now_us();
+				hakios_metal_cb_commit(cb, NULL, NULL);
+				hakios_metal_cb_wait(cb);
+				hakios_metal_texture_read(rt, 0, 0, 64, 64, back, 64 * 4);
+				SAY("draw: triangle %d, status %d (%s) in %.0f us: inside (2,61) %08x (want %08x), outside (61,2) %08x (want %08x)",
+				    d, hakios_metal_cb_status(cb), hakios_metal_cb_error(cb), now_us() - t0, back[61 * 64 + 2], flat,
+				    back[2 * 64 + 61], red);
+				CHECK(d == 0 && hakios_metal_cb_status(cb) == HAKIOS_METAL_COMPLETED && back[61 * 64 + 2] == flat &&
+				    back[2 * 64 + 61] == red, "triangle");
+				hakios_metal_cb_free(cb);
+
+				pass.load_action = 2;
+				pass.clear_color[0] = 0;
+				pass.clear_color[2] = 1;
+				struct hakios_metal_scissor sc = { 0, 0, 32, 64 };
+				cb = hakios_metal_cb_new(q);
+				d = hakios_metal_cb_draw(cb, p, &pass, NULL, &sc, 3, 0, 6, 1, NULL, NULL, 0, NULL, NULL, 0);
+				hakios_metal_cb_commit(cb, NULL, NULL);
+				hakios_metal_cb_wait(cb);
+				hakios_metal_texture_read(rt, 0, 0, 64, 64, back, 64 * 4);
+				unsigned left = 0, right = 0;
+				for (unsigned y = 0; y < 64; y++)
+					for (unsigned x = 0; x < 64; x++) {
+						if (x < 32)
+							left += back[y * 64 + x] != flat;
+						else
+							right += back[y * 64 + x] != blue;
+					}
+				SAY("draw: scissored square %d, status %d (%s): %u of 2048 left not the colour, %u of 2048 right not blue; "
+				    "(8,32) %08x (56,32) %08x", d, hakios_metal_cb_status(cb), hakios_metal_cb_error(cb), left, right,
+				    back[32 * 64 + 8], back[32 * 64 + 56]);
+				CHECK(d == 0 && hakios_metal_cb_status(cb) == HAKIOS_METAL_COMPLETED && left == 0 && right == 0, "scissor");
+				hakios_metal_cb_free(cb);
+
+				pass.depth = a;
+				cb = hakios_metal_cb_new(q);
+				d = hakios_metal_cb_draw(cb, p, &pass, NULL, NULL, 3, 0, 3, 1, NULL, NULL, 0, NULL, NULL, 0);
+				hakios_metal_cb_commit(cb, NULL, NULL);
+				hakios_metal_cb_wait(cb);
+				SAY("refusal 2: draw %d, status %d: %s", d, hakios_metal_cb_status(cb), hakios_metal_cb_error(cb));
+				CHECK(d == -1 && hakios_metal_cb_status(cb) == HAKIOS_METAL_ERROR, "refusal 2");
+				hakios_metal_cb_free(cb);
+				hakios_metal_program_free(p);
+			}
+		}
+		hakios_metal_sampler_free(smp);
+		hakios_metal_texture_free(rt);
+		hakios_metal_texture_free(a);
+		hakios_metal_texture_free(b);
 	}
 
 	/* order */
