@@ -344,10 +344,15 @@ au_thread(void *arg __unused, wait_result_t wr __unused)
 		printf("LAPIS SOUND: map failed\n");
 		goto out;
 	}
+	/* the first start comes at once, not on Darwin's first sound: the chime then tells whether the speakers' path works
+	 * before anything of Darwin's is involved (lapissound_chime=0: wait for Darwin as later starts do) */
+	int boot_chime = 1;
+	(void)PE_parse_boot_argn("lapissound_chime", &boot_chime, sizeof(boot_chime));
 	for (;;) {
-		while (au_queue_count() == 0) {
+		while (!boot_chime && au_queue_count() == 0) {
 			au_sleep_ms(20);
 		}
+		boot_chime = 0;
 		/* the audio power domain is on after a reboot from Android (PWR_CON 0x1c001e18 = 0xc200000d) */
 		uint32_t pwr = au_rd(au_scp, 0xe18);
 		if ((pwr & 0xc0000000u) != 0xc0000000u) {
@@ -429,9 +434,9 @@ au_thread(void *arg __unused, wait_result_t wr __unused)
 			    (unsigned)tfa_read(0x34, 0x10), (unsigned)tfa_read(0x34, 0x12), (unsigned)tfa_read(0x34, 0x13), au_errors);
 		}
 		if (plays == 1) {
-			/* the first time: half a second of the iOS 16 chime (1 kHz) straight into the ring, to hear the path itself */
+			/* the first time: a second of the iOS 16 chime (1 kHz) straight into the ring, to hear the path itself */
 			uint32_t cur = au_rd(au_afe, 0x444c);
-			for (unsigned t = 0; t < 100; t++) {
+			for (unsigned t = 0; t < 200; t++) {	/* a second */
 				for (uint32_t i = 0; i < AU_RING_BYTES / 4; i++) {
 					uint16_t v = (uint16_t)au_tone[i % 48];
 					*(volatile uint32_t *)(au_ring + i * 4) = (uint32_t)v << 16 | v;
