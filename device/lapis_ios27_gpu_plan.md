@@ -89,3 +89,6 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   reads ffbf4000 = clear 98's colour (the loop alternates (0|1, .25, .75)): two behind, only after a run of quick
   submissions. Next diagnostic needs a Mesa change (read twice, a pause and a sync between: still being written,
   or a stale copy) -- the Mesa build is macOS CI's (tools/mesa/build-mesa26-ios.sh).
+- k46 (Mesa run 46485521077, the test reads more): after the loop with nothing new, clear 99's ffbf40ff (right);
+  the green clear then reads ffbf40ff, and again 100 ms later after a whole cache sync: the green never reaches
+  memory -- not a stale copy, not late writes. k47: lapis-drm's submission trace on from there.

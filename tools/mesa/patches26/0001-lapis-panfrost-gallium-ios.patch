@@ -108,7 +108,7 @@ diff -ruN a/src/gallium/meson.build b/src/gallium/meson.build
 diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis/lapis_target.c
 --- a/src/gallium/targets/lapis/lapis_target.c
 +++ b/src/gallium/targets/lapis/lapis_target.c
-@@ -0,0 +1,1799 @@
+@@ -0,0 +1,1802 @@
 +/*
 + * Copyright 2026 the lapis port authors
 + * SPDX-License-Identifier: MIT
@@ -397,7 +397,10 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +      /* iOS 27 k45L: the green after the loop read clear 98's colour. Before it, the loop's last clear as it is
 +       * (nothing new submitted); after it, again 100 ms later and after a whole cache sync: a stale CPU copy, or
 +       * GPU writes still landing after the fence said done */
++      extern void lapis_drm_set_trace(int n);
 +      uint32_t q[3] = { 0, 0, 0 };
++      lapis_drm_set_trace(6);    /* k47: every submission from here on, and whether it completed */
++      say(log, "gallium: trace on: the read after the loop, then the green");
 +      finish_and_read(screen, ctx, rt, q);
 +      say(log, "gallium: after the 100 clears, nothing new: %08x (want ffbf40ff, clear 99's)", q[0]);
 +   }
