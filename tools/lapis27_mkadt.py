@@ -233,6 +233,7 @@ def main():
     ap.add_argument('--seed', default='6c61706973323701', help='16 hex digits: random-seed and unit identity')
     ap.add_argument('--qemu', action='store_true', help='QEMU virt GIC/PSCI/timer, for qemu_shim.py')
     ap.add_argument('--dump')
+    ap.add_argument('--gpufw', help="the Mali CSF firmware (build/gpu/mali_csffw.bin, not in git): /chosen's lapis-gpufw")
     a = ap.parse_args()
     if a.dump:
         with open(a.dump, 'rb') as f:
@@ -246,6 +247,14 @@ def main():
     if a.qemu:
         use_qemu()
     root, (platform, width, height, scale, serial) = build(a.identity, a.cpus, int(a.seed, 16))
+    if a.gpufw:
+        # the GPU's firmware for lapis_gpu.c (device/lapis_ios27_gpu_plan.md, G1), padded to whole words
+        with open(a.gpufw, 'rb') as f:
+            fw = f.read()
+        fw += bytes(-len(fw) % 4)
+        chosen = next(n for n in root.children if n.props[0][2] == cstr('chosen'))
+        chosen.props.append(('lapis-gpufw', 0, fw))
+        print(f'{a.out}: /chosen lapis-gpufw, {len(fw)} bytes from {a.gpufw}')
     blob = serialize(root)
     with open(a.out, 'wb') as f:
         f.write(blob)
