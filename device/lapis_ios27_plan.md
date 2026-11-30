@@ -261,3 +261,13 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
   (the old ones kept as `*.apfs.lld` in ~/ios27).
 - QEMU with the k16 kernel: stage0 mounts md1 on /hakios, init runs and waits for the UFS (none in QEMU)
   and halts. k17 = the same kernel with the new RAM disks.
+
+### 2026-11-30: k17 -- iOS 27's own launchd runs from iosroot
+
+- stage0 mounted md1, init ran, `vfs_switch_root` made `/flash` (iosroot over the kernel's own UFS driver)
+  the root, and Apple's `launchd.darwin` ran as process 1 with the dyld shared cache (fsck, mount, seputil).
+- It stopped where expected: boot task `fips`, `cc_fips_test` exit -2074, the integrity test's values:
+  In variable (STORED) `2C25A61383A05B5AB0F66F8A2AC63C315F0703AF0F6A96FF2745F7448301A6CB`,
+  MAC generated (COMPUTED) `A0844111B32F0347BECB60226EC2B980F63EEF9F6CB2B862550EFA87E56B0789`.
+- `fips26.py ~/ios27/dyld-strip STORED COMPUTED`: replaced in `dyld_shared_cache_arm64e.21` at 0x39abef8, pages
+  re-hashed; the system image is being rebuilt (the old one kept as `system27-prune.apfs.nofips`).
