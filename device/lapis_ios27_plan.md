@@ -236,3 +236,15 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
   3. The first boot is expected to stop at corecrypto's FIPS self test: take `In variable` and
      `MAC generated` from the log, run `fips26.py ~/ios27/dyld-strip STORED COMPUTED`, rebuild the
      image, and write it again.
+
+### 2026-11-30: k15, the returned log through pstore
+
+- The shim's return screen (`xw_returned`, `tools/lapis_shim/xnuwatch.c`) now writes the whole returned log
+  into the ramoops console zone and starts Android from there after 4 s (no reset). Android shows it as
+  `/sys/fs/pstore/console-ramoops-0`. That worked first time on the phone (23 KB log).
+- Why k12–k14 never reached the root: hakios ufshc's proof TEST UNIT READY came back **in this kernel's own
+  list** with response 01, CHECK CONDITION, sense 6/29/02 (UNIT ATTENTION, a reset occurred), and
+  `hc_prove` counts any non-GOOD answer as "the controller did not run it from this list". The list was
+  then switched back to UEFI's, `lapis ufs: this kernel's list did not go in`, init found no root, and the
+  kernel returned after `load_init_program: /sbin/launchd`.
+- Fix: apply.py edit 7 asks again (up to 4 times) while the proof's answer is a UNIT ATTENTION in our list.
