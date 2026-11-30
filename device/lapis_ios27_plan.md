@@ -361,3 +361,8 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
   Log: big domain `enable 0 perf 12 hw_state 0x3`, LUT 2600..400; asking LUT 6 (2000 MHz) took (perf 6) -- the
   request, not the enable, was what was missing. Sound still choppy: the HAL still ~33000 frames/s (k27 33112,
   k31 32994) whatever the CPU speed, so not CPU starvation. k32 measures DL0's rate against the kernel clock.
+- k32 (build23): DL0 measured against the kernel clock: `10872 frames in 226509 us: 47998 frames a second
+  (CNTFRQ_EL0 13000000 Hz)` -- the I2S and the kernel's clock are right. hakios's "6.11 s written at 32798 frames a
+  second" is 6.11 s of audio written over ~8.9 s: the HAL plug-in paces itself by mach_absolute_time and
+  mach_timebase_info and runs at ~0.683 of real time (13/19.2 = 0.677). k33 adds device/xnu27-userland/tbprobe.c
+  (built like rwtouch, run from rc.jobs) printing mach_timebase_info and the ticks across sleep(2).
