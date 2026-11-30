@@ -402,3 +402,5 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
   from the cycles after its start on. The fix is the plug-in's 'cstb' = 1 and 'clok' = 'raww'
   (device/xnu27-userland/audio_plugin_lapis.patch): without them the HAL seeds at 24 MHz and its filter never
   finds a 13 MHz clock. The clock log in the patch can go once the image is rebuilt with the chains.
+- iosroot back to the image with the speaker chains (sha ebb6ecec…, the FIPS-fixed one), written 2026-11-30;
+  ~/ios27/system27-prune.apfs is that one again (the one without them: system27-prune.apfs.nospk).
