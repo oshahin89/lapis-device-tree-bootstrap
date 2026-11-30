@@ -76,3 +76,8 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   first, the first clear's ffff8000 after the second and after 100 more and a green. UCI is on (EL0 dc civac
   works) and the cache syncs ran after every wait. iOS 16 read right -- on 4 A55s (cpus=4). k44c4: the same image
   with --cpus 4 / cpus=4, no lapisbig, to see whether the A78s matter.
+- The readback lag: the ring's post-job FLUSH_CACHE2 uses flush ID 0, which Mali skips once a newer flush exists, so
+  the job's writes can still sit in the L2 when its number is stored (k44: one behind on 8 cores; k44c4 on 4 A55s:
+  two right, the last behind). Fix: lapis_gpu_group_wait cleans L2+LSC by GPU_CMD (0x23304) and waits for
+  CLEAN_CACHES_COMPLETED when it first sees a group's submission done. k45L = that kernel built locally (theos
+  ld64, incremental build 4 s) -- the first boot test of a local kernel; GitHub's (run 46481819105) as k45 if not.
