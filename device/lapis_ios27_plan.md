@@ -299,3 +299,15 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
 - hakios's input layer is up and waits for a driver: `hakios: input: touch screen service ..., buttons ...`.
   hakios has ft5x06.c, fts.c, goodix.c feeding drivers/board/input.c; lapis needs its NT38771 (SPI3,
   0x2B400, big-endian 108-byte reports, as on iOS 16) in that place: next.
+
+### 2026-11-30: k20 touch, k21 SpringBoard hooks
+
+- k20 (apply.py 8: NT38771 driver on /dev/hakios-touch, lapisnt=1): firmware loaded (version 2bd4, state a0),
+  reports read (ok 15892, 8 bad sums), a swipe up emitted and read by backboardd's injector
+  (`sample type 1 ... 38122 64588`, then moves up). Nothing happened on the screen.
+- Why: `hakios: SpringBoard: activation NOT replaced, setup assistant NOT replaced`. inj26.sh knows
+  SpringBoard's addresses for 23G90 and 24B119 only; ours is 24B156 (27.2.1), and the log's "found" IMPs are
+  24B119's exactly (activation 0x2274356b8, setup 0x22757d3fc, long press 0x227922350, battery ones). Without
+  the two hooks the unlock launches Setup.app (inject26.c's comment: the software renderer cannot draw it).
+- k21: inj26.sh with BUILD=24B119 into ~/ios27/obj-sb24b119, its libhakios-sb.dylib signed ad hoc into
+  root26-darwin-tree/lib, root26-darwin.apfs rebuilt (old: root26-darwin.apfs.sb-unpatched). Same kernel.
