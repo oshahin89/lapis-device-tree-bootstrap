@@ -430,3 +430,6 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
   in backboardd: CA::OGL::render_layers -> LayerNode::apply -> ImagingNode::render -> AsynchronousNode::
   retain_surface, nested (Settings' Sounds pages, swiping an app away). hakios's inject_sb logs "the window server
   is left alone, and CoreAnimation may take the Metal road": hakios's 27 path expects Metal in backboardd.
+- GPU G1 (device/lapis_ios27_gpu_plan.md): k42 (build26: apply.py 15 lapis_gpu.c, `lapisgpu=1`, ADT with /chosen
+  lapis-gpufw from build/gpu/mali_csffw.bin by lapis27_mkadt.py --gpufw, 310 KB ADT; sha 0b717f8f…). Sent to the
+  user to flash from the phone. Expect `LAPIS GPU: GPUEB power-on ... GPU_ID 0xb8a31030` and the self-test lines.
