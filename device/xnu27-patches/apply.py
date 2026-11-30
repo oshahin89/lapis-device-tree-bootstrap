@@ -83,12 +83,24 @@ def main(root):
         with open(path, 'w') as f:
             f.write(vc)
         print('apply.py: osfmk/console/video_console.c: line marks appended')
-    edit(root, 'osfmk/console/video_console.c',
-         'vcputc_options(char c, __unused bool poll)\n{\n',
+    # the sweetlog ring takes what the console is given, before disableConsoleOutput: SpringBoard turns the
+    # video console off, and a hook in vcputc_options saw nothing after that (k18's log ended at the lock screen)
+    edit(root, 'osfmk/console/serial_console.c',
+         'console_write(char *str, int size)\n{\n',
          '\t{\t/* lapis: every character into the ring the sweetlog writer saves (apply.py 6) */\n'
          '\t\textern void lapis_log_putc(char ch);\n'
+         '\t\tfor (int lapis_i = 0; str != NULL && lapis_i < size; lapis_i++) {\n'
+         '\t\t\tlapis_log_putc(str[lapis_i]);\n'
+         '\t\t}\n'
+         '\t}\n', before=False)
+    edit(root, 'osfmk/console/serial_console.c',
+         'console_write_unbuffered(char c)\n{\n',
+         '\t{\t/* lapis: into the sweetlog ring too (apply.py 6) */\n'
+         '\t\textern void lapis_log_putc(char ch);\n'
          '\t\tlapis_log_putc(c);\n'
-         '\t}\n'
+         '\t}\n', before=False)
+    edit(root, 'osfmk/console/video_console.c',
+         'vcputc_options(char c, __unused bool poll)\n{\n',
          '\tif (c == \'\\n\') {\t/* lapis: line marks, one square per line the video console is given */\n'
          '\t\textern void lapis_line_mark(unsigned int lines);\n'
          '\t\tstatic unsigned int lapis_vc_lines;\n'
