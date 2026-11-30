@@ -1,0 +1,44 @@
+# Lapis GPU on the iOS 27 track (Mali-G615 MC2)
+
+Started 2026-11-30 at the user's request: backboardd's software renderer (CoreAnimation's OGL path) aborts on
+`push_surface` (ogl-context.cpp:1309) on Settings' sound pages and when an app is swiped away, and each abort takes the
+sound, Settings and the screen with it (device/lapis_ios27_plan.md, k41). hakios's iOS 27 path draws CoreAnimation with
+Metal; the software renderer is their QEMU/debug road.
+
+## What exists
+
+- **iOS 16 (frozen, tag `ios16-final`)**, all on the phone (memory `lapis-gpu`, device/lapis_gpu_plan.md,
+  device/lapis_metal_plan.md):
+  - kernel: `device/xnu-lapis/driver/LapisGPU.cpp` (IOKit service, panthor-like requests, VMs on AS2..5, groups on
+    CSG1..7, 20 ms polling, no IRQ line), GPU power-on through GPUEB, CSF firmware `build/gpu/mali_csffw.bin`
+    (pulled from the phone, not in git) loaded by the packer (`--gpufw`, PA 0x43800000);
+  - Mesa 26.3.1 gallium panfrost built for iOS (`tools/mesa/build-mesa26-ios.sh`), `liblapis_gallium`;
+  - `tools/lapis_metal/LapisMetal.m`: an MTLDevice over gallium -- blits, compute (hakios's AIR->NIR front end ported
+    to Mesa 26 NIR), render passes, textures, samplers, blending (m3..m6); CoreAnimation started (m7).
+- **hakios on iOS 27**: `components/metal/plugin/plugin/HakiosMetal.m` (Metal objects) and `HakiosMetalCA.m` (10 000
+  lines of CoreAnimation-on-iOS-27 glue) over a C interface, `include/hakios-metal/hakios_metal.h` (135 functions:
+  device, buffers, textures, samplers, libraries, programs, command buffers, copy/fill/dispatch/draw, completion),
+  implemented for Adreno in C++ (pm4/a6xx) over the kernel's HakiosGPU.
+
+## The road: hakios's upper half, our lower half
+
+Keep `HakiosMetal.m` + `HakiosMetalCA.m` as they are (iOS 27's CoreAnimation is solved there) and give them a Mali
+backend: `hakios_metal.h` implemented over Mesa panfrost, from what LapisMetal.m already does.
+
+1. **G1 -- the kernel.** LapisGPU into xnu-12377 (an apply.py edit, as the other lapis drivers): power, CSF firmware,
+   GLB/CSG, the test stream at boot, then the IOKit service and its user client. Firmware delivery without the
+   packer's fixed PA (it collides with the two RAM disks, which is why images are built with LAPIS_NO_GPUFW=1): put
+   `mali_csffw.bin` in the small image (root26-darwin-tree) and read it when the GPU is first opened, or a free PA
+   above the RAM disks. Boot-arg `lapisgpu=1`. Done when: the boot self-test passes on the phone, iOS unaffected.
+2. **G2 -- Mesa for iOS 27.** Build Mesa 26 panfrost as arm64 for the 27 SDK (ld64.lld, chained fixups, pac_strip,
+   as hakios's userland), `liblapis_gallium.dylib` in the small image. Done when: a test program clears and reads
+   back through gallium on iOS 27.
+3. **G3 -- the backend.** `hakios_metal.h` over gallium/panfrost: device and buffers first, then copy/fill, dispatch
+   (AIR->NIR->panfrost), textures/samplers, programs and draw, from LapisMetal.m's code. Build HakiosMetal with it
+   (metal.sh's flow). Done when: hakios's `metal_compute_test` passes on the phone.
+4. **G4 -- CoreAnimation.** `metal=1` for backboardd as hakios runs it; IOSurface-backed textures; HakiosMetalCA.m's
+   paths. Done when: the home screen is drawn by the GPU and Settings' Sounds page / swiping an app away no longer
+   abort backboardd.
+
+Risks: G1's firmware delivery; G2's build against the 27 SDK; G3's breadth (135 functions, but most are thin and
+LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m assumes of an Adreno.
