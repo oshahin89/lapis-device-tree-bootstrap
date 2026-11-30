@@ -398,3 +398,7 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
 - k38: device/xnu27-userland/audio_plugin_lapis.patch (on hakios's components/audio/audio_plugin.c, built as in
   inj26.sh line 66): 'cstb' (ClockIsStable) = 1, 'clok' (ClockAlgorithm) = 'raww', plus the clock log.
   The system image in iosroot is still the one without the speaker chains (quieter).
+- k38: **the sound is clean (user-confirmed, no stutter).** The HAL: `master 270.833 device 270.833 ours 270.833`
+  from the cycles after its start on. The fix is the plug-in's 'cstb' = 1 and 'clok' = 'raww'
+  (device/xnu27-userland/audio_plugin_lapis.patch): without them the HAL seeds at 24 MHz and its filter never
+  finds a 13 MHz clock. The clock log in the patch can go once the image is rebuilt with the chains.
