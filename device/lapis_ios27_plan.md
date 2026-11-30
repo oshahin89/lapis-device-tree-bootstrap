@@ -386,3 +386,9 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
   on an A55. audiomxd runs the speaker's chains (Library/Audio/Tunings/D431/VAD/d43_speaker_*.austrip) on it.
   tools/lapis27_mkimage.py: mkimage26 --prune with those left out; the system image rebuilt (the one before:
   ~/ios27/system27-prune.apfs.spk).
+- Image without the speaker chains (sha 500c20a6…, in iosroot): the same pace exactly -- `53.79 s written at 33321
+  frames a second`, writes every 29734 us, 1082 gaps over 30 ms -- and quieter (peak 9%). Not the effects. The rate
+  is ~33333 = 100000/3 frames/s, a number, not a load. k37: HakiosAudio built with
+  device/xnu27-userland/audio_plugin_clock_log.patch: every 200 cycles the HAL's IOCycleInfo (buffer size,
+  mMasterHostTicksPerFrame, mDeviceHostTicksPerFrame vs ours 270.833, output/current sample and host times).
+  To put back: ~/ios27/system27-prune.apfs.spk (with the chains), ~/ios27/obj-probe/HakiosAudio.orig.

@@ -1,0 +1,21 @@
+--- reference/hakios-xnu-kernel/components/audio/audio_plugin.c	2026-11-29 11:13:23.165140680 +0200
++++ /tmp/claude-1000/audio_plugin_lapis.c	2026-11-30 15:40:43.694889772 +0200
+@@ -1206,6 +1206,18 @@
+ 	} else if (operation == kAudioServerPlugInIOOperationWriteMix && stream == OBJECT_ACTUATOR_OUTPUT) {
+ 		actuator_write(buffer, frames);
+ 	} else if (operation == kAudioServerPlugInIOOperationWriteMix && stream == d->output) {
++		{	/* lapis (device/xnu27-userland/audio_plugin_lapis.py): the HAL's own view of the clock, every 200 cycles */
++			static uint64_t lapis_cycles;
++			if (lapis_cycles++ % 200 == 0) {
++				say("hakios: audio: lapis: cycle %llu: %u frames, buffer %u, ticks/frame master %.3f device %.3f ours %.3f, "
++				    "output sample %.0f host %llu, current sample %.0f host %llu, now %llu\n",
++				    (unsigned long long)cycle->mIOCycleCounter, (unsigned)frames, (unsigned)cycle->mNominalIOBufferFrameSize,
++				    cycle->mMasterHostTicksPerFrame, cycle->mDeviceHostTicksPerFrame, ticks_per_frame,
++				    cycle->mOutputTime.mSampleTime, (unsigned long long)cycle->mOutputTime.mHostTime,
++				    cycle->mCurrentTime.mSampleTime, (unsigned long long)cycle->mCurrentTime.mHostTime,
++				    (unsigned long long)mach_absolute_time());
++			}
++		}
+ 		/* the kernel takes it all or leaves it: this thread must not wait */
+ 		if (sink < 0 || write(sink, buffer, (size_t)frames * HAKIOS_AUDIO_FRAME) < 0) {
+ 			refused += frames;
