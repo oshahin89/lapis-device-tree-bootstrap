@@ -21,6 +21,12 @@
 #include "console.h"
 #include "font.h"
 #include "xnuwatch.h"
+#ifdef LAPIS_DUAL
+#include "dual.h"
+#include "pstore.h"
+#endif
+
+uint64_t xw_dtb;	/* LK's DTB, for the chain back into Android */
 
 #define LIVE_MAGIC	0x214556494c554e58ULL	/* "XNULIVE!" */
 #define SLOT_MAGIC	0x545352444c554e58ULL	/* "XNULDRST" */
@@ -365,6 +371,31 @@ void xw_returned(uint64_t log, uint64_t len, uint64_t reason, uint64_t esr, uint
 	for (uint32_t i = 0; i < n; i++)
 		tail[i] = *(volatile char *)(uintptr_t)(log + len - n + i);
 	draw_tail(tail, n, y, FB_H, WHITE, 0xff200000U);
+#ifdef LAPIS_DUAL
+	/*
+	 * Keep the whole log for Android: the pstore console zone (/sys/fs/pstore/console-ramoops-0),
+	 * then Android starts straight from here with no reset, so DRAM keeps it.
+	 */
+	ps_init();
+	ps_puts("lapis: XNU RETURNED reason=");
+	ps_hex(reason, 2);
+	ps_puts(" esr="); ps_hex(esr, 8);
+	ps_puts(" elr="); ps_hex(elr, 16);
+	ps_puts(" far="); ps_hex(far, 16);
+	ps_puts(" lr="); ps_hex(lr, 16);
+	ps_puts(" len="); ps_hex(len, 8);
+	ps_puts("\n");
+	uint64_t keep = 0x40000 - 0x400;
+	uint64_t from = len > keep ? len - keep : 0;
+	for (uint64_t i = from; i < len; i++)
+		ps_putc(*(volatile char *)(uintptr_t)(log + i));
+	ps_puts("\nlapis: end of the returned log\n");
+	__asm__ volatile("dsb sy" ::: "memory");
+	stop_watch = 0;
+	wait_until(now_ticks() + 4 * ticks_per_sec());
+	if (xw_dtb)
+		dual_chain_android(xw_dtb);
+#endif
 	for (;;)
 		__asm__ volatile("wfe");
 }

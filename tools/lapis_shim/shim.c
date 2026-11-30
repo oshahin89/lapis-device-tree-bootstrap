@@ -8,6 +8,7 @@
 #include "console.h"
 #include "loader.h"
 #include "ufsinit.h"
+#include "xnuwatch.h"
 #ifdef LAPIS_DUAL
 #include "dual.h"
 #include "pstore.h"
@@ -23,6 +24,7 @@ static void __attribute__((noreturn)) park(void)
 
 void shim_main(uint64_t dtb)
 {
+	xw_dtb = dtb;
 #ifdef LAPIS_DUAL
 	int pick = dual_pick();
 	if (pick == DUAL_ANDROID)
