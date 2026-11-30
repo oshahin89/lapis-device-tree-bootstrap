@@ -209,3 +209,11 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   file)": the test's .metallib had no metadata sections. A real one of the 27.2.1 image (usr/libexec/default.metallib)
   has, per function, `08 00 00 00 ENDT` in both the public (header 0x28/0x30) and private (0x38/0x40) sections, OFFT
   section-relative; the test now writes that. hm9.
+- **2026-12-01, G3 done (hm9, 0 failures):** hakios's CoreAnimation Metal plug-in over the Mali, driven through
+  Metal.framework on iOS 27: device (MTLDevice), buffers (blit copy + fill, 0 of 100000 wrong), a .metallib opened
+  with Metal's function types, fill_id's compute pipeline (1024 of 1024 right), and a render pipeline (`linked vs+fs
+  for pixel format 70`, made in 31 ms): a pass cleared red and tri_flat's first triangle, read with getBytes: 1953 of
+  1953 inside right, 1953 of 1953 outside red. Next, G4: metal=1 for backboardd. What CoreAnimation will ask that the
+  core still refuses (to meet one by one in G4): IOSurfaces around a program's own memory (icons), scaled and rotated
+  blits, compressed / multisample / array textures, views, depth and stencil, more colour attachments, linked
+  functions, pipelines without a fragment function, specialisation; and the 89 ms per frame seen in G2's test.
