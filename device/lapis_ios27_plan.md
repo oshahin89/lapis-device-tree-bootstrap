@@ -419,3 +419,7 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
   haptic node. k38 played many times when the user did not lock first: suspect the ring/silent state after a
   lock (system sounds and ringtone previews obey it). k40: tbprobe also logs com.apple.springboard.ringerstate and
   lockstate every 5 s for 4 minutes (when they change).
+- k40 (ringer probe; log from the phone): ringer stays 1 (ring) throughout; lock 1/0 follows the locks. Plays work
+  at 47181 frames/s (the clock fix holds) through two locks; after the third lock no HAL start at all (no lock sound,
+  no ringtones). audiomxd (pid 62) did not crash; Settings did (pid 290) and later ones. k41: ustacks of all
+  audiomxd threads every 20 s from 120 s to 320 s, and systrace_name=audiomxd.
