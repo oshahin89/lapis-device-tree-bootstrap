@@ -423,3 +423,10 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
   at 47181 frames/s (the clock fix holds) through two locks; after the third lock no HAL start at all (no lock sound,
   no ringtones). audiomxd (pid 62) did not crash; Settings did (pid 290) and later ones. k41: ustacks of all
   audiomxd threads every 20 s from 120 s to 320 s, and systrace_name=audiomxd.
+- k41 (log from the phone; the user's own finding): **each sound stop is a backboardd crash** -- 6 in one run (pids
+  36, 401, 452, 506, 533, 565), each `Assertion failed: (found != slist->end ()), function push_surface, file
+  ogl-context.cpp, line 1309`, and `audio: stopped` right after; launchd restarts backboardd and sound comes back.
+  audiomxd never crashed. So the sound path is fine; the open problem is CoreAnimation's software (OGL) renderer
+  in backboardd: CA::OGL::render_layers -> LayerNode::apply -> ImagingNode::render -> AsynchronousNode::
+  retain_surface, nested (Settings' Sounds pages, swiping an app away). hakios's inject_sb logs "the window server
+  is left alone, and CoreAnimation may take the Metal road": hakios's 27 path expects Metal in backboardd.
