@@ -38,6 +38,8 @@ Apple or hakios file, applied once (a second run finds its own marker and skips 
    character the video console is given goes into a ring here (vcputc_options); a thread writes the header
    and the blocks that changed every 2 s. ufshc's whitelist takes one exception: WRITE(10) to LUN 2 wholly
    inside those 1025 blocks (ufshc_write_log); every other write is refused as before.
+   Bands: 4 green once a flush has gone through / red after a failure; 5 the failure: magenta EPERM (refused),
+   blue ENXIO (list not in), red EIO (device error), yellow EINVAL, white ETIMEDOUT, grey other.
 """
 import os
 import sys
@@ -218,6 +220,13 @@ lapis_log_writer(__unused void *arg, __unused wait_result_t wr)
 				*(uint64_t *)(buf + 16) = total;
 				*(uint64_t *)(buf + 24) = ++seq;
 				e = ufshc_write_log((uint32_t)LAPIS_LOG_FIRST, buf, 1);
+			}
+			/* band 4: green once a flush has gone through, red after a failure; band 5: the failure's kind */
+			lapis_band(4, e == 0 ? LAPIS_GREEN : LAPIS_RED);
+			if (e != 0) {
+				lapis_band(5, e == EPERM ? 0xffff00ffu : e == ENXIO ? 0xff0000ffu : e == EIO ? LAPIS_RED :
+				    e == EINVAL ? 0xffffff00u : e == ETIMEDOUT ? 0xffffffffu : 0xff808080u);
+				printf("lapis log: a sweetlog write failed: %d\\n", e);
 			}
 			if (e == 0) {
 				done = total;
