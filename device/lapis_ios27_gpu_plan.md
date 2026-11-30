@@ -144,3 +144,9 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   IOSurface (step 3: the kernel has to map a surface for the GPU), compressed/multisample/3D/array/cube/views,
   linked functions, no-fragment pipelines, specialisation. The test adds a texture round trip, a 16x16 blit, a clear,
   hakios's tri_flat (first triangle; then the square with a scissor over a Clear) and a depth-attachment refusal.
+- hm2 on the phone: step 1's checks pass again, and the new texture round trip (0 of 4096 wrong), the 16x16 blit
+  (0 wrong, nothing outside touched) and the clear (0 of 4096 not red) pass; then the test died making tri_flat's
+  program: liblapis_gallium's stage_new reads `strstr(entry, "fixed_")` and hakios_metal.h's programs come from
+  bitcode alone (entry NULL). Fix in lapis_target.c (patches26/0001, hunk +6): no name given -> the module's own
+  entry point's (info.entry_point). hm3 = that Mesa built here (incremental, 13 s; the first locally built Mesa to
+  boot) + the same test.

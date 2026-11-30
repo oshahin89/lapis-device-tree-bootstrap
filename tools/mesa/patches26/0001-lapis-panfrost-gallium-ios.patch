@@ -108,7 +108,7 @@ diff -ruN a/src/gallium/meson.build b/src/gallium/meson.build
 diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis/lapis_target.c
 --- a/src/gallium/targets/lapis/lapis_target.c
 +++ b/src/gallium/targets/lapis/lapis_target.c
-@@ -0,0 +1,1802 @@
+@@ -0,0 +1,1808 @@
 +/*
 + * Copyright 2026 the lapis port authors
 + * SPDX-License-Identifier: MIT
@@ -1383,6 +1383,12 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +   int64_t profile_start = os_time_get_nano();
 +   nir_shader *nir = air_to_nir(mem, bc, size, entry, &opts, gpu->screen->nir_options[want], &info, &why);
 +   int64_t profile_air = os_time_get_nano();
++   /* no name given (hakios_metal.h's programs come from bitcode alone): the module's own entry point's */
++   char entry_name[128];
++   if (!entry) {
++      snprintf(entry_name, sizeof(entry_name), "%s", info.entry_point ? info.entry_point : "function");
++      entry = entry_name;
++   }
 +   if (!nir || nir->info.stage != want) {
 +      snprintf(error, error_size, "%s: %s", entry,
 +               !nir ? (why ? why : "air_to_nir failed") : "not the stage the pipeline wants it for");
