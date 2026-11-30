@@ -186,3 +186,13 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   steps 1-2 again; 40 command buffers in order; nothing left allocated. The GPU draws into iOS's own surfaces, the
   road CoreAnimation draws the screen by. Next: HakiosMetalCA.m (hakios's CoreAnimation plug-in) built against
   lapis_hakios_metal.c + liblapis_gallium, then G4 (metal=1 for backboardd).
+- G3 last step (hm7): HakiosMetalCA.m + ca_paths.c built as hakios's metal.sh builds them (xnu-clang arm64e, theos
+  ld64, pacstrip, ldid) over lapis_hakios_metal.c + liblapis_gallium in place of libhakios-metal.a and its Mesa:
+  `tools/lapis_metal/build-hakiosmetal.sh`, 478 KB, nothing undefined; in the small image as lib/HakiosMetal.bundle.
+  hakios_metal_library_type now reads each function's TYPE tag off the .metallib's list. The plug-in shows its
+  device to backboardd only (or metal_procs=/metal_all=1) and Metal finds it only when IOAcceleratorES carries
+  MetalPluginName/ClassName (metal=1), so the check loads the bundle and makes the device as Metal does
+  (-initWithAcceleratorPort:, as hakios's metal_plugin_test), no metal= at all: `tools/lapis_metal/lapis_mtltest.m`
+  -- buffers with a blit copy and fill, an in-memory .metallib (hakios's layout) of fill_id + tri_flat_vs/fs and the
+  three functions' types, fill_id's compute pipeline with -setBytes:, a render pipeline into a 64x64 RGBA8 target
+  cleared red, tri_flat's first triangle, getBytes:. Run from rc.jobs in place of hmtest.

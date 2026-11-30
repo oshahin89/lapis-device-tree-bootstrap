@@ -314,14 +314,76 @@ hakios_metal_library_name(hakios_metal_library *library, unsigned i)
 	return library && i < library->count ? library->names[i] : NULL;
 }
 
+/*
+ * A function's TYPE tag, read off the .metallib's function list (hakios's metallib.cpp, docs/metal.md 9): the list at
+ * the header's offset 0x18 is a count, then per function a 4-byte length and tags (4-byte name, 2-byte length, value)
+ * up to ENDT; NAME is the function's name and TYPE one byte (0 vertex, 1 fragment, 2 kernel, ...). A universal file
+ * is read at its AIR64 slice. -1 when the list does not hold together.
+ */
+static int
+metallib_type(const uint8_t *b, size_t size, const char *name)
+{
+	if (size >= 8 && b[0] == 0xca && b[1] == 0xfe && b[2] == 0xba && b[3] == 0xbe) {
+		uint32_t n = (uint32_t)b[4] << 24 | b[5] << 16 | b[6] << 8 | b[7];
+		for (uint32_t i = 0; i < n && 8 + 20 * (size_t)(i + 1) <= size; i++) {
+			const uint8_t *e = b + 8 + 20 * i;
+			uint32_t cpu = (uint32_t)e[0] << 24 | e[1] << 16 | e[2] << 8 | e[3];
+			uint32_t off = (uint32_t)e[8] << 24 | e[9] << 16 | e[10] << 8 | e[11];
+			uint32_t len = (uint32_t)e[12] << 24 | e[13] << 16 | e[14] << 8 | e[15];
+			if (cpu == 0x01000017 && off <= size && len <= size - off)
+				return metallib_type(b + off, len, name);
+		}
+		return -1;
+	}
+	if (size < 0x58 || memcmp(b, "MTLB", 4) != 0)
+		return -1;
+	uint64_t list;
+	memcpy(&list, b + 0x18, 8);
+	if (list + 4 > size)
+		return -1;
+	uint32_t count;
+	memcpy(&count, b + list, 4);
+	size_t at = (size_t)list + 4;
+	for (uint32_t f = 0; f < count; f++) {
+		uint32_t len;
+		if (at + 4 > size)
+			return -1;
+		memcpy(&len, b + at, 4);
+		if (len < 4 || len > size - at)
+			return -1;
+		size_t t = at + 4, end = at + len;
+		const char *fname = NULL;
+		int type = -1;
+		while (t + 4 <= end && memcmp(b + t, "ENDT", 4) != 0) {
+			if (t + 6 > end)
+				return -1;
+			uint16_t vlen = (uint16_t)(b[t + 4] | b[t + 5] << 8);
+			if (t + 6 + vlen > end)
+				return -1;
+			if (memcmp(b + t, "NAME", 4) == 0 && vlen > 0 && b[t + 6 + vlen - 1] == 0)
+				fname = (const char *)(b + t + 6);
+			else if (memcmp(b + t, "TYPE", 4) == 0 && vlen >= 1)
+				type = b[t + 6];
+			t += 6 + vlen;
+		}
+		if (fname && strcmp(fname, name) == 0)
+			return type;
+		at = end;
+	}
+	return -1;
+}
+
 EXPORT int
 hakios_metal_library_type(hakios_metal_library *library, unsigned i)
 {
-	(void)library;
-	(void)i;
-	/* liblapis_gallium does not say a function's stage without compiling it yet (G3 step 2) */
-	NOT_SERVED("a library function's type");
-	return -1;
+	if (!library || i >= library->count) {
+		fail("no function %u in the library", i);
+		return -1;
+	}
+	int type = metallib_type(library->data, library->size, library->names[i]);
+	if (type < 0)
+		fail("the library's list says no type for %s", library->names[i]);
+	return type;
 }
 
 /* --- kernels --- */
