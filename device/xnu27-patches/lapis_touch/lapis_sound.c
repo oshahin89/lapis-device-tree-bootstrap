@@ -447,6 +447,23 @@ au_thread(void *arg __unused, wait_result_t wr __unused)
 				*(volatile uint32_t *)(au_ring + i * 4) = 0;
 			}
 			printf("LAPIS SOUND: chime, DL0 %#x -> %#x\n", cur, au_rd(au_afe, 0x444c));
+			{
+				/* how fast DL0 really takes frames, by this kernel's clock: its read pointer every ~1 ms for
+				 * ~200 ms, the forward steps added up (the ring is 2016 frames, ~42 ms at 48 kHz) */
+				uint64_t f0 = 0, t0 = mach_absolute_time(), t1, ns = 0, frq;
+				uint32_t last = au_rd(au_afe, 0x444c), now_p;
+				for (unsigned k = 0; k < 200; k++) {
+					delay(1000);
+					now_p = au_rd(au_afe, 0x444c);
+					f0 += ((now_p + AU_RING_BYTES - last) % AU_RING_BYTES) / 4;
+					last = now_p;
+				}
+				t1 = mach_absolute_time();
+				absolutetime_to_nanoseconds(t1 - t0, &ns);
+				__asm__ volatile("mrs %0, cntfrq_el0" : "=r"(frq));
+				printf("LAPIS SOUND: DL0 took %llu frames in %llu us of this kernel's time: %llu frames a second "
+				    "(CNTFRQ_EL0 %llu Hz)\n", f0, ns / 1000, ns ? f0 * 1000000000ULL / ns : 0, frq);
+			}
 		}
 		bool ok = au_stream_pump();
 		tfa_both(0x00, 0xf250);
