@@ -366,3 +366,9 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
   second" is 6.11 s of audio written over ~8.9 s: the HAL plug-in paces itself by mach_absolute_time and
   mach_timebase_info and runs at ~0.683 of real time (13/19.2 = 0.677). k33 adds device/xnu27-userland/tbprobe.c
   (built like rwtouch, run from rc.jobs) printing mach_timebase_info and the ticks across sleep(2).
+- k33 (tbprobe): user time is right -- `timebase 1000/13, sleep(2): 26066100 mach ticks = 2.0051 s ... ticks/s
+  12999993`. So the HAL's 0.68 is not a clock. hakios's phone had no speaker sink (board/speaker.c "where it
+  begins"): this plug-in's real-time pace was never heard on a phone. Its speaker output goes through the iPhone X's
+  effects (d22_speaker_general) in audiomxd; Latency and SafetyOffset are 0. No a64emu emulation logged.
+  The user also saw SpringBoard/backboardd crash when swiping Settings away (the same push_surface assertion).
+  k34: `ustacks=audiomxd ustacks_tname=IOThread ustacks_at=100 ustacks_ms=1000 ustacks_count=120`.
