@@ -81,3 +81,7 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   two right, the last behind). Fix: lapis_gpu_group_wait cleans L2+LSC by GPU_CMD (0x23304) and waits for
   CLEAN_CACHES_COMPLETED when it first sees a group's submission done. k45L = that kernel built locally (theos
   ld64, incremental build 4 s) -- the first boot test of a local kernel; GitHub's (run 46481819105) as k45 if not.
+- **k45L boots: local kernels work** (`Darwin Kernel Version ... oshahin:xnu27-local/BUILD/obj/...`, theos ld64-609,
+  despite the segment order differing from Xcode's). Local builds replace GitHub from now on (incremental: seconds).
+  The cache clean (15-17 us each) fixed the first two readbacks on 8 cores; the green after 100 clears still reads
+  ffbf4000: another path waits short.
