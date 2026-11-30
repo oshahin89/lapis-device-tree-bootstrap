@@ -175,6 +175,46 @@ def main(root):
     # already in this repository), as a header. Started from touch_controller_init with boot-arg lapisnt=1.
     lapis_touch(root)
 
+    # 11: the panel's brightness on lapis (boot-arg lapisbl=1): hakios's backlight (the slider, automatic brightness,
+    # the display's power) with its "dcs" backend sent through the MediaTek DSI0 instead of a Qualcomm controller --
+    # DCS long write 0x51 <hi> <lo> (14 bits) by VM_CMD in the video stream's front porch, as tools/lapis_shim/tbl.c
+    # proved (device/lapis_next_session.md). No clock of the display block is looked at or touched.
+    bl = 'bsd/dev/board/backlight.c'
+    edit(root, bl, 'enum bl_backend { BL_NONE, BL_DCS, BL_SOFT };\n', LAPIS_BL_DECL, before=False)
+    edit(root, bl, '\tif (mode == 0) {\n\t\tprofile.backend = BL_NONE;',
+         '\t{\t/* lapis: MediaTek DSI0, DCS 0x51 by VM_CMD (apply.py 11) */\n'
+         '\t\tuint32_t lapis_bl = 0;\n'
+         '\t\tif (PE_parse_boot_argn("lapisbl", &lapis_bl, sizeof(lapis_bl)) && lapis_bl != 0) {\n'
+         '\t\t\tlapis_mtk = true;\n'
+         '\t\t\tmode = 2;\n'
+         '\t\t\tprofile.backend = BL_DCS;\n'
+         '\t\t\tprofile.dsi = LAPIS_DSI0;\n'
+         '\t\t\tprofile.gcc = profile.dispcc = 1;\t/* (not used: no clock is looked at on lapis) */\n'
+         '\t\t\tprofile.raw_min = 16;\n'
+         '\t\t\tprofile.raw_max = 4095;\n'
+         '\t\t\tprofile.raw_restore = 0x639;\t/* what LK leaves */\n'
+         '\t\t\tprofile.bytes = 2;\n'
+         '\t\t\tprofile.little_endian = false;\n'
+         '\t\t\tprofile.video_mode = true;\n'
+         '\t\t}\n'
+         '\t}\n')
+    edit(root, bl, 'static bool\ndcs_start(void)\n', LAPIS_BL_SEND)
+    edit(root, bl, 'dcs_start(void)\n{\n\tuint32_t version, control;\n\n',
+         '\tif (lapis_mtk) {\t/* lapis: only DSI0, which must be in video mode (apply.py 11) */\n'
+         '\t\tdsi = ml_io_map(profile.dsi, 0x1000);\n'
+         '\t\tif (dsi == 0 || (rd(dsi + LAPIS_DSI_MODE) & 3) == 0) {\n'
+         '\t\t\tsay("backlight: lapis: DSI0 at %#x is not in video mode: nothing done\\n", profile.dsi);\n'
+         '\t\t\treturn false;\n'
+         '\t\t}\n'
+         '\t\tsay("backlight: lapis: DSI0 at %#x, video mode %#x, vm_cmd_con %#x\\n", profile.dsi,\n'
+         '\t\t    rd(dsi + LAPIS_DSI_MODE), rd(dsi + LAPIS_VM_CMD_CON));\n'
+         '\t\treturn true;\n'
+         '\t}\n', before=False)
+    edit(root, bl, '\tbool sent, error;\n\tuint64_t began = now_us();\n',
+         '\tif (lapis_mtk) {\t/* lapis: MediaTek VM_CMD (apply.py 11) */\n'
+         '\t\treturn lapis_mtk_send(raw);\n'
+         '\t}\n', before=False)
+
     path = os.path.join(root, 'osfmk/arm64/loader_return.c')
     with open(path) as f:
         lr = f.read()
@@ -603,6 +643,53 @@ lapis_band_redraw(void)
 			lapis_band(n, lapis_band_color[n]);
 		}
 	}
+}
+'''
+
+LAPIS_BL_DECL = '''
+/*
+ * lapis: the panel's brightness through the MediaTek DSI0 (device/xnu27-patches/apply.py 11, boot-arg lapisbl=1):
+ * DCS long write 0x51 <hi> <lo> by VM_CMD, sent in the vertical front porch while the video stream runs (the stock
+ * mediatek-drm mtk_dsi_vm_cmdq path with mt6878's offsets, proven by tools/lapis_shim/tbl.c).
+ */
+#define LAPIS_DSI0              0x1401a000u
+#define LAPIS_DSI_START         0x00u
+#define LAPIS_DSI_INTSTA        0x0cu
+#define LAPIS_DSI_MODE          0x14u
+#define LAPIS_VM_CMD_CON        0x200u
+#define LAPIS_VM_CMD_DATA0      0x208u
+#define LAPIS_VM_CMD_START      (1u << 16)
+#define LAPIS_VM_CMD_DONE       (1u << 5)
+#define LAPIS_VM_CMD_IDLE       0x21u           /* VM_CMD_EN | TS_VFP_EN, as LK leaves it */
+static bool lapis_mtk;
+static bool lapis_mtk_send(uint32_t raw);
+'''
+
+LAPIS_BL_SEND = '''
+/* lapis: DCS 0x51 <hi> <lo> through DSI0's VM_CMD (apply.py 11); false if the panel did not take it within 100 ms */
+static bool
+lapis_mtk_send(uint32_t raw)
+{
+	bool done = false;
+
+	if (dsi == 0 || (rd(dsi + LAPIS_DSI_MODE) & 3) == 0) {
+		return false;
+	}
+	wr(dsi + LAPIS_VM_CMD_DATA0, 0x51u | ((raw >> 8) & 0xffu) << 8 | (raw & 0xffu) << 16);
+	wr(dsi + LAPIS_VM_CMD_CON, 0x39u << 8 | 3u << 16 | (1u << 1) | LAPIS_VM_CMD_IDLE);
+	wr(dsi + LAPIS_DSI_INTSTA, rd(dsi + LAPIS_DSI_INTSTA) & ~LAPIS_VM_CMD_DONE);
+	wr(dsi + LAPIS_DSI_START, rd(dsi + LAPIS_DSI_START) & ~LAPIS_VM_CMD_START);
+	wr(dsi + LAPIS_DSI_START, rd(dsi + LAPIS_DSI_START) | LAPIS_VM_CMD_START);
+	for (unsigned i = 0; i < 10000 && !done; i++) {        /* ~100 ms: several frames */
+		done = (rd(dsi + LAPIS_DSI_INTSTA) & LAPIS_VM_CMD_DONE) != 0;
+		if (!done) {
+			delay(10);
+		}
+	}
+	wr(dsi + LAPIS_DSI_START, rd(dsi + LAPIS_DSI_START) & ~LAPIS_VM_CMD_START);
+	wr(dsi + LAPIS_DSI_INTSTA, rd(dsi + LAPIS_DSI_INTSTA) & ~LAPIS_VM_CMD_DONE);
+	wr(dsi + LAPIS_VM_CMD_CON, LAPIS_VM_CMD_IDLE);
+	return done;
 }
 '''
 
