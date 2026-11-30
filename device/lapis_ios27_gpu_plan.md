@@ -180,3 +180,9 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   surface treated as a private BO the wait never came true and lapis-drm gave up after 10 s; nothing drawn (the
   surface still all green, read through IOSurfaceLock). Fix (patches26/0001): the Darwin import signals the syncobj.
   hm6 = that Mesa + hm5's test, no systrace.
+- **hm6 on the phone: IOSurfaces pass (0 failures).** `LapisGPU: surface 1234 as buffer 23: 64x64 'BGRA'`; the GPU
+  side reads the processor's green (0 of 4096 wrong); tri_flat drawn into the surface in 2 ms; read back through
+  IOSurfaceLock: (2,61) ff204080, (61,2) ff00ff00, 1953 of 1953 inside right, 1953 of 1953 outside green; all of
+  steps 1-2 again; 40 command buffers in order; nothing left allocated. The GPU draws into iOS's own surfaces, the
+  road CoreAnimation draws the screen by. Next: HakiosMetalCA.m (hakios's CoreAnimation plug-in) built against
+  lapis_hakios_metal.c + liblapis_gallium, then G4 (metal=1 for backboardd).
