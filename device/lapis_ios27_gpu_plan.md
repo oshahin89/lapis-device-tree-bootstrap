@@ -173,3 +173,10 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   wrong) -- import and caches right. Then the test crashed (EXC_CORPSE, pid 45) between making the BGRA8 program,
   the draw into the surface, the wait and IOSurfaceLock. hm5 = the same with a checkpoint line between each, and
   systrace=1 systrace_name=lapis_hmtest for its crash report.
+- hm5 on the phone (checkpoints, systrace): no crash this time; the program for BGRA8 made, the draw recorded, but
+  the commit took 10 s and `MESA: error: panfrost_batch_submit failed: 101` (ETIME): panthor's submit waits on each
+  BO's syncobj at its sync point, 0 for a fresh one -- a private BO's syncobj starts signalled
+  (DRM_SYNCOBJ_CREATE_SIGNALED), the import's unsignalled (a container for the dma-buf's sync file), so with the
+  surface treated as a private BO the wait never came true and lapis-drm gave up after 10 s; nothing drawn (the
+  surface still all green, read through IOSurfaceLock). Fix (patches26/0001): the Darwin import signals the syncobj.
+  hm6 = that Mesa + hm5's test, no systrace.

@@ -2104,7 +2104,7 @@ diff -ruN a/src/panfrost/lib/kmod/panthor_kmod.c b/src/panfrost/lib/kmod/panthor
  #include "pan_props.h"
  
  /* Maximum kmod BO label length, including NUL-terminator */
-@@ -536,6 +544,32 @@
+@@ -536,6 +544,37 @@
     if (drmPrimeFDToHandle(dev->fd, fd, &handle))
        return NULL;
  
@@ -2129,6 +2129,11 @@ diff -ruN a/src/panfrost/lib/kmod/panthor_kmod.c b/src/panfrost/lib/kmod/panthor
 +      if (!bo)
 +         goto err_close_handle;
 +      bo->flags &= ~PAN_KMOD_BO_FLAG_IMPORTED;
++      /* ... and its syncobj signalled, as a buffer of ours starts (DRM_SYNCOBJ_CREATE_SIGNALED): the import made it
++       * unsignalled, a container for a dma-buf's sync file, and the first submit naming the surface waited on it
++       * until lapis-drm gave up (hm5: panfrost_batch_submit failed: ETIME, nothing drawn) */
++      struct panthor_kmod_bo *pb = container_of(bo, struct panthor_kmod_bo, base);
++      drmSyncobjSignal(dev->fd, &pb->sync.handle, 1);
 +      *slot = bo;
 +      return bo;
 +   }
