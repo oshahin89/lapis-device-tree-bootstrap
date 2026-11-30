@@ -411,3 +411,7 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
 - k39 (build25: apply.py 14 lapis_haptic.c, `lapishaptic=1`; sha d09a64ea…): /dev/hakios-haptic for the HAL
   plug-in's Actuator, the AW86927 in CONT mode as on iOS 16. Not tried yet: sent to the user to flash from the phone
   (the user is away; 2026-11-30 evening).
+- k39 on the phone (user-flashed, log sent back): `LAPIS HAPTIC: AW86927 ready ... /dev/hakios-haptic`; the lock
+  sound played once (0.32 s) and then **no sound at all** for 4 minutes (no HAL start: ringtones silent, the lock
+  sound not again); no Actuator write ever. Settings crashed on swipe-away (known). k38 played many times: suspect
+  the HAL now holding /dev/hakios-haptic open. k39b = the same kernel with lapishaptic=0, to tell.
