@@ -357,3 +357,7 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
   Sounds page); Settings and the sound went with it (the choice falling back). Not a fault of the sound path.
   hakios's log line: `-[CAWindowServer _detectDisplays]: found ..., not 16.5's; the window server is left alone,
   and CoreAnimation may take the Metal road`. Sound itself: working, choppy (the audio server at ~69% of real time).
+- k31 (build22, apply.py 13 lapis_cpufreq.c; `lapisbig=1`, `--cpus 8`/`cpus=8`): user-confirmed much faster.
+  Log: big domain `enable 0 perf 12 hw_state 0x3`, LUT 2600..400; asking LUT 6 (2000 MHz) took (perf 6) -- the
+  request, not the enable, was what was missing. Sound still choppy: the HAL still ~33000 frames/s (k27 33112,
+  k31 32994) whatever the CPU speed, so not CPU starvation. k32 measures DL0's rate against the kernel clock.
