@@ -85,3 +85,7 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   despite the segment order differing from Xcode's). Local builds replace GitHub from now on (incremental: seconds).
   The cache clean (15-17 us each) fixed the first two readbacks on 8 cores; the green after 100 clears still reads
   ffbf4000: another path waits short.
+- Still open after the clean: in the test's loop (100 clears, each fenced, no readback), the green that follows
+  reads ffbf4000 = clear 98's colour (the loop alternates (0|1, .25, .75)): two behind, only after a run of quick
+  submissions. Next diagnostic needs a Mesa change (read twice, a pause and a sync between: still being written,
+  or a stale copy) -- the Mesa build is macOS CI's (tools/mesa/build-mesa26-ios.sh).
