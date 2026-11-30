@@ -57,3 +57,7 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   unassigned): rerun them.
 - G1 step 2: k43 (build27: LapisGPU.cpp in iokit/Kernel, started after the core's self-test; its own self-test of
   the panthor calls; lapisgpu=1). Sent to the user to flash.
+- Local kernel linked by theos' ld64-609 (18.8 MB) vs GitHub's (Xcode's ld, 20.3 MB): same 18 segments, but the
+  order differs (local: __DATA and __BOOTDATA right after __TEXT_EXEC, __KLD/__LAST/__LASTDATA_CONST at the end) and
+  __PRELINK_TEXT is not at 0xfffffff004004000: ld64-609 does not apply all of -segment_order / -segaddr. Not
+  booted; trust it only after a boot test. GitHub stays the source of flashed kernels until then.
