@@ -108,7 +108,7 @@ diff -ruN a/src/gallium/meson.build b/src/gallium/meson.build
 diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis/lapis_target.c
 --- a/src/gallium/targets/lapis/lapis_target.c
 +++ b/src/gallium/targets/lapis/lapis_target.c
-@@ -0,0 +1,1895 @@
+@@ -0,0 +1,1967 @@
 +/*
 + * Copyright 2026 the lapis port authors
 + * SPDX-License-Identifier: MIT
@@ -899,6 +899,7 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +   unsigned num_res;
 +   struct { int kind; unsigned index; bool write; bool null_texture; } res[LAPIS_GPU_MAX_RES];
 +   void *inline_sampler[LAPIS_GPU_MAX_SAMPLERS];   /* the shader's constexpr samplers, by slot */
++   unsigned color_writes;   /* a fragment stage's [[color(n)]] outputs, one bit each */
 +};
 +
 +/* what LapisMetal says of a pipeline beside its functions (Metal's enums) */
@@ -908,6 +909,11 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +   struct { unsigned stride, step_function, step_rate; } layouts[31];   /* by buffer index */
 +   const struct lapis_gpu_constant *vs_consts, *fs_consts;   /* each function's constants */
 +   unsigned num_vs_consts, num_fs_consts;
++   /* every colour attachment's blending and write mask (MTLRenderPipelineColorAttachmentDescriptor 0..7); used in
++    * place of the fields above when num_rt is not 0 (hakios_metal.h on the Mali, G4: CoreAnimation draws with up to
++    * three attachments) */
++   struct { unsigned blend_enabled, rgb_op, alpha_op, src_rgb, dst_rgb, src_alpha, dst_alpha, write_mask; } rt[8];
++   unsigned num_rt;
 +};
 +
 +struct lapis_gpu_render {
@@ -1482,6 +1488,10 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +      ralloc_free(mem);
 +      return false;
 +   }
++   if (want == MESA_SHADER_FRAGMENT) {
++      uint64_t w = nir->info.outputs_written;
++      st->color_writes = (unsigned)((w >> FRAG_RESULT_DATA0) & 0xff) | ((w & BITFIELD64_BIT(FRAG_RESULT_COLOR)) ? 0xff : 0);
++   }
 +   shift_ubos(nir);
 +   bool progress;
 +   unsigned rounds = 0;
@@ -1676,13 +1686,34 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +      lapis_gpu_render_free(gpu, r);
 +      return NULL;
 +   }
++   static const unsigned op[] = { PIPE_BLEND_ADD, PIPE_BLEND_SUBTRACT, PIPE_BLEND_REVERSE_SUBTRACT,
++                                  PIPE_BLEND_MIN, PIPE_BLEND_MAX };
++   if (desc && desc->num_rt) {
++      /* every attachment its own; one the fragment function does not write is left as it is (Metal's rule) */
++      r->blend.independent_blend_enable = 1;
++      for (unsigned i = 0; i < 8; i++) {
++         unsigned m = desc->rt[i].write_mask;
++         struct pipe_rt_blend_state *b = &r->blend.rt[i];
++         b->colormask = (r->fs.color_writes & (1u << i)) ?
++                        (((m & 8) ? PIPE_MASK_R : 0) | ((m & 4) ? PIPE_MASK_G : 0) |
++                         ((m & 2) ? PIPE_MASK_B : 0) | ((m & 1) ? PIPE_MASK_A : 0)) : 0;
++         if (desc->rt[i].blend_enabled) {
++            b->blend_enable = 1;
++            b->rgb_func = op[desc->rt[i].rgb_op % 5];
++            b->alpha_func = op[desc->rt[i].alpha_op % 5];
++            b->rgb_src_factor = mtl_blend_factor(desc->rt[i].src_rgb);
++            b->rgb_dst_factor = mtl_blend_factor(desc->rt[i].dst_rgb);
++            b->alpha_src_factor = mtl_blend_factor(desc->rt[i].src_alpha);
++            b->alpha_dst_factor = mtl_blend_factor(desc->rt[i].dst_alpha);
++         }
++      }
++      return r;
++   }
 +   /* colour attachment 0's blending; MTLColorWriteMask is RGBA from bit 3 down */
 +   unsigned wm = desc ? desc->write_mask : 0xf;
 +   r->blend.rt[0].colormask = ((wm & 8) ? PIPE_MASK_R : 0) | ((wm & 4) ? PIPE_MASK_G : 0) |
 +                              ((wm & 2) ? PIPE_MASK_B : 0) | ((wm & 1) ? PIPE_MASK_A : 0);
 +   if (desc && desc->blend_enabled) {
-+      static const unsigned op[] = { PIPE_BLEND_ADD, PIPE_BLEND_SUBTRACT, PIPE_BLEND_REVERSE_SUBTRACT,
-+                                     PIPE_BLEND_MIN, PIPE_BLEND_MAX };
 +      r->blend.rt[0].blend_enable = 1;
 +      r->blend.rt[0].rgb_func = op[desc->rgb_op % 5];
 +      r->blend.rt[0].alpha_func = op[desc->alpha_op % 5];
@@ -1754,9 +1785,37 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +   pthread_mutex_unlock(&gpu->lock);
 +}
 +
++/*
++ * A pass over up to 8 colour attachments (Metal's colorAttachments[0..7]; NULL: none there), each cleared to its colour
++ * when CLEAR has its bit. The pass is as big as the smallest attachment. 0, or -1 without attachment 0.
++ */
++PUBLIC int lapis_gpu_pass_begin2(struct lapis_gpu *gpu, struct lapis_gpu_tex *const targets[8], unsigned clear,
++                                 const double colors[8][4]);
++/* the [[color(n)]] outputs a pipeline's fragment function writes, one bit each */
++PUBLIC unsigned lapis_gpu_render_color_writes(struct lapis_gpu_render *r);
++
++PUBLIC unsigned
++lapis_gpu_render_color_writes(struct lapis_gpu_render *r)
++{
++   return r ? r->fs.color_writes : 0;
++}
++
 +PUBLIC int
 +lapis_gpu_pass_begin(struct lapis_gpu *gpu, struct lapis_gpu_tex *target, int clear, const double rgba[4])
 +{
++   struct lapis_gpu_tex *t[8] = { target };
++   double c[8][4];
++   memset(c, 0, sizeof(c));
++   if (rgba)
++      memcpy(c[0], rgba, sizeof(c[0]));
++   return lapis_gpu_pass_begin2(gpu, t, clear ? 1 : 0, c);
++}
++
++PUBLIC int
++lapis_gpu_pass_begin2(struct lapis_gpu *gpu, struct lapis_gpu_tex *const targets[8], unsigned clear,
++                      const double colors[8][4])
++{
++   struct lapis_gpu_tex *target = targets[0];
 +   if (!target)
 +      return -1;
 +   pthread_mutex_lock(&gpu->lock);
@@ -1767,12 +1826,18 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +   fb.width = target->width;
 +   fb.height = target->height;
 +   fb.layers = 1;
-+   fb.nr_cbufs = 1;
-+   fb.cbufs[0].format = target->res->format;
-+   fb.cbufs[0].texture = target->res;
++   for (unsigned i = 0; i < 8; i++) {
++      if (!targets[i])
++         continue;
++      fb.nr_cbufs = i + 1;
++      fb.cbufs[i].format = targets[i]->res->format;
++      fb.cbufs[i].texture = targets[i]->res;
++      fb.width = MIN2(fb.width, targets[i]->width);
++      fb.height = MIN2(fb.height, targets[i]->height);
++   }
 +   cso_set_framebuffer(lapis_cso, &fb);
-+   pass_w = target->width;
-+   pass_h = target->height;
++   pass_w = fb.width;
++   pass_h = fb.height;
 +
 +   struct pipe_blend_state blend;
 +   memset(&blend, 0, sizeof(blend));
@@ -1797,9 +1862,16 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +   struct cso_velems_state velems;
 +   memset(&velems, 0, sizeof(velems));
 +   cso_set_vertex_elements(lapis_cso, &velems);
-+   if (clear) {
-+      union pipe_color_union color = { .f = { (float)rgba[0], (float)rgba[1], (float)rgba[2], (float)rgba[3] } };
-+      gpu->ctx->clear(gpu->ctx, PIPE_CLEAR_COLOR0, 0xf, 0, NULL, &color, 0.0, 0);
++   for (unsigned i = 0; i < 8; i++) {
++      if (!targets[i] || !(clear & (1u << i)))
++         continue;
++      union pipe_color_union color = { .f = { (float)colors[i][0], (float)colors[i][1], (float)colors[i][2],
++                                              (float)colors[i][3] } };
++      if (util_format_is_pure_uint(targets[i]->res->format) || util_format_is_pure_sint(targets[i]->res->format)) {
++         for (unsigned k = 0; k < 4; k++)
++            color.ui[k] = (uint32_t)colors[i][k];
++      }
++      gpu->ctx->clear(gpu->ctx, PIPE_CLEAR_COLOR0 << i, 0xf, 0, NULL, &color, 0.0, 0);
 +   }
 +   pthread_mutex_unlock(&gpu->lock);
 +   return 0;

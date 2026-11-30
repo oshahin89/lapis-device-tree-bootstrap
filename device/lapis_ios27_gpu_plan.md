@@ -223,3 +223,13 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   backboardd. lapis_hakios_metal.c now prints each kind of refusal once (up to 80 a process) to stderr, which is the
   log for a launchd job: the list of what CoreAnimation asks and the core does not serve yet. g4a = hm9's kernel and
   Mesa + that plug-in, metal=1, no test in rc.jobs, no systrace (userabort lines come without it).
+- **g4a on the phone (metal=1):** a long load, then a black screen with the small squares. backboardd took the
+  plug-in (`device: ... on IOAcceleratorES`), made its pipelines (pixel formats 70, 71, 80, 81, vertex descriptors,
+  function constants) and never crashed -- but every draw was refused, `colour attachments past 0 are not served`
+  (15 203 draws, 372 clear-only passes): CoreAnimation's passes carry up to three attachments (2 is the path
+  renderer's mask, ca_paths.h CA_PATHS_MASK). Also refused, rarely: a texture over a buffer (110), a 3D texture (11),
+  a compressed texture (1). g4b: multiple colour attachments -- liblapis_gallium's lapis_gpu_pass_begin2 (up to 8,
+  each with its own Clear; the pass as big as the smallest), render_desc rt[8] (independent blend, write masks; an
+  attachment the fragment function does not write is left alone: color_writes from outputs_written), and
+  lapis_gpu_render_color_writes; the core passes the pass's attachments and blend_at through.
+  tools/mesa/regen-patch-file.sh rebuilds one file's section of patches26/0001 from the tree and checks it.

@@ -1592,7 +1592,10 @@ struct lapis_gpu_render_desc {
 	struct { unsigned stride, step_function, step_rate; } layouts[31];
 	const struct lapis_gpu_constant *vs_consts, *fs_consts;
 	unsigned num_vs_consts, num_fs_consts;
+	struct { unsigned blend_enabled, rgb_op, alpha_op, src_rgb, dst_rgb, src_alpha, dst_alpha, write_mask; } rt[8];
+	unsigned num_rt;
 };
+extern unsigned lapis_gpu_render_color_writes(struct lapis_gpu_render *r);
 extern struct lapis_gpu_render *lapis_gpu_render_new2(struct lapis_gpu *gpu, const void *vs, size_t vs_size,
     const char *vs_entry, const void *fs, size_t fs_size, const char *fs_entry, const struct lapis_gpu_render_desc *desc,
     char *error, size_t error_size);
@@ -1722,6 +1725,9 @@ hakios_metal_program_new_bitcode_linked(const void *vs_bitcode, size_t vs_size, 
 	p->vs_consts = consts_copy(vs_constants, vs_count);
 	p->fs_consts = consts_copy(fs_constants, fs_count);
 	p->desc.write_mask = 0xf;
+	p->desc.num_rt = 8;          /* every attachment its own blending (G4: CoreAnimation draws into up to three) */
+	for (unsigned i = 0; i < 8; i++)
+		p->desc.rt[i].write_mask = 0xf;
 	p->desc.vs_consts = p->vs_consts;
 	p->desc.num_vs_consts = vs_count;
 	p->desc.fs_consts = p->fs_consts;
@@ -1837,22 +1843,40 @@ hakios_metal_program_set_blend(hakios_metal_program *p, int enabled, unsigned rg
 	p->desc.src_alpha = src_alpha;
 	p->desc.dst_alpha = dst_alpha;
 	p->desc.write_mask = write_mask;
-	program_dirty(p);
+	hakios_metal_program_set_blend_at(p, 0, enabled, rgb_op, alpha_op, src_rgb, dst_rgb, src_alpha, dst_alpha, write_mask);
 }
 
 EXPORT int
 hakios_metal_program_set_blend_at(hakios_metal_program *p, unsigned index, int enabled, unsigned rgb_op, unsigned alpha_op,
     unsigned src_rgb, unsigned dst_rgb, unsigned src_alpha, unsigned dst_alpha, unsigned write_mask)
 {
-	if (index > 7)
+	if (!p || index > 7)
 		return -1;
-	if (index == 0)
-		hakios_metal_program_set_blend(p, enabled, rgb_op, alpha_op, src_rgb, dst_rgb, src_alpha, dst_alpha, write_mask);
-	return 0;   /* (attachments 1..7 are refused at the draw: one colour attachment on the Mali so far) */
+	p->desc.rt[index].blend_enabled = enabled != 0;
+	p->desc.rt[index].rgb_op = rgb_op;
+	p->desc.rt[index].alpha_op = alpha_op;
+	p->desc.rt[index].src_rgb = src_rgb;
+	p->desc.rt[index].dst_rgb = dst_rgb;
+	p->desc.rt[index].src_alpha = src_alpha;
+	p->desc.rt[index].dst_alpha = dst_alpha;
+	p->desc.rt[index].write_mask = write_mask;
+	program_dirty(p);
+	return 0;
 }
 
 EXPORT int hakios_metal_program_set_samples(hakios_metal_program *p, unsigned s) { (void)p; return s == 1 ? 0 : -1; }
-EXPORT unsigned hakios_metal_program_color_writes(hakios_metal_program *p) { return p && p->desc.write_mask ? 1 : 0; }
+EXPORT unsigned
+hakios_metal_program_color_writes(hakios_metal_program *p)
+{
+	if (!p)
+		return 0;
+	struct lapis_gpu_render *r = program_render(p);
+	unsigned writes = r ? lapis_gpu_render_color_writes(r) : 1, mask = 0;
+	for (unsigned i = 0; i < 8; i++)
+		if ((writes & (1u << i)) && p->desc.rt[i].write_mask)
+			mask |= 1u << i;
+	return mask;
+}
 
 /* --- draws, clears, blits, mipmaps: recorded as ops, run at commit --- */
 struct lapis_gpu_draw_args {
@@ -1866,7 +1890,8 @@ struct lapis_gpu_draw_args {
 	unsigned index_size;
 	int base_vertex;
 };
-extern int lapis_gpu_pass_begin(struct lapis_gpu *gpu, struct lapis_gpu_tex *target, int clear, const double rgba[4]);
+extern int lapis_gpu_pass_begin2(struct lapis_gpu *gpu, struct lapis_gpu_tex *const targets[8], unsigned clear,
+    const double colors[8][4]);
 extern void lapis_gpu_viewport(struct lapis_gpu *gpu, const double v[6]);
 extern void lapis_gpu_scissor(struct lapis_gpu *gpu, unsigned x, unsigned y, unsigned w, unsigned h);
 extern void lapis_gpu_blend_color(struct lapis_gpu *gpu, const float rgba[4]);
@@ -1875,9 +1900,11 @@ extern int lapis_gpu_draw2(struct lapis_gpu *gpu, struct lapis_gpu_render *r, co
 struct draw {
 	hakios_metal_program *program;
 	struct lapis_gpu_render *render;
-	hakios_metal_texture *target;
-	int clear;
+	hakios_metal_texture *target;     /* colour attachment 0 */
+	hakios_metal_texture *more[7];    /* 1..7 */
+	unsigned clear;                   /* the attachments a Clear load fills, one bit each */
 	double clear_color[4];
+	double more_clear[7][4];
 	float blend_color[4];
 	int has_viewport, has_scissor;
 	double viewport[6];
@@ -1896,6 +1923,8 @@ draw_release(struct draw *d)
 		return;
 	program_unref(d->program);
 	texture_unref(d->target);
+	for (unsigned i = 0; i < 7; i++)
+		texture_unref(d->more[i]);
 	for (unsigned i = 0; i < 63; i++)
 		buffer_unref(d->bufs[i]);
 	for (unsigned i = 0; i < 62; i++)
@@ -1914,8 +1943,8 @@ pass_refusal(const struct hakios_metal_render_pass *pass)
 	if (pass->depth || pass->stencil)
 		return "a depth or stencil attachment is not served on the Mali yet";
 	for (unsigned i = 0; i < 7; i++)
-		if (pass->more[i].texture)
-			return "colour attachments past 0 are not served on the Mali yet";
+		if (pass->more[i].texture && (pass->more[i].level || pass->more[i].slice))
+			return "drawing into a level or slice past 0 of a colour attachment past 0 is not served on the Mali yet";
 	if (pass->color0_level || pass->color0_slice)
 		return "drawing into a level or slice past 0 is not served on the Mali yet";
 	if (pass->visibility_mode)
@@ -1925,6 +1954,23 @@ pass_refusal(const struct hakios_metal_render_pass *pass)
 	if (pass->depth_state_set || pass->stencil_state_set)
 		return "depth and stencil tests are not served on the Mali yet";
 	return NULL;
+}
+
+/* the pass's attachments and their Clears into D, with references */
+static void
+draw_pass(struct draw *d, const struct hakios_metal_render_pass *pass)
+{
+	d->target = texture_ref(pass->color0);
+	d->clear = pass->load_action == 2 ? 1u : 0u;
+	memcpy(d->clear_color, pass->clear_color, sizeof(d->clear_color));
+	for (unsigned i = 0; i < 7; i++) {
+		if (!pass->more[i].texture)
+			continue;
+		d->more[i] = texture_ref(pass->more[i].texture);
+		if (pass->more[i].load_action == 2)
+			d->clear |= 2u << i;
+		memcpy(d->more_clear[i], pass->more[i].clear_color, sizeof(d->more_clear[i]));
+	}
 }
 
 static int
@@ -2014,12 +2060,12 @@ hakios_metal_cb_clear(hakios_metal_cb *cb, const struct hakios_metal_render_pass
 	const char *why = pass_refusal(pass);
 	if (why)
 		return refuse(cb, "%s", why);
-	if (pass->load_action != 2)
-		return 0;    /* a pass with no draw and no Clear writes nothing */
 	struct draw *d = calloc(1, sizeof(*d));
-	d->target = texture_ref(pass->color0);
-	d->clear = 1;
-	memcpy(d->clear_color, pass->clear_color, sizeof(d->clear_color));
+	draw_pass(d, pass);
+	if (!d->clear) {
+		draw_release(d);
+		return 0;    /* a pass with no draw and no Clear writes nothing */
+	}
 	op_add(cb, OP_CLEAR)->draw = d;
 	return 0;
 }
@@ -2123,9 +2169,7 @@ record_draw(hakios_metal_cb *cb, hakios_metal_program *program, const struct hak
 	struct draw *d = calloc(1, sizeof(*d));
 	d->program = program_ref(program);
 	d->render = render;
-	d->target = texture_ref(pass->color0);
-	d->clear = pass->load_action == 2;
-	memcpy(d->clear_color, pass->clear_color, sizeof(d->clear_color));
+	draw_pass(d, pass);
 	memcpy(d->blend_color, pass->blend_color, sizeof(d->blend_color));
 	if (viewport) {
 		d->has_viewport = 1;
@@ -2203,7 +2247,14 @@ record_draw(hakios_metal_cb *cb, hakios_metal_program *program, const struct hak
 static int
 run_draw(struct lapis_gpu *gpu, enum op_kind kind, struct draw *d, char *error, size_t error_size)
 {
-	if (lapis_gpu_pass_begin(gpu, d->target->t, d->clear, d->clear_color) != 0) {
+	struct lapis_gpu_tex *targets[8] = { d->target->t };
+	double colors[8][4];
+	memcpy(colors[0], d->clear_color, sizeof(colors[0]));
+	for (unsigned i = 0; i < 7; i++) {
+		targets[i + 1] = d->more[i] ? d->more[i]->t : NULL;
+		memcpy(colors[i + 1], d->more_clear[i], sizeof(colors[i + 1]));
+	}
+	if (lapis_gpu_pass_begin2(gpu, targets, d->clear, colors) != 0) {
 		snprintf(error, error_size, "the pass did not begin");
 		return -1;
 	}
