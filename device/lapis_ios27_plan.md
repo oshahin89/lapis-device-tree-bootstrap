@@ -392,3 +392,9 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
   device/xnu27-userland/audio_plugin_clock_log.patch: every 200 cycles the HAL's IOCycleInfo (buffer size,
   mMasterHostTicksPerFrame, mDeviceHostTicksPerFrame vs ours 270.833, output/current sample and host times).
   To put back: ~/ios27/system27-prune.apfs.spk (with the chains), ~/ios27/obj-probe/HakiosAudio.orig.
+- k37 (plug-in logging IOCycleInfo): the HAL's own ticks per frame -- `master 500.000 device 500.000 ours 270.833`
+  at each start (500 = 24 MHz / 48000: iOS's assumption for the host clock), then its filter wanders 285..328..500
+  and never reaches 270.833. Darwin also asked the plug-in for 'clok' and 'cstb', which it did not have.
+- k38: device/xnu27-userland/audio_plugin_lapis.patch (on hakios's components/audio/audio_plugin.c, built as in
+  inj26.sh line 66): 'cstb' (ClockIsStable) = 1, 'clok' (ClockAlgorithm) = 'raww', plus the clock log.
+  The system image in iosroot is still the one without the speaker chains (quieter).

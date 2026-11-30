@@ -1,6 +1,21 @@
 --- reference/hakios-xnu-kernel/components/audio/audio_plugin.c	2026-11-29 11:13:23.165140680 +0200
-+++ /tmp/claude-1000/audio_plugin_lapis.c	2026-11-30 15:40:43.694889772 +0200
-@@ -1206,6 +1206,18 @@
++++ /tmp/claude-1000/audio_plugin_lapis.c	2026-11-30 15:48:05.574360282 +0200
+@@ -590,6 +590,14 @@
+ 		case kAudioDevicePropertyRelatedDevices:
+ 			WORD(d->object);
+ 			break;
++		case 'cstb':    /* lapis: kAudioDevicePropertyClockIsStable: the system's own clock, as stable as it gets */
++			WORD(1);
++			break;
++		case 'clok':    /* lapis: kAudioDevicePropertyClockAlgorithm: 'raww', our time stamps as they are -- left
++		                 * to its own filter, seeded at 500 ticks a frame (24 MHz), the HAL wandered at 285..500 and
++		                 * ran at 0.69 of real time on lapis's 13 MHz (device/lapis_ios27_plan.md, k37) */
++			WORD('raww');
++			break;
+ 		case kAudioDevicePropertyClockDomain:
+ 		case kAudioDevicePropertyLatency:
+ 		case kAudioDevicePropertySafetyOffset:
+@@ -1206,6 +1214,18 @@
  	} else if (operation == kAudioServerPlugInIOOperationWriteMix && stream == OBJECT_ACTUATOR_OUTPUT) {
  		actuator_write(buffer, frames);
  	} else if (operation == kAudioServerPlugInIOOperationWriteMix && stream == d->output) {
