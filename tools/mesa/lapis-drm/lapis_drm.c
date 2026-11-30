@@ -921,6 +921,14 @@ sync_range(uintptr_t base, size_t size)
 	__asm__ volatile("dsb sy" ::: "memory");
 }
 
+/* every mapped buffer cleaned and invalidated now: for tests that want to tell a stale copy from late GPU writes */
+void lapis_drm_sync_all(void);
+void
+lapis_drm_sync_all(void)
+{
+	sync_all_maps();
+}
+
 void *
 lapis_drm_mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset)
 {
