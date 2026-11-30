@@ -10,7 +10,7 @@ on:
   # working branch that touches this track starts it as well.
   push:
     branches: [codex/lapis-nt38771-ci]
-    paths: ['.github/workflows/lapis-xnu27.yml', 'device/xnu27/**', 'device/xnu27-patches/**']
+    paths: ['.github/workflows/lapis-xnu27.yml', 'device/xnu27/**', 'device/xnu27-patches/**', 'device/xnu27-mini/**']
   workflow_dispatch:
     inputs:
       hakios_commit:
@@ -88,4 +88,42 @@ jobs:
         with:
           name: lapis-xnu27-${{ env.KERNEL_CONFIG }}
           path: out/
+          retention-days: 14
+
+  # hakios's process 1 and its first programs (init, stage0, child, var_store: lib/libmini, -static, no dyld).
+  # LLVM's ld64.lld (the Linux side) takes no notice of -static and writes them with /usr/lib/dyld, which the
+  # RAM disk does not have: the kernel refused stage0 as a bad Mach-O (k16, 2026-11-30). Apple's ld64 here.
+  mini:
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      HAKIOS_COMMIT: ${{ inputs.hakios_commit || '62e09f850f1f713192228cb9031da256033ede93' }}
+    steps:
+      - name: Fetch hakios-xnu-kernel at the pinned commit
+        run: |
+          git init -q hakios
+          git -C hakios remote add origin https://github.com/oosexgang/hakios-xnu-kernel.git
+          git -C hakios fetch -q --depth 1 origin "$HAKIOS_COMMIT"
+          git -C hakios checkout -q FETCH_HEAD
+      - name: Build the static programs
+        working-directory: hakios
+        run: |
+          set -e
+          mkdir -p ../mini
+          CC="xcrun --sdk iphoneos clang -target arm64-apple-ios16.5 -Os -static -nostdlib -ffreestanding -fno-stack-protector -fno-builtin -Wall -Wextra"
+          LD="-Wl,-e,_start -Wl,-pagezero_size,0x100000000"
+          $CC -Ilib/libmini -c lib/libmini/mini.c -o ../mini/mini.o
+          $CC -c lib/libmini/start.S -o ../mini/start.o
+          for prog in init stage0 stage0dsu child var_store; do
+            $CC -Ilib/libmini $LD -o ../mini/$prog init/$prog.c ../mini/mini.o ../mini/start.o
+            codesign -f -s - ../mini/$prog
+            if otool -l ../mini/$prog | grep -q LC_LOAD_DYLINKER; then echo "$prog still names dyld" >&2; exit 1; fi
+            otool -hv ../mini/$prog | tail -1
+          done
+          rm ../mini/*.o
+          (cd ../mini && shasum -a 256 * > SHA256SUMS && cat SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lapis-xnu27-mini
+          path: mini/
           retention-days: 14
