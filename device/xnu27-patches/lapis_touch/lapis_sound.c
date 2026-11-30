@@ -61,7 +61,13 @@ static int au_sleep_chan;
 
 /* frames from the sink to the feeder: one writer (the sink), one reader (the feeder) */
 #define AU_QUEUE_FRAMES     16384u      /* a third of a second */
-#define AU_CEILING          4000        /* of 32768: iOS 16's conservative level */
+#define AU_CEILING          12000       /* of 32768 (iOS 16's 4000 was hardly heard on iOS 27, k27); lapissound_ceiling=N */
+static uint32_t au_ceiling = AU_CEILING;
+static const int16_t au_tone[48] = {
+	0, 783, 1553, 2296, 3000, 3653, 4243, 4760, 5196, 5543, 5796, 5949, 6000, 5949, 5796, 5543, 5196, 4760, 4243, 3653,
+	3000, 2296, 1553, 783, 0, -783, -1553, -2296, -3000, -3653, -4243, -4760, -5196, -5543, -5796, -5949, -6000, -5949,
+	-5796, -5543, -5196, -4760, -4243, -3653, -3000, -2296, -1553, -783
+};
 static uint32_t au_queue[AU_QUEUE_FRAMES];
 static volatile uint32_t au_queue_head, au_queue_tail;  /* written by the sink / by the feeder */
 static uint64_t au_accepted, au_dropped;
@@ -73,7 +79,7 @@ lapis_sink(const int16_t *frames, uint32_t count)
 	uint32_t room = AU_QUEUE_FRAMES - (head - tail), n = count < room ? count : room;
 
 	for (uint32_t i = 0; i < n; i++) {
-		int l = frames[i * 2] * AU_CEILING / 32768, r = frames[i * 2 + 1] * AU_CEILING / 32768;
+		int l = frames[i * 2] * (int)au_ceiling / 32768, r = frames[i * 2 + 1] * (int)au_ceiling / 32768;
 
 		au_queue[(head + i) % AU_QUEUE_FRAMES] = (uint16_t)l | ((uint32_t)(uint16_t)r << 16);
 	}
@@ -419,7 +425,23 @@ au_thread(void *arg __unused, wait_result_t wr __unused)
 		tfa_both(0xe1, 1);
 		tfa_both(0x00, 0xf258);
 		if (plays++ < 3) {
-			printf("LAPIS SOUND: speakers on\n");
+			printf("LAPIS SOUND: speakers on, amp 0x34: 0x10 %#x 0x12 %#x 0x13 %#x, i2c errors %u\n",
+			    (unsigned)tfa_read(0x34, 0x10), (unsigned)tfa_read(0x34, 0x12), (unsigned)tfa_read(0x34, 0x13), au_errors);
+		}
+		if (plays == 1) {
+			/* the first time: half a second of the iOS 16 chime (1 kHz) straight into the ring, to hear the path itself */
+			uint32_t cur = au_rd(au_afe, 0x444c);
+			for (unsigned t = 0; t < 100; t++) {
+				for (uint32_t i = 0; i < AU_RING_BYTES / 4; i++) {
+					uint16_t v = (uint16_t)au_tone[i % 48];
+					*(volatile uint32_t *)(au_ring + i * 4) = (uint32_t)v << 16 | v;
+				}
+				au_sleep_ms(5);
+			}
+			for (uint32_t i = 0; i < AU_RING_BYTES / 4; i++) {
+				*(volatile uint32_t *)(au_ring + i * 4) = 0;
+			}
+			printf("LAPIS SOUND: chime, DL0 %#x -> %#x\n", cur, au_rd(au_afe, 0x444c));
 		}
 		bool ok = au_stream_pump();
 		tfa_both(0x00, 0xf250);
@@ -452,6 +474,10 @@ hakios_lapis_sound_init(void)
 	if (!enabled) {
 		return;
 	}
+	if (PE_parse_boot_argn("lapissound_ceiling", &au_ceiling, sizeof(au_ceiling)) && au_ceiling > 32767) {
+		au_ceiling = 32767;
+	}
+	printf("LAPIS SOUND: ceiling %u of 32768\n", au_ceiling);
 	if (kernel_thread_start(au_thread, NULL, &thread) == KERN_SUCCESS) {
 		thread_deallocate(thread);
 		hakios_audio_set_sink("lapis speakers (TFA9865 x2)", lapis_sink);
