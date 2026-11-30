@@ -271,3 +271,10 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
   MAC generated (COMPUTED) `A0844111B32F0347BECB60226EC2B980F63EEF9F6CB2B862550EFA87E56B0789`.
 - `fips26.py ~/ios27/dyld-strip STORED COMPUTED`: replaced in `dyld_shared_cache_arm64e.21` at 0x39abef8, pages
   re-hashed; the system image is being rebuilt (the old one kept as `system27-prune.apfs.nofips`).
+
+### 2026-11-30: iOS 27 reaches the lock screen
+
+- k17 on boot_b with the FIPS-fixed system image in iosroot (sha ebb6ecec…): Apple logo, bands yellow + 4
+  green (page, probe, list in, root read, sweetlog write OK), then the **lock screen** of iOS 27.
+- k17's cmdline still has touchscreen=0 buttons=0 cpus=1 sound=0 haptic=0 gpu=0: next is turning the lapis
+  drivers back on in xnu-12377.
