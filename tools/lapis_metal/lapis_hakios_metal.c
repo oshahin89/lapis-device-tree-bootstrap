@@ -27,6 +27,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "hakios-metal/hakios_metal.h"
 
@@ -69,6 +70,36 @@ extern int lapis_gpu_tex_copy(struct lapis_gpu *gpu, struct lapis_gpu_tex *dst, 
 /* --- errors --- */
 static __thread char last_error[512];
 
+/*
+ * Each different refusal once, to stderr (a launchd job's stderr is the log, so the window server's are read there):
+ * in G4 what CoreAnimation asks of the core and the core does not serve yet is the list of work. At most 80 a process.
+ */
+static void
+say_refusal(const char *why)
+{
+	static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+	static uint32_t seen[80];
+	static unsigned n;
+	uint32_t h = 2166136261u;
+	for (const char *c = why; *c; c++) {
+		if (*c >= '0' && *c <= '9')
+			continue;      /* (sizes and ids aside: one line per kind of refusal) */
+		h = (h ^ (uint8_t)*c) * 16777619u;
+	}
+	pthread_mutex_lock(&lock);
+	bool known = false;
+	for (unsigned i = 0; i < n && !known; i++)
+		known = seen[i] == h;
+	if (!known && n < 80) {
+		seen[n++] = h;
+		char line[640];
+		int len = snprintf(line, sizeof(line), "lapis-metal[%s %d]: refused: %s\n", getprogname(), getpid(), why);
+		if (len > 0)
+			(void)!write(2, line, (size_t)(len < (int)sizeof(line) ? len : (int)sizeof(line) - 1));
+	}
+	pthread_mutex_unlock(&lock);
+}
+
 static void
 fail(const char *fmt, ...)
 {
@@ -76,6 +107,7 @@ fail(const char *fmt, ...)
 	va_start(ap, fmt);
 	vsnprintf(last_error, sizeof(last_error), fmt, ap);
 	va_end(ap);
+	say_refusal(last_error);
 }
 
 #define NOT_SERVED(what) fail("%s is not served on the Mali yet (lapis G3)", what)
@@ -791,6 +823,7 @@ refuse(hakios_metal_cb *cb, const char *fmt, ...)
 	vsnprintf(why, sizeof(why), fmt, ap);
 	va_end(ap);
 	snprintf(last_error, sizeof(last_error), "%s", why);
+	say_refusal(why);
 	if (cb->skip_refused) {
 		cb->skipped++;
 		snprintf(cb->skipped_why, sizeof(cb->skipped_why), "%s", why);

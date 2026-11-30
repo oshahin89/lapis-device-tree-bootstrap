@@ -217,3 +217,9 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   core still refuses (to meet one by one in G4): IOSurfaces around a program's own memory (icons), scaled and rotated
   blits, compressed / multisample / array textures, views, depth and stencil, more colour attachments, linked
   functions, pipelines without a fragment function, specialisation; and the 89 ms per frame seen in G2's test.
+- **G4 begun (2026-12-01).** The phone's system image (sha ebb6ecec) already links
+  /System/Library/Extensions/HakiosMetal.bundle -> /hakios/lib/HakiosMetal.bundle; with boot-arg metal=1 hakios's
+  MiniIOMobileFramebuffer publishes MetalPluginName/ClassName on IOAcceleratorES and the plug-in shows its device to
+  backboardd. lapis_hakios_metal.c now prints each kind of refusal once (up to 80 a process) to stderr, which is the
+  log for a launchd job: the list of what CoreAnimation asks and the core does not serve yet. g4a = hm9's kernel and
+  Mesa + that plug-in, metal=1, no test in rc.jobs, no systrace (userabort lines come without it).
