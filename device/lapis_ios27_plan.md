@@ -331,3 +331,5 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
   setup hooks only, 24B119 addresses) + `--cpus 4` / `cpus=4` + lapisnt=1 (+ ustacks boot-args, harmless).
 - Next candidates: drop the ustacks args; buttons (Power/Vol via PMIF and GPIO 54, as on iOS 16); brightness;
   battery; the big cores (DVFS); sound; vibration; GPU.
+- k25 (build17: apply.py 9, lapis_keys.c; `lapiskeys=1`, cpus=4, no ustacks): user-confirmed Power, Vol+ and
+  Vol- work on iOS 27.
