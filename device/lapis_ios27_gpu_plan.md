@@ -49,3 +49,9 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   MMU_FEATURES 0x2830`; firmware from the ADT, 7 sections; MCU boot, interface 0x2050000, 8 groups; `300 streams: 300
   ran, avg 22 us, worst 80 us`; checks at 1/10/30/60/120 s all ran, 0 faults; `up, servicing events every 20 ms`;
   iOS boots normally. The 310 KB ADT is fine.
+- Local kernel builds (2026-11-30): the user's clang/lld 20 in ~/.local/opt/llvm-20 (source its env.sh, LD_LIBRARY_PATH
+  usr/lib/x86_64-linux-gnu) built the whole kernel in ~/xnu27-local (XNUDEPS = reference/xnu-12377-hakios-deps,
+  DARWIN_SDK = reference/sdks/iPhoneOS16.5.sdk), but linked by ld64.lld it must not be booted (no -image_base /
+  -segaddr / -segment_order). theos' Linux toolchain (ld64-609) is now in ~/theos/toolchain/linux/iphone: next local
+  build with THEOS=~/theos TOOLCHAIN=cctools. GitHub's macOS arm64 runners were short (jobs cancelled after 15 min
+  unassigned): rerun them.
