@@ -377,3 +377,6 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
   k33's sleep(2) ran 5.1 ms over: suspect every timed wake-up ~5 ms late. ARM coalescing caps at 1 ms (0 for RT),
   but tcoal's idle_entry_timer_processing_hdeadline_threshold is 5 ms. k35: tbprobe measures 200 mach_wait_until
   10 ms waits, ordinary and time-constraint.
+- k35 (tbprobe lateness): timers are fine -- real-time thread `late by 0.022 ms on average, 0.010 .. 0.049 ms`;
+  ordinary 0.036 ms a minute on (2.6 ms only at boot, under load). Not late wake-ups. k36: the sink logs the HAL's
+  writes per stretch (count, sizes, gaps min/avg/max, gaps over 30 ms) to tell short writes from skipped cycles.
