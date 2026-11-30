@@ -337,3 +337,10 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
   charging work. Brightness does not change (it never worked from iOS on iOS 16 either): set aside for now by the
   user. Vibration postponed to the sound round (hakios's haptic.c is the same AW86927, but its transport is GPIO
   I2C on Qualcomm pins and it is fed by the audio HAL plug-in's Actuator device).
+- k27 (build19, apply.py 12 lapis_sound.c, `lapissound=1`): the sink worked end to end (375808 frames fed to
+  DL0, amp REV right) but nothing was heard: 0.9 s of Darwin's sound at 14% peak under a 4000/32768 ceiling.
+- k28 (build20): ceiling 12000 (`lapissound_ceiling=N`), amp status, a chime on the first start. No sound at all:
+  Darwin played nothing -- audiomxd (pid 57) crashed when Settings previewed a ringtone (EXC_CORPSE_NOTIFY,
+  restarted as pid 233); the user saw the ringtone choice fall back to the default. 17 processes crashed in all.
+- k29 (build21): the chime at the driver's start (`lapissound_chime=1` default), and `systrace=1` (hakios's
+  user crash report: registers, slide, message text, stack) to see why audiomxd crashes.
