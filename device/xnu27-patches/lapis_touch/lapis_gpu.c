@@ -2,7 +2,7 @@
  * Lapis GPU for the hakios xnu-12377 kernel (iOS 27 track, device/lapis_ios27_gpu_plan.md G1; apply.py 15): the iOS 16
  * driver (device/xnu-lapis/driver/sweet_lapis_gpu.c) with its firmware taken from the device tree -- /chosen's
  * "lapis-gpufw", which tools/lapis27_mkadt.py --gpufw puts there -- instead of the packer's fixed address (it would
- * collide with the two RAM disks). The IOKit service (LapisGPU.cpp) comes in G1 step 2: not started here yet.
+ * collide with the two RAM disks). After the self-test it starts the IOKit service, iokit/Kernel/LapisGPU.cpp.
  * Boot-arg lapisgpu=1 (off by default); lapisgpu=2 stops after the self-test.
  *
  * Mali-G615 MC2 (CSF) bring-up from xnu, step 1 of the kernel
@@ -1269,7 +1269,8 @@ lg_thread(void *arg __unused, wait_result_t wr __unused)
 		lg_ring = NULL;
 	} else {
 		lg_selftest();
-		/* (G1 step 2: the IOKit service, LapisGPU.cpp, started here) */
+		extern void LapisGPUStart(void);        /* iokit/Kernel/LapisGPU.cpp (apply.py 15) */
+		LapisGPUStart();
 		/* later checks: an idle GPU must still answer */
 		static const uint32_t at_s[] = { 1, 10, 30, 60, 120 };
 		uint64_t start = lg_now_us();

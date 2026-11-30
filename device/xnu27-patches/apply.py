@@ -712,6 +712,10 @@ def lapis_touch(root):
     shutil.copyfile(os.path.join(here, 'lapis_touch/lapis_cpufreq.c'), os.path.join(board, 'lapis_cpufreq.c'))
     shutil.copyfile(os.path.join(here, 'lapis_touch/lapis_haptic.c'), os.path.join(board, 'lapis_haptic.c'))
     shutil.copyfile(os.path.join(here, 'lapis_touch/lapis_gpu.c'), os.path.join(board, 'lapis_gpu.c'))
+    shutil.copyfile(os.path.join(here, 'lapis_touch/LapisGPU.cpp'), os.path.join(root, 'iokit/Kernel/LapisGPU.cpp'))
+    edit(root, 'iokit/conf/files', 'iokit/Kernel/BoardBattery.cpp\t\t\toptional iokitcpp\n',
+         '# lapis: the Mali for programs (apply.py 15)\n'
+         'iokit/Kernel/LapisGPU.cpp\t\t\toptional iokitcpp\n', before=False)
     fw = open(os.path.join(repo, 'device/novatek_ts_fw_tm_hyperos4.bin'), 'rb').read()
     if hashlib.sha256(fw).hexdigest() != NVT_FW_SHA256 or len(fw) != 196608 or fw[0x2f000] + fw[0x2f001] != 0xff:
         sys.exit('apply.py: the NT38771 firmware is not the one expected')
