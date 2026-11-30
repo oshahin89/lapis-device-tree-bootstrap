@@ -1190,6 +1190,55 @@ lapis_gpu_group_submit(int n, uint64_t stream, uint32_t size)
 	return seq;
 }
 
+/*
+ * The GPU's L2 and load/store caches written back to memory (and invalidated), by the GPU_CMD register: panthor's
+ * GPU_FLUSH_CACHES(clean+invalidate L2, clean+invalidate LSC, invalidate the others), done when GPU_INT_RAWSTAT's
+ * CLEAN_CACHES_COMPLETED (bit 17) is set. iOS 27 k44: Mesa's readbacks after a fence were one submission behind --
+ * the job's writes still in the L2 when its sequence number was stored (the ring's FLUSH_CACHE2 with flush ID 0 is
+ * skipped once any flush has happened since) -- so a wait that sees a group's new submission done cleans the caches
+ * before it says so. With lg_mtx held: the service thread clears interrupt bits.
+ */
+#define LG_FLUSH_CLEAN_INV      ((0x233u << 8) | 4u)
+#define LG_IRQ_CLEAN_DONE       (1u << 17)
+static uint32_t lg_cleaned_seq[8];
+static unsigned lg_cleans;
+
+static void
+lg_l2_clean_locked(void)
+{
+	uint64_t t0 = lg_now_us();
+	unsigned i;
+
+	gw(GPU_INT_CLEAR, LG_IRQ_CLEAN_DONE);
+	gw(GPU_CMD, LG_FLUSH_CLEAN_INV);
+	for (i = 0; i < 20000 && !(g(GPU_INT_RAWSTAT) & LG_IRQ_CLEAN_DONE); i++) {
+		delay(1);
+	}
+	gw(GPU_INT_CLEAR, LG_IRQ_CLEAN_DONE);
+	if (lg_cleans++ < 5) {
+		printf("LAPIS GPU: caches cleaned after a done submission in %llu us%s\n", lg_now_us() - t0,
+		    i >= 20000 ? " -- NOT confirmed (20 ms)" : "");
+	}
+}
+
+/* a submission of group n seen done: the caches cleaned once for it (and for every one before it) */
+static void
+lg_done_seen(int n, uint32_t seq)
+{
+	uint32_t done = *lg_groups[n].sync, cleaned = __atomic_load_n(&lg_cleaned_seq[n], __ATOMIC_ACQUIRE);
+
+	/* (a number ahead of the group's own is an earlier group's of this slot: its numbers began again) */
+	if ((int32_t)(seq - cleaned) > 0 || (int32_t)(cleaned - done) > 0) {
+		lck_mtx_lock(&lg_mtx);
+		cleaned = lg_cleaned_seq[n];
+		if ((int32_t)(seq - cleaned) > 0 || (int32_t)(cleaned - *lg_groups[n].sync) > 0) {
+			lg_l2_clean_locked();
+			__atomic_store_n(&lg_cleaned_seq[n], *lg_groups[n].sync, __ATOMIC_RELEASE);
+		}
+		lck_mtx_unlock(&lg_mtx);
+	}
+}
+
 /* 0 when submission seq is done, -1 timeout, -2 the group faulted, -3 no group */
 int
 lapis_gpu_group_wait(int n, uint32_t seq, uint64_t timeout_us)
@@ -1200,6 +1249,7 @@ lapis_gpu_group_wait(int n, uint32_t seq, uint64_t timeout_us)
 	uint64_t t0 = lg_now_us();
 	for (;;) {
 		if ((int32_t)(*lg_groups[n].sync - seq) >= 0) {
+			lg_done_seen(n, seq);
 			return 0;
 		}
 		if (lg_slots[n].fatal) {
