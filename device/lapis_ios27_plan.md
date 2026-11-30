@@ -408,3 +408,6 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
   Working on iOS 27 now: UFS boot to the home screen, touch, buttons, battery/charging, speakers, 8 cores (big at
   2 GHz). Open: brightness (set aside), vibration, Settings/Sounds crashes in backboardd's software renderer
   (push_surface), the microphone, the GPU.
+- k39 (build25: apply.py 14 lapis_haptic.c, `lapishaptic=1`; sha d09a64ea…): /dev/hakios-haptic for the HAL
+  plug-in's Actuator, the AW86927 in CONT mode as on iOS 16. Not tried yet: sent to the user to flash from the phone
+  (the user is away; 2026-11-30 evening).
