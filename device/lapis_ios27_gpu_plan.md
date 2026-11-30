@@ -61,3 +61,8 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   order differs (local: __DATA and __BOOTDATA right after __TEXT_EXEC, __KLD/__LAST/__LASTDATA_CONST at the end) and
   __PRELINK_TEXT is not at 0xfffffff004004000: ld64-609 does not apply all of -segment_order / -segaddr. Not
   booted; trust it only after a boot test. GitHub stays the source of flashed kernels until then.
+- **2026-11-30, G1 done (k43, log from the phone):** after the core's 300/300, `LapisGPU: self-test`: VM, buffers,
+  group, `200 streams CALLed from kernel memory: 200 ran, avg 37 us`; the deliberate fault on AS2 (`store to an
+  unbound address: wait -2, group fatal 1`) stays in its group and `new group 1 after the fault: 10/10 ran`; `the GPU
+  is there for programs (panthor requests)`; checks to 120 s fine (the one fault is the test's). Boot to the screen
+  unchanged (~45 s, lapis tick 20, as k38..k42).
