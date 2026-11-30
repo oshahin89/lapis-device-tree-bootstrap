@@ -116,3 +116,15 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   ff0000ff, corner ffff8000 (both right); 100 frames (clear + coloured triangle) fenced, center ff80403f; no faults.
   Mesa 26 panfrost clears, draws and reads back right on iOS 27. Open for later: 89 ms per triangle frame (clears
   were 0.3 ms) -- look at it when G3/G4 draws for real. Next: G3, hakios_metal.h over panfrost.
+- **G3 begun (2026-11-30).** hakios has two Metal roads: `hakios_metal.h` (C++ straight onto the Adreno, what
+  HakiosMetalCA.m -- CoreAnimation on iOS 27 -- calls: 136 of its functions) and `rwa_*` (tools/mesa/air/air_metal.c,
+  generic gallium over a freedreno screen). Ours: liblapis_gallium already exports `lapis_gpu_*` (buffers, copy/fill,
+  fences, .metallib, compute with constants, dispatch, textures, samplers, render, draws -- what LapisMetal.m used on
+  iOS 16), so `hakios_metal.h` is a plain C adapter over it, no Mesa rebuild:
+  `tools/lapis_metal/lapis_hakios_metal.c`. Step 1 serves device, buffers, libraries, kernels (+constants, resources),
+  queues and command buffers (copy, fill, buffer-only dispatch, commit in order with callbacks on the queue's thread,
+  wait, status, error, append); everything else refuses by name. Check: `tools/lapis_metal/lapis_hmtest.c` calls it
+  directly (no Metal.framework, no metal=1: iOS's drawing untouched) -- fill, 500 000-byte copy, hakios's fill_id
+  (AIR, MIT, tools/lapis_metal/kernels) over 1024 threads, 40 command buffers' callback order, a refusal.
+  `tools/lapis_metal/build-hmtest.sh` builds it here (LLVM 20, theos ld64 -fixup_chains). hm1 = k48 kernel + CI's
+  Mesa + lapis_hmtest in rc.jobs in place of the gallium test.
