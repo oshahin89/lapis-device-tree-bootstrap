@@ -42,3 +42,10 @@ backend: `hakios_metal.h` implemented over Mesa panfrost, from what LapisMetal.m
 
 Risks: G1's firmware delivery; G2's build against the 27 SDK; G3's breadth (135 functions, but most are thin and
 LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m assumes of an Adreno.
+
+## Progress
+
+- **2026-11-30, G1 step 1 works (k42, build26, log from the phone):** `GPUEB power-on 6 x100us, GPU_ID 0xb8a31030,
+  MMU_FEATURES 0x2830`; firmware from the ADT, 7 sections; MCU boot, interface 0x2050000, 8 groups; `300 streams: 300
+  ran, avg 22 us, worst 80 us`; checks at 1/10/30/60/120 s all ran, 0 faults; `up, servicing events every 20 ms`;
+  iOS boots normally. The 310 KB ADT is fine.
