@@ -92,3 +92,11 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
 - k46 (Mesa run 46485521077, the test reads more): after the loop with nothing new, clear 99's ffbf40ff (right);
   the green clear then reads ffbf40ff, and again 100 ms later after a whole cache sync: the green never reaches
   memory -- not a stale copy, not late writes. k47: lapis-drm's submission trace on from there.
+- **Local Mesa builds (2026-11-30):** `tools/mesa/build-mesa26-linux.sh` builds the same liblapis_gallium +
+  lapis_galliumtest on this Linux machine in ~5 min (MESA_KEEP=1: incremental): native mesa_clc / vtn_bindgen2 /
+  panfrost_compile from LLVM 20 + libclc + SPIRV-LLVM-Translator + SPIRV-Tools + libdrm headers, Ubuntu debs unpacked
+  without root and merged with ~/.local/opt/llvm-20/usr into ~/.local/opt/mesa-host (.pc prefixes rewritten), meson
+  and ninja in ~/.local/opt/mesa-venv; iOS cross build with that clang 20, the iPhoneOS 16.5 SDK and theos' ld64
+  (-fuse-ld in link args only: in the compile flags it fails meson's probes). `tools/mesa/lapis27_mesa_adapt.sh`
+  repoints, marks arm64e, signs and installs it into root26-darwin-tree. k47 = k45L kernel + the local Mesa (with the
+  k47 trace patch) -- also the first boot test of a locally built Mesa.
