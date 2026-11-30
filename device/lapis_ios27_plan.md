@@ -415,3 +415,7 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
   sound played once (0.32 s) and then **no sound at all** for 4 minutes (no HAL start: ringtones silent, the lock
   sound not again); no Actuator write ever. Settings crashed on swipe-away (known). k38 played many times: suspect
   the HAL now holding /dev/hakios-haptic open. k39b = the same kernel with lapishaptic=0, to tell.
+- k39b (lapishaptic=0, log from the phone): the same -- one lock sound (0.29 s), then no HAL start at all; so not the
+  haptic node. k38 played many times when the user did not lock first: suspect the ring/silent state after a
+  lock (system sounds and ringtone previews obey it). k40: tbprobe also logs com.apple.springboard.ringerstate and
+  lockstate every 5 s for 4 minutes (when they change).

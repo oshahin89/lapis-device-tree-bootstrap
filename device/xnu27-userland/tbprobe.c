@@ -2,11 +2,14 @@
  * tbprobe: what time looks like from user space on the lapis iOS 27 port (device/lapis_ios27_plan.md, k33/k35).
  * The audio HAL plug-in keeps up at ~0.69 of real time with the clocks right (k33): this measures how late
  * short timed waits wake -- mach_wait_until() 10 ms ahead, 200 times, as an ordinary thread and as a real-time
- * (time constraint) one like the HAL's I/O thread.
+ * (time constraint) one like the HAL's I/O thread. Then, every 5 s for 4 minutes, SpringBoard's ringer state
+ * (com.apple.springboard.ringerstate: 1 ring, 0 silent) and its lock state, when they change (k40: system sounds
+ * played once and then no more).
  */
 #include <mach/mach.h>
 #include <mach/mach_time.h>
 #include <mach/thread_policy.h>
+#include <notify.h>
 #include <stdio.h>
 #include <unistd.h>
 
@@ -55,7 +58,24 @@ main(void)
 	    THREAD_TIME_CONSTRAINT_POLICY_COUNT);
 	printf("tbprobe: time constraint policy: %d\n", kr);
 	lateness("real-time thread");
-	sleep(60);
-	lateness("ordinary, a minute on");
+	lateness("ordinary, again");
+	{
+		int ring = -1, lock = -1;
+		uint64_t last_ring = ~0ULL, last_lock = ~0ULL;
+		notify_register_check("com.apple.springboard.ringerstate", &ring);
+		notify_register_check("com.apple.springboard.lockstate", &lock);
+		for (int i = 0; i < 48; i++) {
+			uint64_t r = ~0ULL - 1, l = ~0ULL - 1;
+			if (ring >= 0) notify_get_state(ring, &r);
+			if (lock >= 0) notify_get_state(lock, &l);
+			if (r != last_ring || l != last_lock) {
+				printf("tbprobe: at %d s: ringer %lld (1 ring, 0 silent), lock %lld\n", i * 5, (long long)r, (long long)l);
+				fflush(stdout);
+				last_ring = r;
+				last_lock = l;
+			}
+			sleep(5);
+		}
+	}
 	return 0;
 }
