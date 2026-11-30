@@ -55,3 +55,5 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   -segaddr / -segment_order). theos' Linux toolchain (ld64-609) is now in ~/theos/toolchain/linux/iphone: next local
   build with THEOS=~/theos TOOLCHAIN=cctools. GitHub's macOS arm64 runners were short (jobs cancelled after 15 min
   unassigned): rerun them.
+- G1 step 2: k43 (build27: LapisGPU.cpp in iokit/Kernel, started after the core's self-test; its own self-test of
+  the panthor calls; lapisgpu=1). Sent to the user to flash.
