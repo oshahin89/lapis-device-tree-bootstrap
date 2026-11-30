@@ -350,3 +350,10 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
   (`userabort: NAME aborts ... called from:`, `usertrap:`) work, the sound part was lost. k27's HAL wrote at
   33112 frames/s for 48000: the audio server keeps up with only ~69% (4 A55s at 2 GHz shared with software
   rendering; the big cores still ~25 MHz). k30: `systrace=1 systrace_name=audiomxd`.
+- k30 (`systrace=1 systrace_name=audiomxd`): the boot chime played (`chime, DL0 0x11060330 -> 0x110606b0`), the amp
+  status is normal (0x10 0x7e8f, 0x12 0x5109). A ringtone preview started the speakers, then **backboardd**
+  aborted: `Assertion failed: (found != slist->end ()), function push_surface, file ogl-context.cpp, line 1309`,
+  stack CA::OGL::render_layers -> LayerNode::apply -> ImagingNode::render, nested (the software renderer on the
+  Sounds page); Settings and the sound went with it (the choice falling back). Not a fault of the sound path.
+  hakios's log line: `-[CAWindowServer _detectDisplays]: found ..., not 16.5's; the window server is left alone,
+  and CoreAnimation may take the Metal road`. Sound itself: working, choppy (the audio server at ~69% of real time).
