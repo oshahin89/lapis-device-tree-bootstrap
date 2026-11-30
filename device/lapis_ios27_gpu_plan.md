@@ -168,3 +168,8 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   lapis_gpu_tex_from_surface() imports it linear at the surface's offset and row bytes. hakios_metal_texture_new_iosurface
   over it. Test: a 64x64 BGRA IOSurface filled green by the CPU, read on the GPU side, tri_flat drawn into it, read
   back through IOSurfaceLock.
+- hm4 on the phone: everything up to step 2 passes again; `LapisGPU: surface 1144 as buffer 23: 64x64 'BGRA', 256 a
+  row, offset 0, 16384 bytes`; the texture over it made and the GPU side reads the processor's green (0 of 4096
+  wrong) -- import and caches right. Then the test crashed (EXC_CORPSE, pid 45) between making the BGRA8 program,
+  the draw into the surface, the wait and IOSurfaceLock. hm5 = the same with a checkpoint line between each, and
+  systrace=1 systrace_name=lapis_hmtest for its crash report.

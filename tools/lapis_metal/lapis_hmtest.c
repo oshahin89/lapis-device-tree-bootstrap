@@ -350,8 +350,10 @@ main(int argc, char **argv)
 					not_green += px[i] != green;
 				SAY("surface: the GPU side reads %d, %u of 4096 not the processor's green; (0,0) %08x", r, not_green, px[0]);
 				CHECK(r == 0 && not_green == 0, "surface read");
+				SAY("surface: (checkpoint) making the program for BGRA8");
 				hakios_metal_program *p = hakios_metal_program_new_bitcode(tri_flat_vs_bc, sizeof(tri_flat_vs_bc),
 				    tri_flat_fs_bc, sizeof(tri_flat_fs_bc), 80);
+				SAY("surface: (checkpoint) program %s%s", p ? "made" : "FAILED: ", p ? "" : hakios_metal_error());
 				struct hakios_metal_render_pass pass;
 				memset(&pass, 0, sizeof(pass));
 				pass.color0 = st;
@@ -359,9 +361,13 @@ main(int argc, char **argv)
 				pass.store_action = 1;
 				hakios_metal_cb *cb = hakios_metal_cb_new(q);
 				int d = p ? hakios_metal_cb_draw(cb, p, &pass, NULL, NULL, 3, 0, 3, 1, NULL, NULL, 0, NULL, NULL, 0) : -1;
+				SAY("surface: (checkpoint) draw recorded %d, committing", d);
 				t0 = now_us();
 				hakios_metal_cb_commit(cb, NULL, NULL);
+				SAY("surface: (checkpoint) committed, waiting");
 				hakios_metal_cb_wait(cb);
+				SAY("surface: (checkpoint) done, status %d (%s); locking the surface", hakios_metal_cb_status(cb),
+				    hakios_metal_cb_error(cb));
 				IOSurfaceLock(sf, kIOSurfaceLockReadOnly, NULL);
 				base = IOSurfaceGetBaseAddress(sf);
 				uint32_t in = ((uint32_t *)(base + 61 * row))[2], out = ((uint32_t *)(base + 2 * row))[61];
