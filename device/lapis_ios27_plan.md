@@ -278,3 +278,15 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
   green (page, probe, list in, root read, sweetlog write OK), then the **lock screen** of iOS 27.
 - k17's cmdline still has touchscreen=0 buttons=0 cpus=1 sound=0 haptic=0 gpu=0: next is turning the lapis
   drivers back on in xnu-12377.
+
+### 2026-11-30: k18 -- the lock screen's log
+
+- FUA on the sweetlog writes (apply.py 6): the log survives the long Power press. k18's log is the
+  lock-screen boot: FIPS `all tests PASSED`, keybag (no Data Protection on /private/var), launchd's cache,
+  SpringBoard ("no GPU draws, vibrant views are plain").
+- hakios's SpringBoard/UIKit hooks print `found X, expected Y; left alone`: their addresses are 27.2
+  (iPhone12,1 24B119); ours is 27.2.1 iPhone12,5. Among them SBLockdownManager _setupActivationState and
+  SBSetupManager _setSetupRequiredReason (activation and setup: may matter once the screen unlocks), the
+  battery view, Siri's orb.
+- The log ended at the lock screen because SpringBoard turns the video console off (disableConsoleOutput)
+  and the ring was fed from vcputc_options. Now fed from console_write / console_write_unbuffered (k19).
