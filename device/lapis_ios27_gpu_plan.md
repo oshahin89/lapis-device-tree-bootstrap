@@ -128,3 +128,10 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   (AIR, MIT, tools/lapis_metal/kernels) over 1024 threads, 40 command buffers' callback order, a refusal.
   `tools/lapis_metal/build-hmtest.sh` builds it here (LLVM 20, theos ld64 -fixup_chains). hm1 = k48 kernel + CI's
   Mesa + lapis_hmtest in rc.jobs in place of the gallium test.
+- **hm1 on the phone: G3 step 1 passes (0 failures).** `device in 130 ms`; fill 64 KiB 0 wrong (2 ms); copy 500 000
+  bytes 0 wrong, nothing outside (0.5 ms); fill_id compiled on the phone in 13 ms (resources: device buffer 0,
+  constant buffer 1), 1024 of 1024 words right (0.7 ms); the missing [[buffer(1)]] refused by name, the command buffer
+  in error; 40 command buffers completed, callbacks in commit order (4.9 ms); 0 bytes left allocated. Also the first
+  binary linked here with theos ld64 -fixup_chains that ran on iOS 27: the local Mesa build's linking is right too.
+  Next, step 2: textures, samplers, clears, draws, blits and IOSurface textures over lapis_gpu_tex_* / render_new2 /
+  draw2 (what HakiosMetalCA.m needs to draw), then HakiosMetalCA.m built against the core.
