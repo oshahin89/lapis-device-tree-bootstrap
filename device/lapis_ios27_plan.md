@@ -404,3 +404,7 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
   finds a 13 MHz clock. The clock log in the patch can go once the image is rebuilt with the chains.
 - iosroot back to the image with the speaker chains (sha ebb6ecec…, the FIPS-fixed one), written 2026-11-30;
   ~/ios27/system27-prune.apfs is that one again (the one without them: system27-prune.apfs.nospk).
+- User-confirmed 2026-11-30: with the chains back and k38's plug-in, the sound is clean, right and louder.
+  Working on iOS 27 now: UFS boot to the home screen, touch, buttons, battery/charging, speakers, 8 cores (big at
+  2 GHz). Open: brightness (set aside), vibration, Settings/Sounds crashes in backboardd's software renderer
+  (push_surface), the microphone, the GPU.
