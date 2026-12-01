@@ -2587,3 +2587,36 @@ diff -ruN a/src/gallium/drivers/panfrost/pan_disk_cache.c b/src/gallium/drivers/
  
     /* Consider any flags affecting the compile when caching */
     uint64_t driver_flags = screen->dev.debug;
+diff -ruN a/src/panfrost/compiler/bifrost/bifrost_compile.c b/src/panfrost/compiler/bifrost/bifrost_compile.c
+--- a/src/panfrost/compiler/bifrost/bifrost_compile.c
++++ b/src/panfrost/compiler/bifrost/bifrost_compile.c
+@@ -4662,17 +4662,28 @@
+ 
+    /* If the CFG was one long chain, we would require |blocks|-1 iters to
+     * propagate the in_loop info all the way through.
++    *
++    * lapis: ... but it stops at the fixpoint -- an iteration that set nothing new -- and walks the blocks backwards, so
++    * a predecessor is mostly reached in the same pass. Run the |blocks|-1 iterations whatever happened, it was
++    * O(blocks^2) per loop header: CoreAnimation's biggest fragment shaders kept the window server in bi_spill_ssa for
++    * two minutes at a time (G4). The result is the same set.
+     */
+    for (uint32_t iter = 0; iter < ctx->num_blocks - 1; ++iter) {
+-      bi_foreach_block(ctx, block) {
++      bool changed = false;
++      bi_foreach_block_rev(ctx, block) {
++         if (BITSET_TEST(out, block->index))
++            continue;
+          bi_foreach_successor(block, succ) {
+             if ((succ == b || BITSET_TEST(out, succ->index)) &&
+                 BITSET_TEST(dominators, block->index)) {
+                BITSET_SET(out, block->index);
++               changed = true;
+                break;
+             }
+          }
+       }
++      if (!changed)
++         break;
+    }
+ }
+ 
