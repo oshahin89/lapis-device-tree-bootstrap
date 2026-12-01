@@ -108,7 +108,7 @@ diff -ruN a/src/gallium/meson.build b/src/gallium/meson.build
 diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis/lapis_target.c
 --- a/src/gallium/targets/lapis/lapis_target.c
 +++ b/src/gallium/targets/lapis/lapis_target.c
-@@ -0,0 +1,2148 @@
+@@ -0,0 +1,2183 @@
 +/*
 + * Copyright 2026 the lapis port authors
 + * SPDX-License-Identifier: MIT
@@ -444,6 +444,38 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +   pthread_mutex_t lock;
 +};
 +
++/*
++ * The one lock, with who holds it: a wait for it or a hold of it over a second is said, with the holder's name (G4:
++ * one pipeline's panfrost state took 128 s, nothing of it compiling -- something held the lock).
++ */
++static const char *volatile lapis_lock_holder;
++static int64_t lapis_lock_taken;
++
++static void
++lapis_lock(struct lapis_gpu *gpu, const char *who)
++{
++   int64_t t0 = os_time_get_nano();
++   const char *held_by = lapis_lock_holder;
++   pthread_mutex_lock(&gpu->lock);
++   int64_t now = os_time_get_nano();
++   if (now - t0 > 1000000000ll)
++      lapis_drm_log("gpu lock: %s waited %lld ms (%s had it)", who, (long long)((now - t0) / 1000000),
++                    held_by ? held_by : "?");
++   lapis_lock_holder = who;
++   lapis_lock_taken = now;
++}
++
++static void
++lapis_unlock(struct lapis_gpu *gpu)
++{
++   int64_t held = os_time_get_nano() - lapis_lock_taken;
++   const char *who = lapis_lock_holder;
++   lapis_lock_holder = NULL;
++   pthread_mutex_unlock(&gpu->lock);
++   if (held > 1000000000ll)
++      lapis_drm_log("gpu lock: %s held it %lld ms", who ? who : "?", (long long)(held / 1000000));
++}
++
 +struct lapis_gpu_buf {
 +   struct pipe_resource *res;
 +   struct pipe_transfer *xfer;
@@ -475,6 +507,9 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +       * passes ask it for types (nir_lower_scratch_to_var for a shader with
 +       * a local array crashed in linear_zalloc_child without it, m7x) */
 +      glsl_type_singleton_init_or_ref();
++      /* panfrost's compiled shaders kept across runs and boots (G4: a pipeline cost the window server ~1.2 s, 870 ms of
++       * it panfrost's own compile); /var/tmp is everybody's to write */
++      setenv("MESA_SHADER_CACHE_DIR", "/var/tmp/lapis-mesa-shaders", 0);
 +      struct pipe_screen *screen = lapis_gallium_screen();
 +      struct pipe_context *ctx = screen ? screen->context_create(screen, NULL, 0) : NULL;
 +      if (ctx) {
@@ -508,14 +543,14 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +   if (!gpu || size == 0 || size > (1ull << 31))
 +      return NULL;
 +   struct lapis_gpu_buf *buf = calloc(1, sizeof(*buf));
-+   pthread_mutex_lock(&gpu->lock);
++   lapis_lock(gpu, __func__);
 +   buf->res = gpu->screen->resource_create(gpu->screen, &templ);
 +   if (buf->res) {
 +      buf->map = pipe_buffer_map(gpu->ctx, buf->res,
 +                                 PIPE_MAP_READ | PIPE_MAP_WRITE | PIPE_MAP_PERSISTENT | PIPE_MAP_COHERENT |
 +                                 PIPE_MAP_UNSYNCHRONIZED, &buf->xfer);
 +   }
-+   pthread_mutex_unlock(&gpu->lock);
++   lapis_unlock(gpu);
 +   if (!buf->res || !buf->map) {
 +      lapis_gpu_buf_free(gpu, buf);
 +      return NULL;
@@ -536,11 +571,11 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +{
 +   if (!buf)
 +      return;
-+   pthread_mutex_lock(&gpu->lock);
++   lapis_lock(gpu, __func__);
 +   if (buf->xfer)
 +      pipe_buffer_unmap(gpu->ctx, buf->xfer);
 +   pipe_resource_reference(&buf->res, NULL);
-+   pthread_mutex_unlock(&gpu->lock);
++   lapis_unlock(gpu);
 +   free(buf);
 +}
 +
@@ -550,31 +585,31 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +{
 +   struct pipe_box box;
 +   u_box_1d((int)src_offset, (int)size, &box);
-+   pthread_mutex_lock(&gpu->lock);
++   lapis_lock(gpu, __func__);
 +   gpu->ctx->resource_copy_region(gpu->ctx, dst->res, 0, (unsigned)dst_offset, 0, 0, src->res, 0, &box);
-+   pthread_mutex_unlock(&gpu->lock);
++   lapis_unlock(gpu);
 +}
 +
 +PUBLIC void
 +lapis_gpu_fill(struct lapis_gpu *gpu, struct lapis_gpu_buf *buf, uint64_t offset, uint64_t size, uint8_t value)
 +{
-+   pthread_mutex_lock(&gpu->lock);
++   lapis_lock(gpu, __func__);
 +   if ((offset & 3) == 0 && (size & 3) == 0) {
 +      uint32_t v = value * 0x01010101u;
 +      gpu->ctx->clear_buffer(gpu->ctx, buf->res, (unsigned)offset, (unsigned)size, &v, 4);
 +   } else {
 +      gpu->ctx->clear_buffer(gpu->ctx, buf->res, (unsigned)offset, (unsigned)size, &value, 1);
 +   }
-+   pthread_mutex_unlock(&gpu->lock);
++   lapis_unlock(gpu);
 +}
 +
 +PUBLIC void *
 +lapis_gpu_flush(struct lapis_gpu *gpu)
 +{
 +   struct pipe_fence_handle *fence = NULL;
-+   pthread_mutex_lock(&gpu->lock);
++   lapis_lock(gpu, __func__);
 +   gpu->ctx->flush(gpu->ctx, &fence, 0);
-+   pthread_mutex_unlock(&gpu->lock);
++   lapis_unlock(gpu);
 +   return fence;
 +}
 +
@@ -810,9 +845,9 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +      .prog = nir,
 +      .static_shared_mem = c->shared,
 +   };
-+   pthread_mutex_lock(&gpu->lock);
++   lapis_lock(gpu, __func__);
 +   c->cso = gpu->ctx->create_compute_state(gpu->ctx, &cs);
-+   pthread_mutex_unlock(&gpu->lock);
++   lapis_unlock(gpu);
 +   if (!c->cso) {
 +      snprintf(error, error_size, "panfrost refused the shader");
 +      free(c);
@@ -837,9 +872,9 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +{
 +   if (!c)
 +      return;
-+   pthread_mutex_lock(&gpu->lock);
++   lapis_lock(gpu, __func__);
 +   gpu->ctx->delete_compute_state(gpu->ctx, c->cso);
-+   pthread_mutex_unlock(&gpu->lock);
++   lapis_unlock(gpu);
 +   free(c);
 +}
 +
@@ -851,13 +886,13 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +   struct pipe_shader_buffer ssbo[32];
 +   unsigned num_ssbo = 0, writable = 0;
 +   memset(ssbo, 0, sizeof(ssbo));
-+   pthread_mutex_lock(&gpu->lock);
++   lapis_lock(gpu, __func__);
 +   for (unsigned i = 0; i < c->num_res; i++) {
 +      unsigned idx = c->res[i].index;
 +      if (c->res[i].kind != AIR_RESOURCE_DEVICE_BUFFER && c->res[i].kind != AIR_RESOURCE_CONSTANT_BUFFER)
 +         continue;
 +      if (idx >= num_bufs || !bufs[idx] || idx >= 32) {
-+         pthread_mutex_unlock(&gpu->lock);
++         lapis_unlock(gpu);
 +         return -1;
 +      }
 +      uint64_t off = offsets ? offsets[idx] : 0;
@@ -890,7 +925,7 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +      g.last_block[k] = 0;
 +   }
 +   gpu->ctx->launch_grid(gpu->ctx, &g);
-+   pthread_mutex_unlock(&gpu->lock);
++   lapis_unlock(gpu);
 +   return 0;
 +}
 +
@@ -1109,9 +1144,9 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +      .usage = PIPE_USAGE_DEFAULT,
 +   };
 +   struct lapis_gpu_tex *t = calloc(1, sizeof(*t));
-+   pthread_mutex_lock(&gpu->lock);
++   lapis_lock(gpu, __func__);
 +   t->res = gpu->screen->resource_create(gpu->screen, &templ);
-+   pthread_mutex_unlock(&gpu->lock);
++   lapis_unlock(gpu);
 +   if (!t->res) {
 +      free(t);
 +      return NULL;
@@ -1128,10 +1163,10 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +{
 +   if (!tex)
 +      return;
-+   pthread_mutex_lock(&gpu->lock);
++   lapis_lock(gpu, __func__);
 +   pipe_sampler_view_reference(&tex->view, NULL);
 +   pipe_resource_reference(&tex->res, NULL);
-+   pthread_mutex_unlock(&gpu->lock);
++   lapis_unlock(gpu);
 +   free(tex);
 +}
 +
@@ -1205,9 +1240,9 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +   wh.offset = offset;
 +   wh.modifier = DRM_FORMAT_MOD_LINEAR;
 +   wh.format = pf;
-+   pthread_mutex_lock(&gpu->lock);
++   lapis_lock(gpu, __func__);
 +   struct pipe_resource *res = gpu->screen->resource_from_handle(gpu->screen, &templ, &wh, PIPE_HANDLE_USAGE_FRAMEBUFFER_WRITE);
-+   pthread_mutex_unlock(&gpu->lock);
++   lapis_unlock(gpu);
 +   close(fd);
 +   if (!res) {
 +      snprintf(error, error_size, "IOSurface %u: panfrost refused it as a %ux%u linear image, %u a row at offset %u",
@@ -1257,9 +1292,9 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +      .usage = PIPE_USAGE_DEFAULT,
 +   };
 +   struct lapis_gpu_tex *t = calloc(1, sizeof(*t));
-+   pthread_mutex_lock(&gpu->lock);
++   lapis_lock(gpu, __func__);
 +   t->res = gpu->screen->resource_create(gpu->screen, &templ);
-+   pthread_mutex_unlock(&gpu->lock);
++   lapis_unlock(gpu);
 +   if (!t->res) {
 +      free(t);
 +      return NULL;
@@ -1279,10 +1314,10 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +      return -1;
 +   struct pipe_box box;
 +   u_box_3d((int)x, (int)y, (int)z, (int)w, (int)h, (int)d, &box);
-+   pthread_mutex_lock(&gpu->lock);
++   lapis_lock(gpu, __func__);
 +   gpu->ctx->texture_subdata(gpu->ctx, tex->res, level, PIPE_MAP_WRITE, &box, src, (unsigned)stride,
 +                             (uintptr_t)image_stride);
-+   pthread_mutex_unlock(&gpu->lock);
++   lapis_unlock(gpu);
 +   return 0;
 +}
 +
@@ -1297,9 +1332,9 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +{
 +   if (!tex || !tex->res->last_level)
 +      return;
-+   pthread_mutex_lock(&gpu->lock);
++   lapis_lock(gpu, __func__);
 +   util_gen_mipmap(gpu->ctx, tex->res, tex->res->format, 0, tex->res->last_level, 0, 0, PIPE_TEX_FILTER_LINEAR);
-+   pthread_mutex_unlock(&gpu->lock);
++   lapis_unlock(gpu);
 +}
 +
 +/* a region of one texture's level into another's (the same format family) */
@@ -1311,9 +1346,9 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +      return -1;
 +   struct pipe_box box;
 +   u_box_2d((int)sx, (int)sy, (int)w, (int)h, &box);
-+   pthread_mutex_lock(&gpu->lock);
++   lapis_lock(gpu, __func__);
 +   gpu->ctx->resource_copy_region(gpu->ctx, dst->res, dst_level, dx, dy, 0, src->res, src_level, &box);
-+   pthread_mutex_unlock(&gpu->lock);
++   lapis_unlock(gpu);
 +   return 0;
 +}
 +
@@ -1325,14 +1360,14 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +   if (!tex || !w || !h || x + w > tex->width || y + h > tex->height)
 +      return -1;
 +   struct pipe_transfer *xfer = NULL;
-+   pthread_mutex_lock(&gpu->lock);
++   lapis_lock(gpu, __func__);
 +   const uint8_t *map = pipe_texture_map(gpu->ctx, tex->res, 0, 0, PIPE_MAP_READ, x, y, w, h, &xfer);
 +   if (map) {
 +      for (unsigned r = 0; r < h; r++)
 +         memcpy((uint8_t *)dst + r * dst_stride, map + r * xfer->stride, (size_t)w * tex->bpp);
 +      pipe_texture_unmap(gpu->ctx, xfer);
 +   }
-+   pthread_mutex_unlock(&gpu->lock);
++   lapis_unlock(gpu);
 +   return map ? 0 : -1;
 +}
 +
@@ -1344,9 +1379,9 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +      return -1;
 +   struct pipe_box box;
 +   u_box_2d((int)x, (int)y, (int)w, (int)h, &box);
-+   pthread_mutex_lock(&gpu->lock);
++   lapis_lock(gpu, __func__);
 +   gpu->ctx->texture_subdata(gpu->ctx, tex->res, 0, PIPE_MAP_WRITE, &box, src, (unsigned)src_stride, 0);
-+   pthread_mutex_unlock(&gpu->lock);
++   lapis_unlock(gpu);
 +   return 0;
 +}
 +
@@ -1438,9 +1473,9 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +      st.border_color.f[0] = st.border_color.f[1] = st.border_color.f[2] = v;
 +      st.border_color.f[3] = d->border == 0 ? 0.0f : 1.0f;
 +   }
-+   pthread_mutex_lock(&gpu->lock);
++   lapis_lock(gpu, __func__);
 +   void *cso = gpu->ctx->create_sampler_state(gpu->ctx, &st);
-+   pthread_mutex_unlock(&gpu->lock);
++   lapis_unlock(gpu);
 +   return cso;
 +}
 +
@@ -1449,9 +1484,9 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +{
 +   if (!sampler)
 +      return;
-+   pthread_mutex_lock(&gpu->lock);
++   lapis_lock(gpu, __func__);
 +   gpu->ctx->delete_sampler_state(gpu->ctx, sampler);
-+   pthread_mutex_unlock(&gpu->lock);
++   lapis_unlock(gpu);
 +}
 +
 +/* MTLVertexFormat -> pipe_format; NONE for one not done */
@@ -1681,9 +1716,9 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +      const struct air_resource *ar = &info.resources[i];
 +      if (ar->kind == AIR_RESOURCE_SAMPLER && ar->inline_sampler && ar->index < LAPIS_GPU_MAX_SAMPLERS) {
 +         struct pipe_sampler_state ss = sampler_from_air(&ar->sampler);
-+         pthread_mutex_lock(&gpu->lock);
++         lapis_lock(gpu, __func__);
 +         st->inline_sampler[ar->index] = gpu->ctx->create_sampler_state(gpu->ctx, &ss);
-+         pthread_mutex_unlock(&gpu->lock);
++         lapis_unlock(gpu);
 +      }
 +   }
 +   /* [[stage_in]]: gallium feeds vertex element i to the input whose
@@ -1764,10 +1799,10 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +   ralloc_steal(NULL, nir);
 +   ralloc_free(mem);
 +   struct pipe_shader_state ss = { .type = PIPE_SHADER_IR_NIR, .ir.nir = nir };
-+   pthread_mutex_lock(&gpu->lock);
++   lapis_lock(gpu, __func__);
 +   st->cso = want == MESA_SHADER_VERTEX ? gpu->ctx->create_vs_state(gpu->ctx, &ss)
 +                                        : gpu->ctx->create_fs_state(gpu->ctx, &ss);
-+   pthread_mutex_unlock(&gpu->lock);
++   lapis_unlock(gpu);
 +   int64_t profile_cso = os_time_get_nano();
 +   static unsigned profile_count;
 +   if (profile_cso - profile_start > 200000000ll && profile_count++ < 40)
@@ -1786,7 +1821,7 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +{
 +   if (!r)
 +      return;
-+   pthread_mutex_lock(&gpu->lock);
++   lapis_lock(gpu, __func__);
 +   if (r->vs.cso)
 +      gpu->ctx->delete_vs_state(gpu->ctx, r->vs.cso);
 +   if (r->fs.cso)
@@ -1797,7 +1832,7 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +      if (r->fs.inline_sampler[i])
 +         gpu->ctx->delete_sampler_state(gpu->ctx, r->fs.inline_sampler[i]);
 +   }
-+   pthread_mutex_unlock(&gpu->lock);
++   lapis_unlock(gpu);
 +   free(r->vs.nir_text);
 +   free(r->fs.nir_text);
 +   free(r);
@@ -1920,10 +1955,10 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +PUBLIC void
 +lapis_gpu_viewport(struct lapis_gpu *gpu, const double v[6])
 +{
-+   pthread_mutex_lock(&gpu->lock);
++   lapis_lock(gpu, __func__);
 +   if (lapis_cso)
 +      set_viewport(v[0], v[1], v[2], v[3], v[4], v[5]);
-+   pthread_mutex_unlock(&gpu->lock);
++   lapis_unlock(gpu);
 +}
 +
 +PUBLIC void
@@ -1931,18 +1966,18 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +{
 +   unsigned x1 = MIN2(x + w, pass_w), y1 = MIN2(y + h, pass_h);
 +   struct pipe_scissor_state sc = { (uint16_t)MIN2(x, x1), (uint16_t)MIN2(y, y1), (uint16_t)x1, (uint16_t)y1 };
-+   pthread_mutex_lock(&gpu->lock);
++   lapis_lock(gpu, __func__);
 +   gpu->ctx->set_scissor_states(gpu->ctx, 0, 1, &sc);
-+   pthread_mutex_unlock(&gpu->lock);
++   lapis_unlock(gpu);
 +}
 +
 +PUBLIC void
 +lapis_gpu_blend_color(struct lapis_gpu *gpu, const float rgba[4])
 +{
 +   struct pipe_blend_color c = { { rgba[0], rgba[1], rgba[2], rgba[3] } };
-+   pthread_mutex_lock(&gpu->lock);
++   lapis_lock(gpu, __func__);
 +   gpu->ctx->set_blend_color(gpu->ctx, &c);
-+   pthread_mutex_unlock(&gpu->lock);
++   lapis_unlock(gpu);
 +}
 +
 +/*
@@ -1992,7 +2027,7 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +   for (unsigned i = 0; i < 8; i++)
 +      if (targets[i] && levels && levels[i] > targets[i]->res->last_level)
 +         return -1;
-+   pthread_mutex_lock(&gpu->lock);
++   lapis_lock(gpu, __func__);
 +   if (!lapis_cso)
 +      lapis_cso = cso_create_context(gpu->ctx, 0);
 +   struct pipe_framebuffer_state fb;
@@ -2054,7 +2089,7 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +      }
 +      gpu->ctx->clear(gpu->ctx, PIPE_CLEAR_COLOR0 << i, 0xf, 0, NULL, &color, 0.0, 0);
 +   }
-+   pthread_mutex_unlock(&gpu->lock);
++   lapis_unlock(gpu);
 +   return 0;
 +}
 +
@@ -2196,14 +2231,14 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +                                           MESA_PRIM_TRIANGLES, MESA_PRIM_TRIANGLE_STRIP };
 +   if (!r || !lapis_cso || a->mtl_prim > 4 || !a->count)
 +      return -1;
-+   pthread_mutex_lock(&gpu->lock);
++   lapis_lock(gpu, __func__);
 +   int missing = bind_stage(gpu, MESA_SHADER_VERTEX, &r->vs, a->vbufs, a->voffs, 31, a->vtex, a->vsamp);
 +   if (!missing) {
 +      missing = bind_stage(gpu, MESA_SHADER_FRAGMENT, &r->fs, a->fbufs, a->foffs, 31, a->ftex, a->fsamp);
 +      missing = missing ? missing + 10000 : 0;   /* 1xxxx: the fragment stage's */
 +   }
 +   if (missing) {
-+      pthread_mutex_unlock(&gpu->lock);
++      lapis_unlock(gpu);
 +      return -missing;   /* -(1000+i) a vertex buffer, -(2000+i) a vertex texture, -(1xxxx) the fragment stage's */
 +   }
 +   struct pipe_vertex_buffer vb[PIPE_MAX_ATTRIBS];
@@ -2211,7 +2246,7 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +   for (unsigned i = 0; i < r->num_vb; i++) {
 +      struct lapis_gpu_buf *b = r->vb_buffer[i] == LAPIS_ZERO_VB ? zero_vb : a->vbufs[r->vb_buffer[i]];
 +      if (!b) {
-+         pthread_mutex_unlock(&gpu->lock);
++         lapis_unlock(gpu);
 +         return -1;
 +      }
 +      vb[i].buffer.resource = b->res;
@@ -2234,7 +2269,7 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +      draw.start = (unsigned)(a->ioff / info.index_size);
 +   }
 +   cso_draw_vbo(lapis_cso, &info, 0, NULL, &draw, 1);
-+   pthread_mutex_unlock(&gpu->lock);
++   lapis_unlock(gpu);
 +   return 0;
 +}
 +
@@ -2407,3 +2442,59 @@ diff -ruN a/src/util/u_endian.h b/src/util/u_endian.h
  #include <endian.h>
  
  /* glibc */
+diff -ruN a/src/gallium/drivers/panfrost/pan_disk_cache.c b/src/gallium/drivers/panfrost/pan_disk_cache.c
+--- a/src/gallium/drivers/panfrost/pan_disk_cache.c
++++ b/src/gallium/drivers/panfrost/pan_disk_cache.c
+@@ -18,6 +18,11 @@
+ #include "pan_context.h"
+ #include "pan_trace.h"
+ 
++#ifdef __APPLE__
++#include <dlfcn.h>
++#include <mach-o/loader.h>
++#endif
++
+ #ifdef ENABLE_SHADER_CACHE
+ static bool debug = false;
+ #endif
+@@ -148,6 +153,30 @@
+ #ifdef ENABLE_SHADER_CACHE
+    const char *renderer = screen->base.get_name(&screen->base);
+ 
++   char timestamp[BLAKE3_HEX_LEN];
++#ifdef __APPLE__
++   /* lapis: no ELF build-id note in a Mach-O image: its LC_UUID, which the linker makes anew for every link, so a
++    * new build never takes an old build's shaders */
++   {
++      Dl_info info;
++      const struct mach_header_64 *mh = NULL;
++      if (dladdr((const void *)panfrost_disk_cache_init, &info) && info.dli_fbase)
++         mh = (const struct mach_header_64 *)info.dli_fbase;
++      const uint8_t *uuid = NULL;
++      if (mh && mh->magic == MH_MAGIC_64) {
++         const struct load_command *lc = (const struct load_command *)(mh + 1);
++         for (uint32_t i = 0; i < mh->ncmds && !uuid; i++) {
++            if (lc->cmd == LC_UUID)
++               uuid = ((const struct uuid_command *)lc)->uuid;
++            lc = (const struct load_command *)((const uint8_t *)lc + lc->cmdsize);
++         }
++      }
++      if (!uuid)
++         return;   /* no cache rather than a cache that could mix builds */
++      for (unsigned i = 0; i < 16; i++)
++         snprintf(timestamp + 2 * i, 3, "%02x", uuid[i]);
++   }
++#else
+    const struct build_id_note *note =
+       build_id_find_nhdr_for_addr(panfrost_disk_cache_init);
+    assert(note && build_id_length(note) == BUILD_ID_EXPECTED_HASH_LENGTH); /* sha1 */
+@@ -155,8 +184,8 @@
+    const uint8_t *id_sha1 = build_id_data(note);
+    assert(id_sha1);
+ 
+-   char timestamp[BLAKE3_HEX_LEN];
+    _mesa_sha1_format(timestamp, id_sha1);
++#endif
+ 
+    /* Consider any flags affecting the compile when caching */
+    uint64_t driver_flags = screen->dev.debug;
