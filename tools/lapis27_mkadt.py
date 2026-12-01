@@ -128,7 +128,7 @@ def raw(props):
     return [(n, v if isinstance(v, bytes) else bytes(v)) for n, v in props]
 
 
-KEEP_P3 = False
+KEEP_P3 = True     # (G4, g4zk-g4zo: with sRGB and metal=1 the boot screen never goes; --srgb for the test)
 
 
 def build(identity_path, cpus, seed):
@@ -175,7 +175,7 @@ def build(identity_path, cpus, seed):
     # the iPhone's "artwork-display-gamut" P3 made sRGB, as hakios' loader does (dt_identity, unless gamut=p3): with P3
     # Darwin takes the screen for an extended-colour one, and with metal=1 the window server draws every frame into
     # 8-byte BGRA10_XR ('&w4a') surfaces -- twice the GPU's memory traffic of BGRA, plus an 11 ms conversion a frame for
-    # the panel (G4, g4zj: frames held the GPU 0.3-1.3 s). --p3 keeps the iPhone's.
+    # the panel (G4, g4zj: frames held the GPU 0.3-1.3 s). --srgb writes it; P3 stays the default for now.
     product_props = [(n, b'sRGB\0' if n == 'artwork-display-gamut' and not KEEP_P3 else v)
                      for n, v in raw(sec['identity_product'])]
     product = Node('product', product_props, [Node('haptics', raw(sec['identity_haptics']))])
@@ -243,10 +243,10 @@ def main():
     ap.add_argument('--qemu', action='store_true', help='QEMU virt GIC/PSCI/timer, for qemu_shim.py')
     ap.add_argument('--dump')
     ap.add_argument('--gpufw', help="the Mali CSF firmware (build/gpu/mali_csffw.bin, not in git): /chosen's lapis-gpufw")
-    ap.add_argument('--p3', action='store_true', help="keep the iPhone's artwork-display-gamut P3 (default: sRGB)")
+    ap.add_argument('--srgb', action='store_true', help="artwork-display-gamut sRGB as hakios' loader writes it (default: the iPhone's P3)")
     a = ap.parse_args()
     global KEEP_P3
-    KEEP_P3 = a.p3
+    KEEP_P3 = not a.srgb
     if a.dump:
         with open(a.dump, 'rb') as f:
             node, _ = parse(f.read())
