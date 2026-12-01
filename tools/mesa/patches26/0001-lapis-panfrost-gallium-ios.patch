@@ -108,7 +108,7 @@ diff -ruN a/src/gallium/meson.build b/src/gallium/meson.build
 diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis/lapis_target.c
 --- a/src/gallium/targets/lapis/lapis_target.c
 +++ b/src/gallium/targets/lapis/lapis_target.c
-@@ -0,0 +1,2269 @@
+@@ -0,0 +1,2284 @@
 +/*
 + * Copyright 2026 the lapis port authors
 + * SPDX-License-Identifier: MIT
@@ -1881,6 +1881,18 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +         st->nir_text = text;
 +      }
 +   }
++   /* its size as panfrost gets it (said for a slow stage) */
++   unsigned nir_size_instrs = 0, nir_size_blocks = 0, nir_size_loops = 0;
++   nir_foreach_function_impl(impl, nir) {
++      nir_foreach_block(block, impl) {
++         nir_size_blocks++;
++         nir_foreach_instr(instr, block)
++            nir_size_instrs++;
++         nir_cf_node *next = nir_cf_node_next(&block->cf_node);
++         if (next && next->type == nir_cf_node_loop)
++            nir_size_loops++;
++      }
++   }
 +   int64_t profile_prepare = os_time_get_nano();
 +   ralloc_steal(NULL, nir);
 +   ralloc_free(mem);
@@ -1891,6 +1903,9 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +   lapis_unlock(gpu);
 +   int64_t profile_cso = os_time_get_nano();
 +   static unsigned profile_count;
++   if (profile_cso - profile_start > 200000000ll && profile_count < 40)
++      lapis_drm_log("slow stage %s: %u NIR instructions, %u blocks, %u loops", entry, nir_size_instrs, nir_size_blocks,
++                    nir_size_loops);
 +   if (profile_cso - profile_start > 200000000ll && profile_count++ < 40)
 +      lapis_drm_log("slow stage %s: AIR %lldms opt %lldms prep %lldms CSO %lldms rounds %u", entry,
 +                    (long long)((profile_air-profile_start)/1000000), (long long)((profile_opt-profile_air)/1000000),
@@ -2623,7 +2638,15 @@ diff -ruN a/src/panfrost/compiler/bifrost/bifrost_compile.c b/src/panfrost/compi
 diff -ruN a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifrost/bi_ra.c
 --- a/src/panfrost/compiler/bifrost/bi_ra.c
 +++ b/src/panfrost/compiler/bifrost/bi_ra.c
-@@ -1291,7 +1291,13 @@
+@@ -1272,6 +1272,7 @@
+    unsigned max_iters = 2000;
+    /* Number of bytes of memory we've spilled into */
+    unsigned spill_count = ctx->info.tls_size;
++   bool ssa_spilled = false;   /* lapis */
+ 
+    if (ctx->arch >= 9)
+       va_lower_split_64bit(ctx);
+@@ -1291,13 +1292,20 @@
           bi_print_shader(ctx, stderr);
        }
        unsigned register_demand = bi_calc_register_demand(ctx);
@@ -2638,3 +2661,22 @@ diff -ruN a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifros
           /* spill registers if we can */
           if (ctx->inputs->is_blend)
              UNREACHABLE("Blend shaders may not spill");
+ 
+          bi_spill_ssa(ctx, regs_to_use);
+          spill_count += bi_lower_spill(ctx, spill_count);
++         ssa_spilled = true;
+ 
+          /* By default, we use packed TLS addressing on Valhall.
+           * We cannot cross 16 byte boundaries with packed TLS
+@@ -1319,8 +1327,9 @@
+    bi_coalesce_tied(ctx);
+    squeeze_index(ctx);
+ 
+-   /* Try with reduced register pressure to improve thread count */
+-   if (ctx->arch >= 7) {
++   /* Try with reduced register pressure to improve thread count -- lapis: not for a shader just spilled to fit the whole
++    * file, which cannot fit half of it: a full interference graph for nothing, ~10 s for CoreAnimation's biggest (G4) */
++   if (ctx->arch >= 7 && !ssa_spilled) {
+       l = bi_allocate_registers(ctx, &success, false);
+ 
+       if (success) {
