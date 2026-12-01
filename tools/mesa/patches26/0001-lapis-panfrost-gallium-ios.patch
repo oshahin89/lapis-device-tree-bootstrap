@@ -2620,3 +2620,21 @@ diff -ruN a/src/panfrost/compiler/bifrost/bifrost_compile.c b/src/panfrost/compi
     }
  }
  
+diff -ruN a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifrost/bi_ra.c
+--- a/src/panfrost/compiler/bifrost/bi_ra.c
++++ b/src/panfrost/compiler/bifrost/bi_ra.c
+@@ -1291,7 +1291,13 @@
+          bi_print_shader(ctx, stderr);
+       }
+       unsigned register_demand = bi_calc_register_demand(ctx);
+-      if (register_demand > regs_to_use) {
++      /* lapis: a shader over the register file is spilled down to 48, not to all 64: spilled to exactly the file, what
++       * comes out of SSA (tied operands, vectors) did not fit and the graph allocator went round its spill-one-node loop,
++       * a full interference graph a round -- CoreAnimation's biggest fragment shaders, 25 s to 2 min in the window
++       * server (G4). A few more spills in those shaders, compiled at once. */
++      if (register_demand > regs_to_use && regs_to_use == BI_MAX_REGS)
++         regs_to_use = BI_MAX_REGS - 16;
++      if (register_demand > BI_MAX_REGS || register_demand > regs_to_use) {
+          /* spill registers if we can */
+          if (ctx->inputs->is_blend)
+             UNREACHABLE("Blend shaders may not spill");
