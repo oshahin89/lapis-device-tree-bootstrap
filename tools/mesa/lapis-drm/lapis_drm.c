@@ -411,8 +411,39 @@ drmSyncobjQuery(int fd, uint32_t *handles, uint64_t *points, uint32_t count)
  * point nothing is on its way to is waited for with WAIT_FOR_SUBMIT, an error
  * without (as Linux answers); WAIT_AVAILABLE: submitted is enough.
  */
+static int timeline_wait(int fd, uint32_t *handles, uint64_t *points, unsigned count, int64_t deadline, unsigned flags,
+    uint32_t *first);
+
+/* the wait, and any that took over a second said with what it waited for (G4: one draw held the GPU lock 132 s) */
 int
 drmSyncobjTimelineWait(int fd, uint32_t *handles, uint64_t *points, unsigned count, int64_t deadline, unsigned flags,
+    uint32_t *first)
+{
+	int64_t t0 = now_ns();
+	int r = timeline_wait(fd, handles, points, count, deadline, flags, first);
+	int64_t took = now_ns() - t0;
+	if (took > 1000000000LL) {
+		static unsigned said;
+		if (said++ < 30) {
+			char line[110];
+			int at = snprintf(line, sizeof(line), "lapis-drm: wait %lld ms (r %d, flags %#x, all %u):", (long long)(took / 1000000),
+			    r, flags, count);
+			pthread_mutex_lock(&syncobj_lock);
+			for (unsigned i = 0; i < count && i < 3 && at < (int)sizeof(line) - 30; i++) {
+				struct syncobj *so = syncobj_of(handles[i]);
+				at += snprintf(line + at, sizeof(line) - at, " h%u@%llu r%llu p%u", handles[i],
+				    (unsigned long long)(points ? points[i] : 0), so ? (unsigned long long)so->reached : 0ull,
+				    so ? so->pending : 0u);
+			}
+			pthread_mutex_unlock(&syncobj_lock);
+			lapis_drm_log("%s", line);
+		}
+	}
+	return r;
+}
+
+static int
+timeline_wait(int fd, uint32_t *handles, uint64_t *points, unsigned count, int64_t deadline, unsigned flags,
     uint32_t *first)
 {
 	const bool all = (flags & DRM_SYNCOBJ_WAIT_FLAGS_WAIT_ALL) != 0;

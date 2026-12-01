@@ -2392,7 +2392,7 @@ diff -ruN a/src/panfrost/lib/kmod/panthor_kmod.c b/src/panfrost/lib/kmod/panthor
  #include "pan_props.h"
  
  /* Maximum kmod BO label length, including NUL-terminator */
-@@ -536,6 +544,37 @@
+@@ -536,6 +544,40 @@
     if (drmPrimeFDToHandle(dev->fd, fd, &handle))
        return NULL;
  
@@ -2422,6 +2422,9 @@ diff -ruN a/src/panfrost/lib/kmod/panthor_kmod.c b/src/panfrost/lib/kmod/panthor
 +       * until lapis-drm gave up (hm5: panfrost_batch_submit failed: ETIME, nothing drawn) */
 +      struct panthor_kmod_bo *pb = container_of(bo, struct panthor_kmod_bo, base);
 +      drmSyncobjSignal(dev->fd, &pb->sync.handle, 1);
++      /* ... and that signal is its timeline's point 1 (lapis-drm takes a binary wait's point 0 as 1): the first job to
++       * use the buffer gets point 2, not a point already reached (which let the CPU read before the GPU was done) */
++      pb->sync.read_point = pb->sync.write_point = 1;
 +      *slot = bo;
 +      return bo;
 +   }
