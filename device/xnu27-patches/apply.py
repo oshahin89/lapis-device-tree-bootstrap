@@ -903,6 +903,33 @@ def lapis_touch(root):
          '\t}\n'
          '\treturn gLapisXR;\n'
          '}\n')
+    # 19: what a 4-byte layer holds, every 30th frame (the first 40): with the gamut sRGB (g4zk) the window server's
+    # frames are BGRA, drawn by the GPU, and the phone showed only the Apple logo while 12 000 of them were swapped.
+    edit(root, fb, '\t\t\tdrawLayer(s, src, dst);\n',
+         '\t\t\t{\t/* lapis: a BGRA layer\'s pixels sampled (apply.py 19) */\n'
+         '\t\t\t\tstatic unsigned frames, said;\n'
+         '\t\t\t\tconst uint8_t * px = s->pixels();\n'
+         '\t\t\t\tuint32_t w = s->info.width, h = s->info.height, stride = s->info.bytesPerRow;\n'
+         '\n'
+         '\t\t\t\tif (layer == 0 && ++frames % 30 == 0 && said < 40 && px != NULL && h != 0 &&\n'
+         '\t\t\t\t    s->holds((uint64_t) (h - 1) * stride, (uint64_t) w * 4)) {\n'
+         '\t\t\t\t\tunsigned lit = 0, opaque = 0, n = 0;\n'
+         '\n'
+         '\t\t\t\t\tsaid++;\n'
+         '\t\t\t\t\tfor (uint32_t y = 0; y < h; y += 16) {\n'
+         '\t\t\t\t\t\tconst uint32_t * row = (const uint32_t *) (px + (size_t) y * stride);\n'
+         '\t\t\t\t\t\tfor (uint32_t x = 0; x < w; x += 16, n++) {\n'
+         '\t\t\t\t\t\t\tlit += (row[x] & 0xffffff) != 0;\n'
+         '\t\t\t\t\t\t\topaque += (row[x] >> 24) == 0xff;\n'
+         '\t\t\t\t\t\t}\n'
+         '\t\t\t\t\t}\n'
+         '\t\t\t\t\tprintf("MiniIOMobileFramebuffer: lapis: BGRA surface %u frame %u: %u of %u samples not black, %u opaque; "\n'
+         '\t\t\t\t\t    "middle %#x, top %#x, low %#x\\n", s->sid, frames, lit, n, opaque,\n'
+         '\t\t\t\t\t    ((const uint32_t *) (px + (size_t) (h / 2) * stride))[w / 2],\n'
+         '\t\t\t\t\t    ((const uint32_t *) (px + (size_t) (h / 8) * stride))[w / 2],\n'
+         '\t\t\t\t\t    ((const uint32_t *) (px + (size_t) (h * 7 / 8) * stride))[w / 2]);\n'
+         '\t\t\t\t}\n'
+         '\t\t\t}\n')
     # 18: touch_lat=1's "tl:" lines (the swaps, the refreshes told to the window server, vsync on/off, the touches)
     # go to the loader's log alone, which nothing saves here: into the console too, so the sweetlog has them (G4: the
     # window server stops answering touch once a transition starts with metal=1).
