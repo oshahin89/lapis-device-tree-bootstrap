@@ -1853,8 +1853,9 @@ struct hakios_metal_program {
 	int spec_binding;
 	unsigned spec_len, fs_instrs, fs_color_writes;
 	uint8_t spec_mask[256];
-	struct { uint8_t key[256]; struct lapis_gpu_render *render; } *specs;
+	struct { uint8_t key[256]; struct lapis_gpu_render *render; } *specs;   /* render NULL: being compiled */
 	unsigned num_specs;
+	unsigned gen;                        /* bumped when the state changes: a compile started before is retired */
 	struct lapis_gpu_render **retired;   /* specialisations of a state since changed, which recorded draws may name */
 	unsigned num_retired;
 };
@@ -1934,24 +1935,153 @@ program_dirty(hakios_metal_program *p)
 		p->old[p->num_old++] = p->render;
 		p->render = NULL;
 	}
+	p->gen++;
 	if (p->num_specs) {
 		struct lapis_gpu_render **r = realloc(p->retired, (p->num_retired + p->num_specs) * sizeof(*r));
 		if (r) {
 			p->retired = r;
 			for (unsigned i = 0; i < p->num_specs; i++)
-				p->retired[p->num_retired++] = p->specs[i].render;
+				if (p->specs[i].render)
+					p->retired[p->num_retired++] = p->specs[i].render;
 			p->num_specs = 0;
 		}
 	}
 	pthread_mutex_unlock(&p->lock);
 }
 
+/*
+ * The specialisations are compiled off the render thread (G4, g4zh: the unlock's first frames waited 0.1-1.3 s for
+ * them, the window server's display thread with them, and SpringBoard's transitions stalled): two workers, one queue.
+ * A draw whose specialisation is not made yet is left out of its frame; CoreAnimation draws the next frame with it.
+ */
+struct spec_job {
+	struct spec_job *next;
+	hakios_metal_program *p;
+	unsigned gen;
+	uint8_t key[256];
+};
+static pthread_mutex_t spec_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t spec_more = PTHREAD_COND_INITIALIZER;
+static struct spec_job *spec_head, *spec_tail;
+static unsigned long long specs_skipped;
+
+static void
+spec_say(hakios_metal_program *p, unsigned n, struct lapis_gpu_render *r, const char *why, int64_t ns)
+{
+	static unsigned long long made, total_ns;
+	unsigned long long m = __atomic_add_fetch(&made, 1, __ATOMIC_RELAXED);
+	unsigned long long all = __atomic_add_fetch(&total_ns, (unsigned long long)ns, __ATOMIC_RELAXED);
+	if (!r || ns > 100000000 || m <= 20 || m % 50 == 0) {
+		char line[600];
+		int k = snprintf(line, sizeof(line), "lapis-metal[%s %d]: uber program %p specialisation %u%s%s in %.1f ms "
+		    "(%llu made, %.1f ms on average; %llu draws left out meanwhile)\n", getprogname(), getpid(), (void *)p, n,
+		    r ? "" : " refused: ", r ? "" : why, ns / 1e6, m, all / 1e6 / m,
+		    __atomic_load_n(&specs_skipped, __ATOMIC_RELAXED));
+		if (k > 0)
+			(void)!write(2, line, (size_t)(k < (int)sizeof(line) ? k : (int)sizeof(line) - 1));
+	}
+}
+
+static void *
+spec_worker(void *arg)
+{
+	(void)arg;
+	for (;;) {
+		pthread_mutex_lock(&spec_lock);
+		while (!spec_head)
+			pthread_cond_wait(&spec_more, &spec_lock);
+		struct spec_job *j = spec_head;
+		spec_head = j->next;
+		if (!spec_head)
+			spec_tail = NULL;
+		pthread_mutex_unlock(&spec_lock);
+
+		hakios_metal_program *p = j->p;
+		struct lapis_gpu_render_desc desc;
+		pthread_mutex_lock(&p->lock);
+		desc = p->desc;
+		bool current = p->gen == j->gen;
+		pthread_mutex_unlock(&p->lock);
+		struct lapis_gpu_render *r = NULL;
+		char why[400] = "";
+		int64_t t0 = now_ns();
+		if (current)
+			r = lapis_gpu_render_new3(p->device->gpu, p->vs, p->vs_size, p->fs, p->fs_size, &desc,
+			    (unsigned)p->spec_binding, j->key, p->spec_mask, p->spec_len, why, sizeof(why));
+		int64_t ns = now_ns() - t0;
+		unsigned n = 0;
+		pthread_mutex_lock(&p->lock);
+		bool placed = false;
+		if (p->gen == j->gen) {
+			for (unsigned i = 0; i < p->num_specs; i++)
+				if (!p->specs[i].render && memcmp(p->specs[i].key, j->key, p->spec_len) == 0) {
+					if (r) {
+						p->specs[i].render = r;
+						placed = true;
+					} else {    /* (refused: the entry goes, and a later draw asks again) */
+						p->specs[i] = p->specs[--p->num_specs];
+					}
+					break;
+				}
+		}
+		if (r && !placed) {
+			struct lapis_gpu_render **rr = realloc(p->retired, (p->num_retired + 1) * sizeof(*rr));
+			if (rr) {
+				p->retired = rr;
+				p->retired[p->num_retired++] = r;
+			}
+		}
+		n = p->num_specs;
+		pthread_mutex_unlock(&p->lock);
+		if (current)
+			spec_say(p, n, r, why, ns);
+		program_unref(p);
+		free(j);
+	}
+	return NULL;
+}
+
+static void
+spec_start(hakios_metal_program *p, const uint8_t key[256])
+{
+	static pthread_once_t once = PTHREAD_ONCE_INIT;
+	static void (*start)(void);
+	(void)start;
+	struct spec_job *j = calloc(1, sizeof(*j));
+	j->p = program_ref(p);
+	j->gen = p->gen;
+	memcpy(j->key, key, sizeof(j->key));
+	pthread_mutex_lock(&spec_lock);
+	static bool started;
+	if (!started) {
+		started = true;
+		for (int i = 0; i < 2; i++) {
+			pthread_t t;
+			pthread_attr_t a;
+			pthread_attr_init(&a);
+			pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+			pthread_create(&t, &a, spec_worker, NULL);
+			pthread_attr_destroy(&a);
+		}
+	}
+	if (spec_tail)
+		spec_tail->next = j;
+	else
+		spec_head = j;
+	spec_tail = j;
+	pthread_cond_signal(&spec_more);
+	pthread_mutex_unlock(&spec_lock);
+	(void)once;
+}
+
 /* the shaders for a draw whose fragment buffers are BUFFERS: an uber shader's specialisation for what its deciding
  * buffer holds (compiled now, the first time: a few hundred ms, not panfrost's 15 s and more for the whole); any other
  * program's own */
 static struct lapis_gpu_render *
-program_render_for(hakios_metal_program *p, hakios_metal_buffer *const *buffers, const uint64_t *offsets, unsigned count)
+program_render_for(hakios_metal_program *p, hakios_metal_buffer *const *buffers, const uint64_t *offsets, unsigned count,
+    bool *skip)
 {
+	*skip = false;
 	if (p->spec_binding < 0)
 		return program_render(p);
 	unsigned b = (unsigned)p->spec_binding;
@@ -1968,37 +2098,27 @@ program_render_for(hakios_metal_program *p, hakios_metal_buffer *const *buffers,
 		if (memcmp(p->specs[i].key, key, p->spec_len) == 0) {
 			struct lapis_gpu_render *r = p->specs[i].render;
 			pthread_mutex_unlock(&p->lock);
+			if (!r) {
+				*skip = true;   /* (being compiled) */
+				__atomic_add_fetch(&specs_skipped, 1, __ATOMIC_RELAXED);
+			}
 			return r;
 		}
 	if (p->num_specs >= LAPIS_MAX_SPECS) {
 		pthread_mutex_unlock(&p->lock);
-		return program_render(p);
+		*skip = true;           /* (64 contents of the buffer: past them, left out rather than the whole compiled) */
+		__atomic_add_fetch(&specs_skipped, 1, __ATOMIC_RELAXED);
+		return NULL;
 	}
-	char why[400] = "";
-	int64_t t0 = now_ns();
-	struct lapis_gpu_render *r = lapis_gpu_render_new3(p->device->gpu, p->vs, p->vs_size, p->fs, p->fs_size, &p->desc, b,
-	    key, p->spec_mask, p->spec_len, why, sizeof(why));
-	int64_t ns = now_ns() - t0;
-	if (r) {
-		if (!p->specs)
-			p->specs = calloc(LAPIS_MAX_SPECS, sizeof(*p->specs));
-		memcpy(p->specs[p->num_specs].key, key, sizeof(key));
-		p->specs[p->num_specs++].render = r;
-	}
-	unsigned n = p->num_specs;
+	if (!p->specs)
+		p->specs = calloc(LAPIS_MAX_SPECS, sizeof(*p->specs));
+	memcpy(p->specs[p->num_specs].key, key, sizeof(key));
+	p->specs[p->num_specs++].render = NULL;
+	spec_start(p, key);
 	pthread_mutex_unlock(&p->lock);
-	static unsigned long long made, total_ns;
-	unsigned long long m = __atomic_add_fetch(&made, 1, __ATOMIC_RELAXED);
-	unsigned long long all = __atomic_add_fetch(&total_ns, (unsigned long long)ns, __ATOMIC_RELAXED);
-	if (!r || ns > 100000000 || m <= 20 || m % 50 == 0) {
-		char line[600];
-		int k = snprintf(line, sizeof(line), "lapis-metal[%s %d]: uber program %p specialisation %u%s%s in %.1f ms "
-		    "(%llu made, %.1f ms on average)\n", getprogname(), getpid(), (void *)p, n, r ? "" : " refused: ", r ? "" : why,
-		    ns / 1e6, m, all / 1e6 / m);
-		if (k > 0)
-			(void)!write(2, line, (size_t)(k < (int)sizeof(line) ? k : (int)sizeof(line) - 1));
-	}
-	return r ? r : program_render(p);
+	*skip = true;
+	__atomic_add_fetch(&specs_skipped, 1, __ATOMIC_RELAXED);
+	return NULL;
 }
 
 static struct lapis_gpu_constant *
@@ -2071,8 +2191,46 @@ hakios_metal_program_new_bitcode_linked(const void *vs_bitcode, size_t vs_size, 
 		int binding = -1;
 		unsigned len = 0, control = 0;
 		int64_t t0 = now_ns();
-		if (!nospec && lapis_gpu_fs_probe(p->fs, p->fs_size, p->fs_consts, fs_count, &p->fs_instrs, &p->fs_color_writes,
-		    &binding, &len, p->spec_mask) == 0 && binding >= 0 && p->fs_instrs >= LAPIS_UBER_INSTRS) {
+		/* (once for each fragment function, whatever its constants: g4zh's new pipelines took 200-450 ms each to probe on
+		 * the render thread. A mask found under one set of constants is safe under another: the bytes it leaves out are
+		 * read from the buffer as before, only the specialisation is less.) */
+		static struct { uint64_t key; size_t size; int ok, binding; unsigned instrs, writes, len; uint8_t mask[256]; } probed[96];
+		static unsigned num_probed;
+		static pthread_mutex_t probed_lock = PTHREAD_MUTEX_INITIALIZER;
+		uint64_t fkey = 0xcbf29ce484222325ull;
+		for (size_t i = 0; i < fs_size; i++)
+			fkey = (fkey ^ ((const uint8_t *)fs_bitcode)[i]) * 0x100000001b3ull;
+		int ok = -1;
+		bool cached = false;
+		pthread_mutex_lock(&probed_lock);
+		for (unsigned i = 0; i < num_probed; i++)
+			if (probed[i].key == fkey && probed[i].size == fs_size) {
+				ok = probed[i].ok;
+				binding = probed[i].binding;
+				p->fs_instrs = probed[i].instrs;
+				p->fs_color_writes = probed[i].writes;
+				len = probed[i].len;
+				memcpy(p->spec_mask, probed[i].mask, sizeof(p->spec_mask));
+				cached = true;
+				break;
+			}
+		pthread_mutex_unlock(&probed_lock);
+		if (!cached && !nospec) {
+			ok = lapis_gpu_fs_probe(p->fs, p->fs_size, p->fs_consts, fs_count, &p->fs_instrs, &p->fs_color_writes, &binding,
+			    &len, p->spec_mask);
+			pthread_mutex_lock(&probed_lock);
+			unsigned at = num_probed < 96 ? num_probed++ : (unsigned)(fkey % 96);
+			probed[at].key = fkey;
+			probed[at].size = fs_size;
+			probed[at].ok = ok;
+			probed[at].binding = binding;
+			probed[at].instrs = p->fs_instrs;
+			probed[at].writes = p->fs_color_writes;
+			probed[at].len = len;
+			memcpy(probed[at].mask, p->spec_mask, sizeof(p->spec_mask));
+			pthread_mutex_unlock(&probed_lock);
+		}
+		if (!nospec && ok == 0 && binding >= 0 && p->fs_instrs >= LAPIS_UBER_INSTRS) {
 			for (unsigned i = 0; i < len; i++)
 				control += p->spec_mask[i] != 0;
 			p->spec_binding = binding;
@@ -2081,9 +2239,9 @@ hakios_metal_program_new_bitcode_linked(const void *vs_bitcode, size_t vs_size, 
 		if (p->fs_instrs >= LAPIS_UBER_INSTRS) {
 			char line[300];
 			int k = snprintf(line, sizeof(line), "lapis-metal[%s %d]: program %p fragment %u NIR instructions, buffer %d "
-			    "of %u bytes, %u of them control: %s (probed in %.1f ms)\n", getprogname(), getpid(), (void *)p,
+			    "of %u bytes, %u of them control: %s (%s in %.1f ms; AIR %zu bytes)\n", getprogname(), getpid(), (void *)p,
 			    p->fs_instrs, binding, len, control, p->spec_binding >= 0 ? "specialised per draw" : "compiled whole",
-			    (now_ns() - t0) / 1e6);
+			    cached ? "known" : "probed", (now_ns() - t0) / 1e6, fs_size);
 			if (k > 0)
 				(void)!write(2, line, (size_t)(k < (int)sizeof(line) ? k : (int)sizeof(line) - 1));
 		}
@@ -2557,7 +2715,10 @@ record_draw(hakios_metal_cb *cb, hakios_metal_program *program, const struct hak
 		return refuse(cb, "more than 31 buffers or textures, or 16 samplers, in a stage");
 	if (!count || !instance_count)
 		return hakios_metal_cb_clear(cb, pass);   /* nothing drawn: what the pass's Clear does, if it has one */
-	struct lapis_gpu_render *render = program_render_for(program, fs_buffers, fs_offsets, fs_count);
+	bool skip;
+	struct lapis_gpu_render *render = program_render_for(program, fs_buffers, fs_offsets, fs_count, &skip);
+	if (!render && skip)
+		return hakios_metal_cb_clear(cb, pass);   /* (its shaders are being compiled: left out, the pass's Clear kept) */
 	if (!render)
 		return refuse(cb, "%s", last_error);
 	struct draw *d = calloc(1, sizeof(*d));
