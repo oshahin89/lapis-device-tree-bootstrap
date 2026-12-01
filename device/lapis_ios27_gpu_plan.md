@@ -269,3 +269,4 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   with g4e's Mesa and plug-in (XR written in Apple's encoding). From now on every image carries lapissound_chime=0
   (the user: the boot chime is annoying).
 - g4g = g4f + lapis_sound.c: lapissound_chime=0 now cancels the 1 kHz test tone entirely (before, it only waited for Darwin's first sound and played then).
+- g4g on the phone: the test tone gone; still black. The display's XR conversion never ran (no 'XR10 layers ... drawn through a BGRA copy' line): a condition other than the FourCC refused the window server's surfaces (bytesPerElement or planeCount as the maker gave them). g4h: only the FourCC and the rows are checked, and a refused XR surface's numbers are logged (the tree's MiniIOMobileFramebuffer.cpp restored from hakios and both edits of apply.py 17 applied again).
