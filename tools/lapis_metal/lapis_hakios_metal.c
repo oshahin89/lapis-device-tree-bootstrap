@@ -647,6 +647,8 @@ struct hakios_metal_cb {
 	bool indirect;                       /* the next draw was made indirect */
 };
 
+static void say_slow(hakios_metal_cb *cb, int64_t gpu_ns);
+
 static void
 ops_release(hakios_metal_cb *cb)
 {
@@ -721,6 +723,7 @@ queue_thread(void *arg)
 		if (cb->fence)
 			lapis_gpu_fence_free(q->device->gpu, cb->fence);
 		cb->fence = NULL;
+		say_slow(cb, now_ns() - cb->commit_ns);
 		if (!cb->failed) {
 			if (r == 0) {     /* (0: done; also when there was nothing to fence) */
 				status = HAKIOS_METAL_COMPLETED;
@@ -1814,6 +1817,7 @@ struct lapis_gpu_render_desc {
 	unsigned rt_format[8];
 };
 extern unsigned lapis_gpu_render_color_writes(struct lapis_gpu_render *r);
+extern int lapis_gpu_render_describe(struct lapis_gpu_render *r, char *out, size_t size);
 extern struct lapis_gpu_render *lapis_gpu_render_new2(struct lapis_gpu *gpu, const void *vs, size_t vs_size,
     const char *vs_entry, const void *fs, size_t fs_size, const char *fs_entry, const struct lapis_gpu_render_desc *desc,
     char *error, size_t error_size);
@@ -2267,6 +2271,41 @@ struct draw {
 	hakios_metal_texture *texs[62];
 	hakios_metal_sampler *samps[32];
 };
+
+/* a command buffer the GPU took over 300 ms for, its draws said (G4: the unlock's frames held the GPU 1-1.7 s each);
+ * the first 16 such */
+static void
+say_slow(hakios_metal_cb *cb, int64_t gpu_ns)
+{
+	static unsigned said;
+	if (gpu_ns < 300000000 || said >= 16)
+		return;
+	said++;
+	char line[400];
+	int k = snprintf(line, sizeof(line), "lapis-metal[%s %d]: slow command buffer: %.0f ms from commit to done, %u ops\n",
+	    getprogname(), getpid(), gpu_ns / 1e6, cb->num_ops);
+	if (k > 0)
+		(void)!write(2, line, (size_t)(k < (int)sizeof(line) ? k : (int)sizeof(line) - 1));
+	for (unsigned i = 0, n = 0; i < cb->num_ops && n < 24; i++) {
+		struct op *o = &cb->ops[i];
+		if (o->kind != OP_DRAW && o->kind != OP_CLEAR) {
+			k = snprintf(line, sizeof(line), "lapis-metal:   op %u kind %d\n", i, (int)o->kind);
+		} else {
+			struct draw *d = o->draw;
+			char what[160] = "clear";
+			if (o->kind == OP_DRAW && d)
+				lapis_gpu_render_describe(d->render, what, sizeof(what));
+			k = snprintf(line, sizeof(line), "lapis-metal:   op %u %s into %ux%u fmt %u: %u vertices x %u, scissor %u,%u %ux%u%s\n",
+			    i, what, d && d->target ? d->target->width : 0, d && d->target ? d->target->height : 0,
+			    d && d->target ? d->target->format : 0, d ? d->args.count : 0, d ? d->args.instances : 0,
+			    d ? d->scissor[0] : 0, d ? d->scissor[1] : 0, d ? d->scissor[2] : 0, d ? d->scissor[3] : 0,
+			    d && d->program && d->program->spec_binding >= 0 ? " (uber, specialised)" : "");
+		}
+		n++;
+		if (k > 0)
+			(void)!write(2, line, (size_t)(k < (int)sizeof(line) ? k : (int)sizeof(line) - 1));
+	}
+}
 
 static void
 draw_release(struct draw *d)

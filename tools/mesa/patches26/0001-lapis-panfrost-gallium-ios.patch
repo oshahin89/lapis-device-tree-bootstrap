@@ -108,7 +108,7 @@ diff -ruN a/src/gallium/meson.build b/src/gallium/meson.build
 diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis/lapis_target.c
 --- a/src/gallium/targets/lapis/lapis_target.c
 +++ b/src/gallium/targets/lapis/lapis_target.c
-@@ -0,0 +1,2609 @@
+@@ -0,0 +1,2623 @@
 +/*
 + * Copyright 2026 the lapis port authors
 + * SPDX-License-Identifier: MIT
@@ -1121,6 +1121,8 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +   struct { int kind; unsigned index; bool write; bool null_texture; } res[LAPIS_GPU_MAX_RES];
 +   void *inline_sampler[LAPIS_GPU_MAX_SAMPLERS];   /* the shader's constexpr samplers, by slot */
 +   unsigned color_writes;   /* a fragment stage's [[color(n)]] outputs, one bit each */
++   unsigned nir_instrs;     /* its NIR instructions as panfrost got them (lapis_gpu_render_describe) */
++   char entry[40];
 +};
 +
 +/* what LapisMetal says of a pipeline beside its functions (Metal's enums) */
@@ -2082,6 +2084,8 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +            nir_size_loops++;
 +      }
 +   }
++   st->nir_instrs = nir_size_instrs;
++   snprintf(st->entry, sizeof(st->entry), "%s", entry);
 +   int64_t profile_prepare = os_time_get_nano();
 +   ralloc_steal(NULL, nir);
 +   ralloc_free(mem);
@@ -2414,6 +2418,16 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +                                 const double colors[8][4]);
 +/* the [[color(n)]] outputs a pipeline's fragment function writes, one bit each */
 +PUBLIC unsigned lapis_gpu_render_color_writes(struct lapis_gpu_render *r);
++PUBLIC int lapis_gpu_render_describe(struct lapis_gpu_render *r, char *out, size_t size);
++
++/* "VS(n)+FS(n)": the stages' entry points and NIR sizes (a slow command buffer's draws, G4) */
++PUBLIC int
++lapis_gpu_render_describe(struct lapis_gpu_render *r, char *out, size_t size)
++{
++   if (!r)
++      return snprintf(out, size, "?");
++   return snprintf(out, size, "%s(%u)+%s(%u)", r->vs.entry, r->vs.nir_instrs, r->fs.entry, r->fs.nir_instrs);
++}
 +
 +PUBLIC unsigned
 +lapis_gpu_render_color_writes(struct lapis_gpu_render *r)
