@@ -1202,6 +1202,8 @@ struct hakios_metal_texture {
 	uint64_t backing_offset, backing_row;
 	IOSurfaceRef backing_surface;
 	uint32_t backing_seed;
+	uint8_t *backing_copy;       /* the buffer's bytes as last uploaded: uploaded again only when they differ */
+	size_t backing_size;
 };
 
 /* bytes a pixel of MTLPixelFormat F as liblapis_gallium stores it (its mtl_format table), 0 when it does not take F */
@@ -1258,6 +1260,7 @@ texture_unref(hakios_metal_texture *t)
 			buffer_unref(t->backing);
 		if (t->backing_surface)
 			CFRelease(t->backing_surface);
+		free(t->backing_copy);
 		__atomic_sub_fetch(&t->device->allocated, t->bytes, __ATOMIC_RELAXED);
 		free(t);
 	}
@@ -1412,14 +1415,30 @@ hakios_metal_texture_new_layered(hakios_metal_device *d, unsigned type, unsigned
 }
 
 /* a texture with backing memory brought up to date with it (at a draw that binds it) */
+static unsigned long long refreshes, refresh_skips, refresh_ns;
+
 static void
 texture_refresh(hakios_metal_texture *t)
 {
-	if (!t)
+	if (!t || (!t->backing && !t->backing_surface))
 		return;
+	int64_t t0 = now_ns();
 	if (t->backing) {
-		(void)lapis_gpu_tex_write(t->device->gpu, t->t, 0, 0, t->width, t->height,
-		    (const uint8_t *)t->backing->map + t->backing_offset, (size_t)t->backing_row);
+		/* a write into a texture the GPU may still read makes the driver wait for the GPU: only when the bytes moved */
+		const uint8_t *src = (const uint8_t *)t->backing->map + t->backing_offset;
+		size_t n = (size_t)(t->height - 1) * t->backing_row + (size_t)t->width * t->bpp;
+		if (t->backing_copy && t->backing_size == n && memcmp(t->backing_copy, src, n) == 0) {
+			__atomic_add_fetch(&refresh_skips, 1, __ATOMIC_RELAXED);
+			return;
+		}
+		(void)lapis_gpu_tex_write(t->device->gpu, t->t, 0, 0, t->width, t->height, src, (size_t)t->backing_row);
+		if (t->backing_size != n) {
+			free(t->backing_copy);
+			t->backing_copy = malloc(n);
+			t->backing_size = t->backing_copy ? n : 0;
+		}
+		if (t->backing_copy)
+			memcpy(t->backing_copy, src, n);
 	} else if (t->backing_surface) {
 		uint32_t seed = IOSurfaceGetSeed(t->backing_surface);
 		if (seed == t->backing_seed)
@@ -1432,6 +1451,15 @@ texture_refresh(hakios_metal_texture *t)
 			IOSurfaceUnlock(t->backing_surface, kIOSurfaceLockReadOnly, NULL);
 			t->backing_seed = seed;
 		}
+	}
+	unsigned long long n = __atomic_add_fetch(&refreshes, 1, __ATOMIC_RELAXED);
+	unsigned long long ns = __atomic_add_fetch(&refresh_ns, (unsigned long long)(now_ns() - t0), __ATOMIC_RELAXED);
+	if (n % 200 == 0) {
+		char line[200];
+		int k = snprintf(line, sizeof(line), "lapis-metal[%s %d]: textures over other memory: %llu uploads, %llu unchanged "
+		    "skipped, %.2f ms an upload\n", getprogname(), getpid(), n, refresh_skips, ns / 1e6 / n);
+		if (k > 0)
+			(void)!write(2, line, (size_t)k);
 	}
 }
 

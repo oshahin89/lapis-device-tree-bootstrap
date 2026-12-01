@@ -1312,8 +1312,19 @@ lapis_gpu_surface_drawn(void *pixels, uint64_t size, uint64_t milliseconds)
 			return false;
 		}
 	}
+	uint64_t waited = lg_now_us() - t0;
 	if (pixels != NULL && size != 0) {
 		flush_dcache64((addr64_t)(uintptr_t)pixels, (unsigned)size, FALSE);
+	}
+	{	/* what it costs the display: every 150 swaps, the average wait for the GPU and flush (G4) */
+		static uint64_t calls, wait_us, flush_us;
+		calls++;
+		wait_us += waited;
+		flush_us += lg_now_us() - t0 - waited;
+		if (calls % 150 == 0) {
+			printf("LAPIS GPU: display: %llu surfaces, %llu us waiting for the GPU and %llu us flushing a surface\n",
+			    calls, wait_us / calls, flush_us / calls);
+		}
 	}
 	return true;
 }
