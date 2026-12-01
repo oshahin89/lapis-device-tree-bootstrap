@@ -389,6 +389,7 @@ au_thread(void *arg __unused, wait_result_t wr __unused)
 	 * before anything of Darwin's is involved (lapissound_chime=0: wait for Darwin as later starts do) */
 	int boot_chime = 1;
 	(void)PE_parse_boot_argn("lapissound_chime", &boot_chime, sizeof(boot_chime));
+	const int want_chime = boot_chime;	/* (0: no chime at all, at boot or at Darwin's first sound) */
 	for (;;) {
 		while (!boot_chime && au_queue_count() == 0) {
 			au_sleep_ms(20);
@@ -477,7 +478,7 @@ au_thread(void *arg __unused, wait_result_t wr __unused)
 		if (plays == 1) {
 			/* the first time: a second of the iOS 16 chime (1 kHz) straight into the ring, to hear the path itself */
 			uint32_t cur = au_rd(au_afe, 0x444c);
-			for (unsigned t = 0; t < 200; t++) {	/* a second */
+			for (unsigned t = 0; want_chime && t < 200; t++) {	/* a second */
 				for (uint32_t i = 0; i < AU_RING_BYTES / 4; i++) {
 					uint16_t v = (uint16_t)au_tone[i % 48];
 					*(volatile uint32_t *)(au_ring + i * 4) = (uint32_t)v << 16 | v;

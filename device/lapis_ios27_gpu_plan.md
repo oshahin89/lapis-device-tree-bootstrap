@@ -268,3 +268,4 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   table, 384 -> 0, 894 -> 255, clamped) into a kernel BGRA surface kept while the size stays, then drawn as any;
   with g4e's Mesa and plug-in (XR written in Apple's encoding). From now on every image carries lapissound_chime=0
   (the user: the boot chime is annoying).
+- g4g = g4f + lapis_sound.c: lapissound_chime=0 now cancels the 1 kHz test tone entirely (before, it only waited for Darwin's first sound and played then).
