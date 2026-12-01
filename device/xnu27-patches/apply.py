@@ -911,7 +911,7 @@ def lapis_touch(root):
          '\t\t\t\tconst uint8_t * px = s->pixels();\n'
          '\t\t\t\tuint32_t w = s->info.width, h = s->info.height, stride = s->info.bytesPerRow;\n'
          '\n'
-         '\t\t\t\tif (layer == 0 && ++frames % 30 == 0 && said < 40 && px != NULL && h != 0 &&\n'
+         '\t\t\t\tif (layer == 0 && ++frames % 30 < 3 && said < 90 && px != NULL && h != 0 &&\n'
          '\t\t\t\t    s->holds((uint64_t) (h - 1) * stride, (uint64_t) w * 4)) {\n'
          '\t\t\t\t\tunsigned lit = 0, opaque = 0, n = 0;\n'
          '\n'
