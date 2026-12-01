@@ -108,7 +108,7 @@ diff -ruN a/src/gallium/meson.build b/src/gallium/meson.build
 diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis/lapis_target.c
 --- a/src/gallium/targets/lapis/lapis_target.c
 +++ b/src/gallium/targets/lapis/lapis_target.c
-@@ -0,0 +1,2050 @@
+@@ -0,0 +1,2057 @@
 +/*
 + * Copyright 2026 the lapis port authors
 + * SPDX-License-Identifier: MIT
@@ -1541,8 +1541,15 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +      return false;
 +   }
 +   if (want == MESA_SHADER_FRAGMENT) {
-+      uint64_t w = nir->info.outputs_written;
-+      st->color_writes = (unsigned)((w >> FRAG_RESULT_DATA0) & 0xff) | ((w & BITFIELD64_BIT(FRAG_RESULT_COLOR)) ? 0xff : 0);
++      /* from the output variables: info.outputs_written is not gathered yet here (g4j: every pipeline said it wrote
++       * nothing, every attachment's write mask was 0, every draw of the window server left only the clear) */
++      st->color_writes = 0;
++      nir_foreach_shader_out_variable(var, nir) {
++         if (var->data.location == FRAG_RESULT_COLOR)
++            st->color_writes = 0xff;
++         else if (var->data.location >= FRAG_RESULT_DATA0 && var->data.location < FRAG_RESULT_DATA0 + 8)
++            st->color_writes |= 1u << (var->data.location - FRAG_RESULT_DATA0);
++      }
 +      struct xr_encode_state xs = { 0, 0 };
 +      for (unsigned i = 0; consts_desc && consts_desc->num_rt && i < 8; i++) {
 +         if (!mtl_format_is_xr(consts_desc->rt_format[i]))
