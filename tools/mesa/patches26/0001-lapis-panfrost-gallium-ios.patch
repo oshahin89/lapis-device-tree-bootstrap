@@ -108,7 +108,7 @@ diff -ruN a/src/gallium/meson.build b/src/gallium/meson.build
 diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis/lapis_target.c
 --- a/src/gallium/targets/lapis/lapis_target.c
 +++ b/src/gallium/targets/lapis/lapis_target.c
-@@ -0,0 +1,2595 @@
+@@ -0,0 +1,2609 @@
 +/*
 + * Copyright 2026 the lapis port authors
 + * SPDX-License-Identifier: MIT
@@ -1914,6 +1914,16 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +      NIR_PASS(_, nir, nir_opt_copy_prop);
 +      NIR_PASS(_, nir, nir_opt_constant_folding);
 +      NIR_PASS(_, nir, nir_shader_intrinsics_pass, fold_known_ubo, nir_metadata_control_flow, (void *)known);
++      /* the branches the known bytes decide go first, so the costly passes below see the small shader (g4za: the
++       * optimisation loop took 80-190 ms of each specialisation, nir_opt_algebraic over all 45 000 instructions) */
++      bool cut;
++      unsigned cuts = 0;
++      do {
++         cut = false;
++         NIR_PASS(cut, nir, nir_opt_constant_folding);
++         NIR_PASS(cut, nir, nir_opt_dead_cf);
++         NIR_PASS(cut, nir, nir_opt_dce);
++      } while (cut && ++cuts < 8);
 +   }
 +   shift_ubos(nir);
 +   bool progress;
@@ -2017,8 +2027,12 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +      nir_dump_wanted = getenv("LAPIS_NIR_DUMP") != NULL;
 +   bool dump_nir = nir_dump_wanted;
 +   /* the first specialisations' NIR into the log (g4z: CoreAnimation's specialised draws left the wallpaper black) */
++   /* (only with LAPIS_SPEC_DUMP set: g4zb's six dumps were 6 000 log lines and seconds of the swipe) */
 +   static unsigned spec_dumped;
-+   if (known && known->bytes && __atomic_fetch_add(&spec_dumped, 1, __ATOMIC_RELAXED) < 6) {
++   static int spec_dump_wanted = -1;
++   if (spec_dump_wanted < 0)
++      spec_dump_wanted = getenv("LAPIS_SPEC_DUMP") != NULL;
++   if (spec_dump_wanted && known && known->bytes && __atomic_fetch_add(&spec_dumped, 1, __ATOMIC_RELAXED) < 6) {
 +      char *text = NULL;
 +      size_t len = 0;
 +      FILE *f = open_memstream(&text, &len);
