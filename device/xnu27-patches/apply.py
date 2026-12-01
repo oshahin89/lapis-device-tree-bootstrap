@@ -790,6 +790,65 @@ def lapis_touch(root):
          '\t\t}\n'
          '\t}\n')
 
+    # 17: the display draws an XR10 layer: with metal=1 the window server's surfaces are BGRA10_XR ('&w4a', 8 bytes
+    # a pixel) and show() draws 4-byte layers alone -- g4c..g4e: every frame drawn by the GPU, a black panel
+    fb = 'iokit/Kernel/MiniIOMobileFramebuffer.cpp'
+    edit(root, fb, '\n/* A swap\'s surfaces onto the panel, once the GPU is done with them. */\nvoid\nIOMobileFramebuffer::show(',
+         '\n/*\n'
+         ' * lapis: an XR10 layer (\'&w4a\': B, G, R, A, each ten bits at the top of sixteen, 0.0 = 384 and 1.0 = 894) made a\n'
+         ' * 4-byte one the panel takes: converted into a BGRA surface of the kernel\'s, kept while the size stays (apply.py 17).\n'
+         ' * The window server draws the screen in it with Metal (on the Mali, liblapis_gallium writes it in this encoding).\n'
+         ' */\n'
+         'static MiniIOSurface * gLapisXR;\n'
+         'static uint8_t gLapisXRLevel[1024];\n'
+         '\n'
+         'static MiniIOSurface *\n'
+         'lapisXRLayer(MiniIOSurface * s)\n'
+         '{\n'
+         '\tuint32_t w = s->info.width, h = s->info.height, stride = s->info.bytesPerRow;\n'
+         '\n'
+         '\tif (s->info.bytesPerElement != 8 || s->info.planeCount != 0 || s->info.pixelFormat != FOURCC(\'&\', \'w\', \'4\', \'a\') ||\n'
+         '\t    w == 0 || h == 0 || !s->holds((uint64_t) (h - 1) * stride, (uint64_t) w * 8)) {\n'
+         '\t\treturn NULL;\n'
+         '\t}\n'
+         '\tif (gLapisXRLevel[1023] == 0) {\n'
+         '\t\tfor (uint32_t v = 0; v < 1024; v++) {\n'
+         '\t\t\tgLapisXRLevel[v] = (uint8_t) (v <= 384 ? 0 : v >= 894 ? 255 : ((v - 384) * 255 + 255) / 510);\n'
+         '\t\t}\n'
+         '\t}\n'
+         '\tif (gLapisXR == NULL || gLapisXR->info.width != w || gLapisXR->info.height != h) {\n'
+         '\t\tif (gLapisXR != NULL) {\n'
+         '\t\t\tMiniIOSurfaceDrop(gLapisXR);\n'
+         '\t\t}\n'
+         '\t\tgLapisXR = MiniIOSurfaceCreateSimple(w, h, FOURCC(\'B\', \'G\', \'R\', \'A\'));\n'
+         '\t\tif (gLapisXR == NULL) {\n'
+         '\t\t\treturn NULL;\n'
+         '\t\t}\n'
+         '\t\tIOLog("MiniIOMobileFramebuffer: lapis: XR10 layers (%ux%u) drawn through a BGRA copy\\n", w, h);\n'
+         '\t}\n'
+         '\tconst uint8_t * in = s->pixels();\n'
+         '\tuint8_t * out = gLapisXR->pixels();\n'
+         '\tuint32_t ostride = gLapisXR->info.bytesPerRow;\n'
+         '\tfor (uint32_t y = 0; y < h; y++) {\n'
+         '\t\tconst uint64_t * row = (const uint64_t *) (in + (size_t) y * stride);\n'
+         '\t\tuint32_t * to = (uint32_t *) (out + (size_t) y * ostride);\n'
+         '\t\tfor (uint32_t x = 0; x < w; x++) {\n'
+         '\t\t\tuint64_t p = row[x];\n'
+         '\t\t\tto[x] = (uint32_t) gLapisXRLevel[(p >> 54) & 1023] << 24 | (uint32_t) gLapisXRLevel[(p >> 38) & 1023] << 16 |\n'
+         '\t\t\t    (uint32_t) gLapisXRLevel[(p >> 22) & 1023] << 8 | gLapisXRLevel[(p >> 6) & 1023];\n'
+         '\t\t}\n'
+         '\t}\n'
+         '\treturn gLapisXR;\n'
+         '}\n')
+    edit(root, fb, '\t\tif (s->info.bytesPerElement == 4 && s->info.planeCount == 0 && fOver) {\n',
+         '\t\t{\t/* lapis: an XR10 layer through its BGRA copy (apply.py 17) */\n'
+         '\t\t\tMiniIOSurface * xr = lapisXRLayer(s);\n'
+         '\n'
+         '\t\t\tif (xr != NULL) {\n'
+         '\t\t\t\ts = xr;\n'
+         '\t\t\t}\n'
+         '\t\t}\n')
+
 
 if __name__ == '__main__':
     if len(sys.argv) != 2:

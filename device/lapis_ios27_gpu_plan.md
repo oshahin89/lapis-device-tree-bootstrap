@@ -262,3 +262,9 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   384*64/65535 (the unorm16 store puts 384 + 510 x in the top ten bits); B times alpha when the attachment blends
   premultiplied (source factor One), so blending keeps to the encoding; clears of XR attachments encoded the same.
   Not yet: sampling an XR texture (it reads the encoded values).
+- **g4e on the phone: still black -- and the reason is the display, not the GPU:** MiniIOMobileFramebuffer show()
+  draws only layers of 4 bytes a pixel (`bytesPerElement == 4`); the window server's '&w4a' surfaces (8 bytes) were
+  passed over whatever the GPU wrote, g4c to g4e. g4f: apply.py 17 -- an '&w4a' layer is converted (a 1024-entry
+  table, 384 -> 0, 894 -> 255, clamped) into a kernel BGRA surface kept while the size stays, then drawn as any;
+  with g4e's Mesa and plug-in (XR written in Apple's encoding). From now on every image carries lapissound_chime=0
+  (the user: the boot chime is annoying).
