@@ -108,7 +108,7 @@ diff -ruN a/src/gallium/meson.build b/src/gallium/meson.build
 diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis/lapis_target.c
 --- a/src/gallium/targets/lapis/lapis_target.c
 +++ b/src/gallium/targets/lapis/lapis_target.c
-@@ -0,0 +1,2565 @@
+@@ -0,0 +1,2595 @@
 +/*
 + * Copyright 2026 the lapis port authors
 + * SPDX-License-Identifier: MIT
@@ -2016,6 +2016,36 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +   if (nir_dump_wanted < 0)
 +      nir_dump_wanted = getenv("LAPIS_NIR_DUMP") != NULL;
 +   bool dump_nir = nir_dump_wanted;
++   /* the first specialisations' NIR into the log (g4z: CoreAnimation's specialised draws left the wallpaper black) */
++   static unsigned spec_dumped;
++   if (known && known->bytes && __atomic_fetch_add(&spec_dumped, 1, __ATOMIC_RELAXED) < 6) {
++      char *text = NULL;
++      size_t len = 0;
++      FILE *f = open_memstream(&text, &len);
++      if (f) {
++         nir_print_shader(nir, f);
++         fclose(f);
++         char hex[2 * 256 + 1] = "", m[256 + 1] = "";
++         for (size_t i = 0; i < known->len && i < 256; i++) {
++            snprintf(hex + 2 * i, 3, "%02x", known->bytes[i]);
++            m[i] = known->mask && !known->mask[i] ? '.' : 'k';
++            m[i + 1] = 0;
++         }
++         lapis_drm_log("spec nir %s: buffer %u, %zu chars:", entry, known->binding, len);
++         lapis_drm_log("  bytes %.104s", hex);
++         lapis_drm_log("  mask  %.52s", m);
++         char *line = text;
++         while (line && *line) {
++            char *nl = strchr(line, '\n');
++            if (nl)
++               *nl = 0;
++            for (size_t at = 0, n = strlen(line); at < n; at += 100)
++               lapis_drm_log("%s%.100s", at ? "    " : "  ", line + at);
++            line = nl ? nl + 1 : NULL;
++         }
++         free(text);
++      }
++   }
 +   if (dump_nir) {
 +      char *text = NULL;
 +      size_t len = 0;
