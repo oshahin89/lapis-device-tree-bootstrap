@@ -648,6 +648,8 @@ struct hakios_metal_cb {
 };
 
 static void say_slow(hakios_metal_cb *cb, int64_t gpu_ns);
+extern uint32_t lapis_gpu_submits(void);
+static void say_flushes(hakios_metal_cb *cb, const uint16_t *flushed, uint32_t total);
 
 static void
 ops_release(hakios_metal_cb *cb)
@@ -1018,8 +1020,13 @@ hakios_metal_cb_commit(hakios_metal_cb *cb, void (*callback)(hakios_metal_cb *cb
 	pthread_mutex_lock(&q->lock);
 	if (!cb->failed) {
 		pthread_mutex_lock(&submit_lock);
+		/* the GPU submissions each piece set off before the command buffer's own flush (G4, g4zp: one command buffer
+		 * became 120-160 submissions, each a whole pass of the 8-byte screen loaded and stored) */
+		uint16_t *flushed = cb->num_ops ? calloc(cb->num_ops, sizeof(*flushed)) : NULL;
+		uint32_t subs0 = lapis_gpu_submits();
 		for (unsigned i = 0; i < cb->num_ops && !cb->failed; i++) {
 			struct op *o = &cb->ops[i];
+			uint32_t before = lapis_gpu_submits();
 			switch (o->kind) {
 			case OP_COPY:
 				lapis_gpu_copy(gpu, o->b->buf, o->b_off, o->a->buf, o->a_off, o->length);
@@ -1059,7 +1066,13 @@ hakios_metal_cb_commit(hakios_metal_cb *cb, void (*callback)(hakios_metal_cb *cb
 				lapis_gpu_gen_mipmaps(gpu, tex_of(o->ta));
 				break;
 			}
+			if (flushed) {
+				uint32_t d = lapis_gpu_submits() - before;
+				flushed[i] = (uint16_t)(d > 65535 ? 65535 : d);
+			}
 		}
+		say_flushes(cb, flushed, lapis_gpu_submits() - subs0);
+		free(flushed);
 		cb->fence = lapis_gpu_flush(gpu);
 		pthread_mutex_unlock(&submit_lock);
 	}
@@ -1818,6 +1831,7 @@ struct lapis_gpu_render_desc {
 };
 extern unsigned lapis_gpu_render_color_writes(struct lapis_gpu_render *r);
 extern int lapis_gpu_render_describe(struct lapis_gpu_render *r, char *out, size_t size);
+
 extern struct lapis_gpu_render *lapis_gpu_render_new2(struct lapis_gpu *gpu, const void *vs, size_t vs_size,
     const char *vs_entry, const void *fs, size_t fs_size, const char *fs_entry, const struct lapis_gpu_render_desc *desc,
     char *error, size_t error_size);
@@ -2460,6 +2474,38 @@ say_slow(hakios_metal_cb *cb, int64_t gpu_ns)
 			    d && d->program && d->program->spec_binding >= 0 ? " (uber, specialised)" : "");
 		}
 		n++;
+		if (k > 0)
+			(void)!write(2, line, (size_t)(k < (int)sizeof(line) ? k : (int)sizeof(line) - 1));
+	}
+}
+
+/* a command buffer whose pieces set off submissions of their own: which, the first 24 such */
+static void
+say_flushes(hakios_metal_cb *cb, const uint16_t *flushed, uint32_t total)
+{
+	static unsigned said;
+	if (!flushed || total < 2 || said >= 24)
+		return;
+	said++;
+	char line[400];
+	int k = snprintf(line, sizeof(line), "lapis-metal[%s %d]: command buffer of %u ops made %u submissions before its own:\n",
+	    getprogname(), getpid(), cb->num_ops, total);
+	if (k > 0)
+		(void)!write(2, line, (size_t)(k < (int)sizeof(line) ? k : (int)sizeof(line) - 1));
+	for (unsigned i = 0, n = 0; i < cb->num_ops && n < 16; i++) {
+		if (!flushed[i])
+			continue;
+		n++;
+		struct op *o = &cb->ops[i];
+		struct draw *d = o->draw;
+		char what[160] = "";
+		if (o->kind == OP_DRAW && d)
+			lapis_gpu_render_describe(d->render, what, sizeof(what));
+		k = snprintf(line, sizeof(line), "lapis-metal:   op %u kind %d %s: %u submissions; into %ux%u fmt %u, %u fs textures bound%s\n", i,
+		    (int)o->kind, what, flushed[i], d && d->target ? d->target->width : 0, d && d->target ? d->target->height : 0,
+		    d && d->target ? d->target->format : 0, d ? ({ unsigned t = 0; for (unsigned j = 0; j < 31; j++) t += d->args.ftex[j] != NULL; t; }) : 0,
+		    d && d->target && ({ bool own = false; for (unsigned j = 0; j < 31; j++) own |= d->args.ftex[j] && d->args.ftex[j] == d->target->t; own; }) ?
+		    ", one of them its own target" : "");
 		if (k > 0)
 			(void)!write(2, line, (size_t)(k < (int)sizeof(line) ? k : (int)sizeof(line) - 1));
 	}

@@ -108,7 +108,7 @@ diff -ruN a/src/gallium/meson.build b/src/gallium/meson.build
 diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis/lapis_target.c
 --- a/src/gallium/targets/lapis/lapis_target.c
 +++ b/src/gallium/targets/lapis/lapis_target.c
-@@ -0,0 +1,2623 @@
+@@ -0,0 +1,2631 @@
 +/*
 + * Copyright 2026 the lapis port authors
 + * SPDX-License-Identifier: MIT
@@ -2419,6 +2419,14 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +/* the [[color(n)]] outputs a pipeline's fragment function writes, one bit each */
 +PUBLIC unsigned lapis_gpu_render_color_writes(struct lapis_gpu_render *r);
 +PUBLIC int lapis_gpu_render_describe(struct lapis_gpu_render *r, char *out, size_t size);
++PUBLIC uint32_t lapis_gpu_submits(void);
++
++/* the GPU submissions made so far (lapis-drm's count) */
++PUBLIC uint32_t
++lapis_gpu_submits(void)
++{
++   return lapis_drm_submits();
++}
 +
 +/* "VS(n)+FS(n)": the stages' entry points and NIR sizes (a slow command buffer's draws, G4) */
 +PUBLIC int

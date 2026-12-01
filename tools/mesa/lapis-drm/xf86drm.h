@@ -93,6 +93,7 @@ void *lapis_drm_mmap(void *addr, size_t length, int prot, int flags, int fd, off
 int lapis_drm_munmap(void *addr, size_t length);
 /* Not libdrm's: a line into the kernel's log (LapisGPU request 0x7f) */
 void lapis_drm_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+uint32_t lapis_drm_submits(void);
 
 #ifdef __cplusplus
 }

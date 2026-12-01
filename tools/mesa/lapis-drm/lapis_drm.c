@@ -105,6 +105,13 @@ drmOpenWithType(const char *name, const char *busid, int type)
 /* where the time goes (lapis v49f: 42 ms a clear, cache syncs only ~0.2 ms):
  * per request number, calls and time in the kernel, said every 500 calls */
 static struct { uint32_t calls; int64_t ns; } call_stats[256];
+/* group submissions made, for liblapis_gallium's lapis_gpu_submits (G4: which of a command buffer's pieces flushed) */
+static uint32_t lapis_submits;
+uint32_t
+lapis_drm_submits(void)
+{
+	return __atomic_load_n(&lapis_submits, __ATOMIC_RELAXED);
+}
 static uint32_t call_total;
 static int64_t now_ns(void);
 static void call_stats_say(void);
@@ -674,6 +681,7 @@ group_submit(struct drm_panthor_group_submit *gs, size_t size)
 		}
 	}
 	sync_all_maps();
+	__atomic_add_fetch(&lapis_submits, 1, __ATOMIC_RELAXED);
 	pthread_mutex_lock(&submit_lock);
 	int error = call(DRM_COMMAND_BASE + DRM_PANTHOR_GROUP_SUBMIT, gs, size);
 	struct lapis_wait w = { .group_handle = gs->group_handle, .seq = 0, .timeout_ns = 0 };
