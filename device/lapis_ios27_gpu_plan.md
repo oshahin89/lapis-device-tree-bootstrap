@@ -273,3 +273,14 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
 - g4h on the phone: the boot squares gone (the display drew a picture: the kernel console stops at the first), the panel black. No conversion line in the log (it was IOLog), no refusal. g4i: the conversion says (printf) its first six frames: samples not black of every 16th pixel, the raw XR value and its 8-bit conversion in the middle, an eighth down, the corner -- to tell black drawn by the GPU from an encoding mismatch.
 - **g4i on the phone:** the display's XR conversion runs (`XR10 layers (1242x2688) drawn through a BGRA copy`), and the window server's first six frames hold 0x6000 in every channel of every sampled pixel: XR's exact 0.0 (384 << 6) -- the GPU's clear, encoded right, reaching the panel; nothing drawn over it in those frames (perhaps the boot's own black frames). g4j: frames 1-3 then every 30th measured (up to 40); the core says every 300 command buffers what ran (copies, fills, dispatches, draws, clears, blits, errors, pieces left out) and the first 24 draws into an XR target (program writes, blend, viewport, scissor, vertices, buffers, textures, attachments).
 - **g4j on the phone: found.** 750 frames measured, all XR 0.0 (clear only); the core ran 6010 draws in 300 command buffers, no errors, nothing left out -- and every draw into the screen said `writes 0`: liblapis_gallium took a fragment function's colour outputs from nir->info.outputs_written right after air_to_nir, which is not gathered yet there, so since g4b (multiple attachments) every attachment's write mask was 0 and no draw wrote anything (G3's tests predate it). g4k: the colour writes from the output variables (nir_foreach_shader_out_variable).
+- **2026-12-01, g4k on the phone: the lock screen, drawn by the Mali** -- odd colours, and a swipe does not unlock.
+  Screen pixels now real (middle B 893, G 713, R 653 in XR ten bits), 23 367 draws in 600 command buffers, no errors,
+  ~15 frames a second. The odd colours: CoreAnimation's materials (blur, vibrancy) read the screen back, and g4e's
+  Apple packing read as plain colours shifts every such layer. The slowness: lapis-drm cleaned every mapping at every
+  sync (4 ms over 89 MB x 10 700) and synced every imported surface through the kernel (0x7e x 31 000, 0.6 ms) --
+  about 60 s of an 80 s boot. Also refused: an IOSurface of 1248 bytes a row (not 64-aligned for panfrost's strict
+  import), pixel format 204 (ASTC 4x4).
+- g4l: the XR formats half floats again (exact to draw, blend and sample; no encoding), the display converts '&w4a'
+  as half floats (a 65 536-entry table, integer arithmetic); lapis-drm no longer cleans its write-combined mappings
+  and syncs imported surfaces only before a submission; LapisGPU's 0x7e syncs a surface only when its seed moved (or
+  every 64th time).

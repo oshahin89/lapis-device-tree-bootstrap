@@ -60,6 +60,7 @@ extern kern_return_t IOConnectUnmapMemory64(io_connect_t connect, uint32_t memor
  * from memory. Slow for big buffers, correct for a start.
  */
 static void sync_all_maps(void);
+static void sync_maps(bool before_submit);
 static void surface_forget(uint32_t handle);
 
 #define LAPIS_WAIT              0x7d
@@ -227,7 +228,7 @@ static void
 sync_after_wait(void)
 {
 	if (__atomic_exchange_n(&gpu_progress, false, __ATOMIC_ACQ_REL)) {
-		sync_all_maps();
+		sync_maps(false);
 	}
 }
 
@@ -1014,8 +1015,24 @@ lapis_drm_prime_size(uint32_t handle)
 	return size;
 }
 
+/*
+ * The CPU's caches around the GPU's work. A buffer's mapping here is write-combined (LapisGPU maps them so,
+ * lapisgpuwc=1, the default): no line of it is ever in a cache, and nothing was ever gained by cleaning it -- but the
+ * whole of every mapping was cleaned and invalidated at every sync, 4 ms over 89 MB, ten thousand times in the window
+ * server's first minute (g4k). What is cacheable is an imported IOSurface's pixels (its maker and the display map
+ * them so): those are synced through the kernel, before a submission, so what the CPU drew reaches the GPU; the
+ * display syncs a surface itself before it reads one (MiniIOSurfaceDrawn).
+ */
+static void sync_maps(bool before_submit);
+
 static void
 sync_all_maps(void)
+{
+	sync_maps(true);
+}
+
+static void
+sync_maps(bool before_submit)
 {
 	static unsigned calls;
 	static int64_t spent;
@@ -1025,17 +1042,13 @@ sync_all_maps(void)
 	pthread_mutex_lock(&map_lock);
 	for (unsigned i = 0; i < MAPS; i++) {
 		if (maps[i].base != 0) {
-			uintptr_t a = maps[i].base & ~(uintptr_t)63, end = maps[i].base + maps[i].size;
-			for (; a < end; a += 64) {
-				__asm__ volatile("dc civac, %0" :: "r"(a) : "memory");
-			}
 			bytes += maps[i].size;
 			n++;
 		}
 	}
-	__asm__ volatile("dsb sy" ::: "memory");
 	pthread_mutex_unlock(&map_lock);
-	surfaces_sync();
+	if (before_submit)
+		surfaces_sync();
 	spent += now_ns() - t0;
 	calls++;
 	/* what this costs (lapis v49e: 52 ms a clear): the first few, then every 50 */

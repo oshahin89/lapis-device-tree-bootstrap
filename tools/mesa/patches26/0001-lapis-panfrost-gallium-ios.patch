@@ -108,7 +108,7 @@ diff -ruN a/src/gallium/meson.build b/src/gallium/meson.build
 diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis/lapis_target.c
 --- a/src/gallium/targets/lapis/lapis_target.c
 +++ b/src/gallium/targets/lapis/lapis_target.c
-@@ -0,0 +1,2057 @@
+@@ -0,0 +1,2056 @@
 +/*
 + * Copyright 2026 the lapis port authors
 + * SPDX-License-Identifier: MIT
@@ -897,7 +897,8 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +static inline bool
 +mtl_format_is_xr(unsigned f)
 +{
-+   return f == 552 || f == 553;
++   (void)f;
++   return false;   /* (Apple's packing is no longer written: the XR formats are half floats, see mtl_format) */
 +}
 +
 +#define LAPIS_GPU_MAX_SAMPLERS 16
@@ -1027,12 +1028,10 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +    * 552 BGRA10_XR, 553 its sRGB, 554 BGR10_XR, 555 its sRGB): stored as
 +    * half floats, which hold their range exactly for rendering and sampling;
 +    * CPU copies of them are not in Apple's packing */
-+   /* BGRA10_XR (552) and its sRGB twin (553): Apple's own bytes -- B, G, R, A, each ten bits at the top of sixteen,
-+    * 0.0 = 384, 1.0 = 894 -- as a 16-bit unorm image the fragment stage writes encoded (xr_encode below), so the
-+    * window server's IOSurfaces in it hold what the display reads (G4: CoreAnimation draws the screen in 552) */
-+   case 552: case 553:
-+      *bpp = 8; return PIPE_FORMAT_R16G16B16A16_UNORM;
-+   case 550: case 554: case 555:
++   /* the extended-range formats as half floats, R G B A: exact to draw, blend and sample. The window server's screen
++    * surfaces in BGRA10_XR (552) hold that, and the display, which converts them, reads it so (apply.py 17); g4e..g4k
++    * wrote Apple's own ten-bit packing instead, which broke every effect that reads the screen back (g4k: odd colours) */
++   case 550: case 552: case 553: case 554: case 555:
 +      *bpp = 8; return PIPE_FORMAT_R16G16B16A16_FLOAT;
 +   default: return PIPE_FORMAT_NONE;
 +   }

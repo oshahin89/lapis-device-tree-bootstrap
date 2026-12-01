@@ -172,6 +172,8 @@ struct lg_buffer {
 	uint64_t size;
 	uint8_t * kva;                  /* the kernel's view, for 0x7e */
 	MiniIOSurface * surface;        /* a surface's buffer: the surface, held until the buffer goes */
+	uint32_t syncedSeed;            /* the surface's seed at its last 0x7e */
+	uint32_t syncSkips;
 	struct lg_bind binds[LG_BINDS];
 };
 
@@ -908,6 +910,19 @@ LapisGPUUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments 
 		if (b == NULL || r.sync.offset > b->size || size > b->size - r.sync.offset) {
 			ret = kIOReturnBadArgument;
 		} else {
+			/*
+			 * A surface's pixels are synced only when their seed moved since the last time (every lock for writing
+			 * moves it), and every 64th time whatever it says, for a writer that does not lock: the window server
+			 * imports dozens of screen-sized surfaces and lapis-drm syncs them before every submission (g4k: 31 000
+			 * syncs, 0.6 ms each).
+			 */
+			if (b->surface != NULL) {
+				uint32_t seed = b->surface->shared()->seed;
+				if (seed == b->syncedSeed && (++b->syncSkips & 63) != 0) {
+					break;
+				}
+				b->syncedSeed = seed;
+			}
 			lgSync(b->kva + r.sync.offset, size);
 		}
 		break;
