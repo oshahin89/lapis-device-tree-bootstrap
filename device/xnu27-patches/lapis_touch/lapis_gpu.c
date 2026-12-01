@@ -138,6 +138,28 @@ lg_wr(vm_offset_t base, uint32_t off, uint32_t value)
 static uint32_t g(uint32_t off) { return lg_rd(lg_gpu, off); }
 static void gw(uint32_t off, uint32_t v) { lg_wr(lg_gpu, off, v); }
 
+/*
+ * The GPU's clock as it runs: its cycle counter (GPU_CYCLE_COUNT, started with GPU_COMMAND TIME_ENABLE 0x103) against
+ * the kernel's time over MS milliseconds, in MHz; 0 when the counter does not move (G4: whether GPUEB's DVFS commit
+ * changed anything -- frames of the unlock took the GPU 0.2-1.9 s).
+ */
+static uint64_t lg_now_us(void);
+static void lg_sleep_ms(unsigned ms);
+static uint32_t
+lg_clock_mhz(unsigned ms)
+{
+	static bool started;
+	if (!started) {
+		gw(0x030, 0x103);       /* GPU_COMMAND: cycle counter on */
+		started = true;
+		lg_sleep_ms(1);
+	}
+	uint64_t c0 = ((uint64_t)g(0x094) << 32) | g(0x090), t0 = lg_now_us();
+	lg_sleep_ms(ms);
+	uint64_t c1 = ((uint64_t)g(0x094) << 32) | g(0x090), t1 = lg_now_us();
+	return t1 > t0 && c1 > c0 ? (uint32_t)((c1 - c0) / (t1 - t0)) : 0;
+}
+
 /* (reg & mask) == want, steps of 10 us; the steps taken, or ~0u */
 static uint32_t
 lg_poll(uint32_t off, uint32_t mask, uint32_t want, uint32_t steps)
@@ -447,11 +469,14 @@ lg_run(void)
 		 * 35 = 508 MHz where Android idles). Boot-arg lapisgpu_opp=N (default 12; 99: leave it). */
 		uint32_t opp = 12;
 		(void)PE_parse_boot_argn("lapisgpu_opp", &opp, sizeof(opp));
+		printf("LAPIS GPU: clock before the DVFS commit: %u MHz\n", lg_clock_mhz(50));
 		if (opp < 47) {
 			uint32_t t = lg_gpueb_cmd(8, 1, opp);
 			printf("LAPIS GPU: GPUEB DVFS commit to OPP %u: answered in %u x100us, reply %#x %#x %#x %#x\n", opp, t,
 			    lg_rd(lg_gpueb, 0xd80 + 16), lg_rd(lg_gpueb, 0xd80 + 20), lg_rd(lg_gpueb, 0xd80 + 24),
 			    lg_rd(lg_gpueb, 0xd80 + 28));
+			lg_sleep_ms(5);
+			printf("LAPIS GPU: clock after the DVFS commit to OPP %u: %u MHz\n", opp, lg_clock_mhz(50));
 		}
 	}
 	if (!id) {
@@ -1402,9 +1427,9 @@ lg_thread(void *arg __unused, wait_result_t wr __unused)
 			}
 			uint32_t us = lg_test_store(0x5a000000u | k);
 			uint32_t png = lg_ping();
-			printf("LAPIS GPU: at %us: stream %s %u us, ping %u x10us, MCU %u, events %u faults %u\n",
+			printf("LAPIS GPU: at %us: stream %s %u us, ping %u x10us, MCU %u, events %u faults %u, clock %u MHz\n",
 			    at_s[k], us == ~0u ? "MISSED" : "ran", us == ~0u ? 0 : us, png,
-			    g(MCU_STATUS), lg_nevent, lg_nfault);
+			    g(MCU_STATUS), lg_nevent, lg_nfault, lg_clock_mhz(20));
 			if (mode == 2) {
 				break;
 			}
