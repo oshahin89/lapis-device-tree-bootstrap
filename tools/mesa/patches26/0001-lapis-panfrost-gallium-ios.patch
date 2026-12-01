@@ -108,7 +108,7 @@ diff -ruN a/src/gallium/meson.build b/src/gallium/meson.build
 diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis/lapis_target.c
 --- a/src/gallium/targets/lapis/lapis_target.c
 +++ b/src/gallium/targets/lapis/lapis_target.c
-@@ -0,0 +1,2487 @@
+@@ -0,0 +1,2565 @@
 +/*
 + * Copyright 2026 the lapis port authors
 + * SPDX-License-Identifier: MIT
@@ -760,6 +760,75 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +   }
 +   opts->constants = decl;
 +   opts->num_constants = n;
++}
++
++/*
++ * The NIR air_to_nir made of an uber shader's fragment function (lapis_gpu_fs_probe), kept for its specialisations:
++ * g4y spent 0.4 to 0.6 s of each one's 0.4 to 1 s translating the same 45 000-instruction AIR again ("AIR 559ms"),
++ * on the window server's render thread. A few at most (CoreAnimation has two), never freed: their info points into
++ * their own ralloc context.
++ */
++#define LAPIS_FS_CACHE 8
++static struct {
++   uint64_t key;
++   size_t size;
++   nir_shader *nir;
++   struct air_shader_info info;
++} lapis_fs_cache[LAPIS_FS_CACHE];
++static unsigned lapis_fs_cached;
++static pthread_mutex_t lapis_fs_cache_lock = PTHREAD_MUTEX_INITIALIZER;
++
++static uint64_t
++fs_key(const void *bc, size_t size, const struct lapis_gpu_constant *consts, unsigned num_consts)
++{
++   uint64_t h = 0xcbf29ce484222325ull;
++   const uint8_t *b = bc;
++   for (size_t i = 0; i < size; i++)
++      h = (h ^ b[i]) * 0x100000001b3ull;
++   for (unsigned i = 0; i < num_consts; i++) {
++      h = (h ^ (uint32_t)consts[i].index) * 0x100000001b3ull;
++      h = (h ^ consts[i].bits) * 0x100000001b3ull;
++      for (const char *c = consts[i].name; c && *c; c++)
++         h = (h ^ (uint8_t)*c) * 0x100000001b3ull;
++   }
++   return h;
++}
++
++/* a copy, in MEM, of the cached translation of KEY; NULL when there is none */
++static nir_shader *
++fs_cache_get(void *mem, uint64_t key, size_t size, struct air_shader_info *info)
++{
++   nir_shader *nir = NULL;
++   pthread_mutex_lock(&lapis_fs_cache_lock);
++   for (unsigned i = 0; i < lapis_fs_cached; i++)
++      if (lapis_fs_cache[i].key == key && lapis_fs_cache[i].size == size) {
++         nir = nir_shader_clone(mem, lapis_fs_cache[i].nir);
++         *info = lapis_fs_cache[i].info;
++         break;
++      }
++   pthread_mutex_unlock(&lapis_fs_cache_lock);
++   return nir;
++}
++
++/* keep NIR (and INFO, both in a context then the cache's): true when kept */
++static bool
++fs_cache_put(uint64_t key, size_t size, nir_shader *nir, const struct air_shader_info *info)
++{
++   bool kept = false;
++   pthread_mutex_lock(&lapis_fs_cache_lock);
++   bool have = false;
++   for (unsigned i = 0; i < lapis_fs_cached; i++)
++      have |= lapis_fs_cache[i].key == key && lapis_fs_cache[i].size == size;
++   if (!have && lapis_fs_cached < LAPIS_FS_CACHE) {
++      lapis_fs_cache[lapis_fs_cached].key = key;
++      lapis_fs_cache[lapis_fs_cached].size = size;
++      lapis_fs_cache[lapis_fs_cached].nir = nir;
++      lapis_fs_cache[lapis_fs_cached].info = *info;
++      lapis_fs_cached++;
++      kept = true;
++   }
++   pthread_mutex_unlock(&lapis_fs_cache_lock);
++   return kept;
 +}
 +
 +/*
@@ -1802,7 +1871,11 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +      fill_constants(mem, bc, size, want == MESA_SHADER_VERTEX ? consts_desc->vs_consts : consts_desc->fs_consts,
 +                     want == MESA_SHADER_VERTEX ? consts_desc->num_vs_consts : consts_desc->num_fs_consts, &opts);
 +   int64_t profile_start = os_time_get_nano();
-+   nir_shader *nir = air_to_nir(mem, bc, size, entry, &opts, gpu->screen->nir_options[want], &info, &why);
++   nir_shader *nir = NULL;
++   if (want == MESA_SHADER_FRAGMENT && known && !entry && consts_desc)
++      nir = fs_cache_get(mem, fs_key(bc, size, consts_desc->fs_consts, consts_desc->num_fs_consts), size, &info);
++   if (!nir)
++      nir = air_to_nir(mem, bc, size, entry, &opts, gpu->screen->nir_options[want], &info, &why);
 +   int64_t profile_air = os_time_get_nano();
 +   /* no name given (hakios_metal.h's programs come from bitcode alone): the module's own entry point's */
 +   char entry_name[128];
@@ -2101,6 +2174,8 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +      ralloc_free(mem);
 +      return -1;
 +   }
++   nir_shader *pristine = nir;
++   nir = nir_shader_clone(mem, pristine);
 +   nir_foreach_shader_out_variable(var, nir) {
 +      if (var->data.location == FRAG_RESULT_COLOR)
 +         *color_writes = 0xff;
@@ -2130,7 +2205,10 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +            mark_control(nif->condition.ssa, (unsigned)*binding, *len, mask, seen, 0);
 +      }
 +   }
-+   ralloc_free(mem);
++   /* an uber shader's translation is kept for its specialisations (the adapter's threshold: 2048) */
++   ralloc_free(nir);
++   if (!(*instrs >= 2048 && *binding >= 0 && fs_cache_put(fs_key(fs, fs_size, consts, num_consts), fs_size, pristine, &info)))
++      ralloc_free(mem);
 +   return 0;
 +}
 +
