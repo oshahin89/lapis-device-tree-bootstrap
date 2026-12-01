@@ -274,6 +274,8 @@ lapis_battery_read(struct lapis_battery_sample *s)
 
 #define LB_PERIOD_S         5u
 
+/* the battery's temperature in 0.01 C, the last reading (-100000: none yet): lapis_cpufreq.c steps the big cores down by it */
+int lapis_battery_temp_c100 = -100000;
 static int lb_sleep_chan;
 
 static void
@@ -305,6 +307,7 @@ lb_thread(void *arg, wait_result_t wr)
 			b.usb_type = external ? 2 : 0;
 			b.minutes_to_empty = b.minutes_to_full = -1;
 			hakios_battery_report(&b);
+			lapis_battery_temp_c100 = s.temp_c100;   /* (for lapis_cpufreq.c's heat steps) */
 			failures = 0;
 			if (logged < 3) {
 				logged++;

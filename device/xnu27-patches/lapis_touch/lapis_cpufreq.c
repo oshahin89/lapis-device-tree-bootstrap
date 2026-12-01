@@ -11,8 +11,13 @@
  * for both domains once at boot (the firmware sets PLL and voltage), then asks for a fixed index: there is no
  * governor and no thermal policy of ours, so the default is moderate.
  *
- * Boot-args: lapisbig=1 (on); lapisbig_idx=N the big domain's LUT index (default 6), lapislittle_idx=N the
- * little one's (default: left as it is).
+ * Boot-args: lapisbig=1 (on); lapisbig_idx=N the big domain's top LUT index (default 0, 2600 MHz; k31-k60 ran 6,
+ * 2000 MHz), lapislittle_idx=N the little one's (default: left as it is, LUT 0 = 2000 MHz out of LK).
+ *
+ * Heat: there is no SoC sensor of ours yet, so the battery's (lapis_battery.c, bq28z610, every few seconds) steps the
+ * big domain down -- from 40 C to LUT 6 (2000 MHz), from 44 C to LUT 10 (1600 MHz) -- and back up a degree under each
+ * (lapisbig_heat=0: no steps). A thread also measures what the cores really run at: bound to cpu4 and then cpu0, a
+ * loop of one-cycle iterations timed against the kernel's clock (said at the start and after each step).
  */
 #include <sys/param.h>
 #include <sys/systm.h>
@@ -106,10 +111,83 @@ cf_domain(const char *name, uint32_t dom, int index)
 	}
 }
 
+#include <kern/thread.h>
+#include <kern/sched_prim.h>
+#include <kern/clock.h>
+
+extern int lapis_battery_temp_c100;
+extern struct processor *cpu_to_processor(int cpu);
+extern struct processor *thread_bind(struct processor *processor);
+
+static int cf_big_top, cf_big_now = -1, cf_heat = 1;
+static int cf_sleep_chan;
+
+/* MHz cpu CPU runs at: 50 million iterations of a one-cycle loop (a dependent subtract and a taken branch) */
+static uint32_t
+cf_measure(int cpu)
+{
+	(void)thread_bind(cpu_to_processor(cpu));
+	thread_block(THREAD_CONTINUE_NULL);
+	uint64_t n = 50000000, t0 = mach_absolute_time();
+	__asm__ volatile("1: subs %0, %0, #1\n b.ne 1b" : "+r"(n) :: "cc");
+	uint64_t t1 = mach_absolute_time(), ns;
+	(void)thread_bind(NULL);
+	thread_block(THREAD_CONTINUE_NULL);
+	absolutetime_to_nanoseconds(t1 - t0, &ns);
+	return ns ? (uint32_t)(50000000ull * 1000 / ns) : 0;
+}
+
+static void
+cf_big_set(int index, const char *why)
+{
+	if (index == cf_big_now)
+		return;
+	cf_wr(CF_DOM1 + CF_PERF, (uint32_t)index);
+	cf_big_now = index;
+	delay(2000);
+	printf("LAPIS CPUFREQ: big: LUT %d (%u MHz) %s; measured cpu4 %u MHz, cpu0 %u MHz\n", index,
+	    cf_rd(CF_DOM1 + CF_LUT + (uint32_t)index * 4) & 0xfffu, why, cf_measure(4), cf_measure(0));
+}
+
+/* every 3 s: the big domain's row by the battery's temperature, with a degree of hysteresis */
+static void
+cf_thread(void *arg, wait_result_t wr)
+{
+	(void)arg;
+	(void)wr;
+	uint64_t deadline;
+	clock_interval_to_deadline(5, NSEC_PER_SEC, &deadline);
+	(void)assert_wait_deadline(&cf_sleep_chan, THREAD_UNINT, deadline);
+	thread_block(THREAD_CONTINUE_NULL);
+	int now = cf_big_now;
+	cf_big_now = -1;
+	cf_big_set(now, "at the start");
+	for (;;) {
+		int t = lapis_battery_temp_c100, want = cf_big_top;
+		if (cf_heat && t > -100000) {
+			int hot = cf_big_now > cf_big_top;     /* (already stepped down: come back a degree lower) */
+			if (t >= (cf_big_now >= 10 ? 4300 : 4400))
+				want = 10;
+			else if (t >= (hot ? 3900 : 4000))
+				want = 6;
+			if (want < cf_big_top)
+				want = cf_big_top;
+		}
+		if (want != cf_big_now) {
+			char why[64];
+			snprintf(why, sizeof(why), "at battery %d.%02d C", t / 100, (t < 0 ? -t : t) % 100);
+			cf_big_set(want, why);
+		}
+		clock_interval_to_deadline(3, NSEC_PER_SEC, &deadline);
+		(void)assert_wait_deadline(&cf_sleep_chan, THREAD_UNINT, deadline);
+		thread_block(THREAD_CONTINUE_NULL);
+	}
+}
+
 void
 hakios_lapis_cpufreq_init(void)
 {
-	int enabled = 0, big = 6, little = -1;
+	int enabled = 0, big = 0, little = -1;
 
 	if (!PE_parse_boot_argn("lapisbig", &enabled, sizeof(enabled)) || enabled == 0) {
 		return;
@@ -123,4 +201,11 @@ hakios_lapis_cpufreq_init(void)
 	}
 	cf_domain("little (cpu0-3)", CF_DOM0, little);
 	cf_domain("big (cpu4-7)", CF_DOM1, big);
+	if ((cf_rd(CF_DOM1 + CF_HW_STATE) & 3) != 3)
+		return;
+	cf_big_top = cf_big_now = (int)cf_rd(CF_DOM1 + CF_PERF);
+	(void)PE_parse_boot_argn("lapisbig_heat", &cf_heat, sizeof(cf_heat));
+	thread_t thread;
+	if (kernel_thread_start(cf_thread, NULL, &thread) == KERN_SUCCESS)
+		thread_deallocate(thread);
 }
