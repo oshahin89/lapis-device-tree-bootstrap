@@ -108,7 +108,7 @@ diff -ruN a/src/gallium/meson.build b/src/gallium/meson.build
 diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis/lapis_target.c
 --- a/src/gallium/targets/lapis/lapis_target.c
 +++ b/src/gallium/targets/lapis/lapis_target.c
-@@ -0,0 +1,2145 @@
+@@ -0,0 +1,2148 @@
 +/*
 + * Copyright 2026 the lapis port authors
 + * SPDX-License-Identifier: MIT
@@ -1744,9 +1744,12 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +      }
 +      r->velems.count = n;
 +   }
-+   static unsigned fixed_nir_dumped[2];
-+   bool dump_nir = !strstr(entry, "fixed_") ||
-+                   __sync_fetch_and_add(&fixed_nir_dumped[want == MESA_SHADER_FRAGMENT], 1) == 0;
++   /* the NIR as text, for lapis_gpu_render_nir: only with LAPIS_NIR_DUMP set (G4: printing CoreAnimation's shaders was
++    * part of every pipeline costing the window server a second and more) */
++   static int nir_dump_wanted = -1;
++   if (nir_dump_wanted < 0)
++      nir_dump_wanted = getenv("LAPIS_NIR_DUMP") != NULL;
++   bool dump_nir = nir_dump_wanted;
 +   if (dump_nir) {
 +      char *text = NULL;
 +      size_t len = 0;
@@ -1767,8 +1770,8 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +   pthread_mutex_unlock(&gpu->lock);
 +   int64_t profile_cso = os_time_get_nano();
 +   static unsigned profile_count;
-+   if (strstr(entry, "fixed_") && profile_count++ < 30)
-+      lapis_drm_log("pipeline stage %s: AIR %lldms opt %lldms prep %lldms CSO %lldms rounds %u", entry,
++   if (profile_cso - profile_start > 200000000ll && profile_count++ < 40)
++      lapis_drm_log("slow stage %s: AIR %lldms opt %lldms prep %lldms CSO %lldms rounds %u", entry,
 +                    (long long)((profile_air-profile_start)/1000000), (long long)((profile_opt-profile_air)/1000000),
 +                    (long long)((profile_prepare-profile_opt)/1000000), (long long)((profile_cso-profile_prepare)/1000000), rounds);
 +   if (!st->cso) {
