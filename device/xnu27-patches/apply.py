@@ -298,7 +298,13 @@ lapis_log_writer(__unused void *arg, __unused wait_result_t wr)
 				e = ufshc_write_log((uint32_t)LAPIS_LOG_FIRST, buf, 1);
 			}
 			/* band 4: green once a flush has gone through, red after a failure; band 5: the failure's kind */
-			lapis_band(4, e == 0 ? LAPIS_GREEN : LAPIS_RED);
+			{	/* (only when it changes: drawn at every flush, it showed over iOS's screen every 2 s) */
+				static int band4 = -1;
+				if (band4 != (e == 0)) {
+					band4 = e == 0;
+					lapis_band(4, e == 0 ? LAPIS_GREEN : LAPIS_RED);
+				}
+			}
 			if (e != 0) {
 				lapis_band(5, e == EPERM ? 0xffff00ffu : e == ENXIO ? 0xff0000ffu : e == EIO ? LAPIS_RED :
 				    e == EINVAL ? 0xffffff00u : e == ETIMEDOUT ? 0xffffffffu : 0xff808080u);
@@ -897,6 +903,11 @@ def lapis_touch(root):
          '\t}\n'
          '\treturn gLapisXR;\n'
          '}\n')
+    # 18: touch_lat=1's "tl:" lines (the swaps, the refreshes told to the window server, vsync on/off, the touches)
+    # go to the loader's log alone, which nothing saves here: into the console too, so the sweetlog has them (G4: the
+    # window server stops answering touch once a transition starts with metal=1).
+    edit(root, 'bsd/dev/board/input.c', '\tloader_log_line(line);\n',
+         '\tprintf("%s", line);\t/* lapis: into the sweetlog too (apply.py 18) */\n', before=False)
     edit(root, fb, '\t\tif (s->info.bytesPerElement == 4 && s->info.planeCount == 0 && fOver) {\n',
          '\t\t{\t/* lapis: an XR10 layer through its BGRA copy (apply.py 17) */\n'
          '\t\t\tMiniIOSurface * xr = lapisXRLayer(s);\n'
