@@ -245,3 +245,12 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   submission made so far done (the core submits at commit, the render server swaps after), then the surface's lines
   cleaned and invalidated (flush_dcache64 over kpixels, allocSize). And mip levels as attachments
   (lapis_gpu_pass_begin3, levels per attachment, the pass the smallest level's size).
+- **g4c on the phone:** black, the boot squares only. No draw refused now (only textures over buffers 428, 3D 26,
+  compressed); the display swaps the window server's surfaces 1 and 3 (185+ swaps) and LapisGPU imports them -- but
+  as `1242x2688 '&w4a', 9984 a row`: with Metal, CoreAnimation draws the screen in MTLPixelFormatBGRA10_XR (552:
+  8 bytes a pixel, ten bits at the top of sixteen, 0.0 = 384, 1.0 = 894), where with its software renderer (hm9)
+  the same surfaces are 'BGRA'. liblapis_gallium stores 550-555 as half floats; the display reads them in Apple's
+  packing (1.0 -> 240, below zero): black, every frame drawn. backboardd restarted once near the end (pid 36 -> 578).
+- g4d: tools/lapis_metal/lapis_metal_quirks.m (built into the bundle) answers -supportsExtendedXR10Formats NO on
+  HakiosMetalDevice, said once in the log, so the window server keeps to BGRA8. If it still picks 552: encode XR in
+  the fragment output (y = 0.37503 + 0.49806 x into a 16-bit unorm, blending stays right for factors summing to 1).

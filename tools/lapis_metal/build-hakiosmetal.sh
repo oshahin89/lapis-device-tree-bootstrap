@@ -37,7 +37,7 @@ for f in open first_problem status formats variant_hook; do
 done
 $DYN -bundle -framework Foundation -framework IOKit -framework IOSurface -framework Metal -lobjc \
 	-I"$M/include" -I"$M/plugin" -o "$W/HakiosMetal" "$M/plugin/HakiosMetalCA.m" "$M/plugin/ca_paths.c" \
-	"$ROOT/tools/lapis_metal/lapis_hakios_metal.c" "$GALLIUM" $M2V_LEFT
+	"$ROOT/tools/lapis_metal/lapis_hakios_metal.c" "$ROOT/tools/lapis_metal/lapis_metal_quirks.m" "$GALLIUM" $M2V_LEFT
 pac_strip "$W/HakiosMetal"
 "$LDID" -S "$W/HakiosMetal"
 mkdir -p "$OUT/HakiosMetal.bundle"
