@@ -108,7 +108,7 @@ diff -ruN a/src/gallium/meson.build b/src/gallium/meson.build
 diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis/lapis_target.c
 --- a/src/gallium/targets/lapis/lapis_target.c
 +++ b/src/gallium/targets/lapis/lapis_target.c
-@@ -0,0 +1,2183 @@
+@@ -0,0 +1,2269 @@
 +/*
 + * Copyright 2026 the lapis port authors
 + * SPDX-License-Identifier: MIT
@@ -437,6 +437,10 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 + * fence, and waits on it.
 + */
 +#include <pthread.h>
++#include <dlfcn.h>
++#include <mach/mach.h>
++#include <mach/thread_act.h>
++#include <mach/arm/thread_status.h>
 +
 +struct lapis_gpu {
 +   struct pipe_screen *screen;
@@ -450,6 +454,8 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 + */
 +static const char *volatile lapis_lock_holder;
 +static int64_t lapis_lock_taken;
++static volatile mach_port_t lapis_lock_thread;   /* the holder's Mach thread, for the watchdog's stack */
++static volatile pthread_t lapis_lock_pthread;
 +
 +static void
 +lapis_lock(struct lapis_gpu *gpu, const char *who)
@@ -463,6 +469,8 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +                    held_by ? held_by : "?");
 +   lapis_lock_holder = who;
 +   lapis_lock_taken = now;
++   lapis_lock_pthread = pthread_self();
++   lapis_lock_thread = pthread_mach_thread_np(pthread_self());
 +}
 +
 +static void
@@ -471,6 +479,7 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +   int64_t held = os_time_get_nano() - lapis_lock_taken;
 +   const char *who = lapis_lock_holder;
 +   lapis_lock_holder = NULL;
++   lapis_lock_thread = MACH_PORT_NULL;
 +   pthread_mutex_unlock(&gpu->lock);
 +   if (held > 1000000000ll)
 +      lapis_drm_log("gpu lock: %s held it %lld ms", who ? who : "?", (long long)(held / 1000000));
@@ -495,6 +504,80 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +PUBLIC int lapis_gpu_fence_wait(struct lapis_gpu *gpu, void *fence, uint64_t timeout_ns);
 +PUBLIC void lapis_gpu_fence_free(struct lapis_gpu *gpu, void *fence);
 +
++/*
++ * The lock's watchdog: a hold over 10 s is looked into -- the holder suspended a moment, its frame chain walked and said
++ * as image + offset (dladdr), at 10, 40 and 80 s of the same hold (G4: one draw held the lock 130 s on every boot, no
++ * syncobj wait in it). The offsets are read against the unstripped library at home.
++ */
++static void
++lapis_lock_stack(int64_t held_ms)
++{
++   mach_port_t th = lapis_lock_thread;
++   pthread_t pt = lapis_lock_pthread;
++   if (th == MACH_PORT_NULL)
++      return;
++   if (thread_suspend(th) != KERN_SUCCESS)
++      return;
++   arm_thread_state64_t st;
++   mach_msg_type_number_t n = ARM_THREAD_STATE64_COUNT;
++   uint64_t frames[24];
++   unsigned nf = 0;
++   if (thread_get_state(th, ARM_THREAD_STATE64, (thread_state_t)&st, &n) == KERN_SUCCESS) {
++      uintptr_t top = (uintptr_t)pthread_get_stackaddr_np(pt);
++      uintptr_t bottom = top - pthread_get_stacksize_np(pt);
++      frames[nf++] = arm_thread_state64_get_pc(st) & 0x0000ffffffffffffull;
++      frames[nf++] = arm_thread_state64_get_lr(st) & 0x0000ffffffffffffull;
++      uintptr_t fp = (uintptr_t)arm_thread_state64_get_fp(st);
++      while (nf < 24 && fp >= bottom && fp + 16 <= top && !(fp & 7)) {
++         const uintptr_t *f = (const uintptr_t *)fp;
++         uintptr_t next = f[0], ret = f[1] & 0x0000ffffffffffffull;
++         if (ret)
++            frames[nf++] = ret;
++         if (next <= fp)
++            break;
++         fp = next;
++      }
++   }
++   thread_resume(th);
++   lapis_drm_log("gpu lock: %s has held it %lld ms; its stack (%u frames):", lapis_lock_holder ? lapis_lock_holder : "?",
++                 (long long)held_ms, nf);
++   for (unsigned i = 0; i < nf; i++) {
++      Dl_info di;
++      if (dladdr((const void *)(uintptr_t)frames[i], &di) && di.dli_fbase) {
++         const char *base = di.dli_fname ? strrchr(di.dli_fname, '/') : NULL;
++         lapis_drm_log("gpu lock:  %u %s+%#llx %s", i, base ? base + 1 : "?",
++                       (unsigned long long)(frames[i] - (uintptr_t)di.dli_fbase), di.dli_sname ? di.dli_sname : "");
++      } else {
++         lapis_drm_log("gpu lock:  %u %#llx", i, (unsigned long long)frames[i]);
++      }
++   }
++}
++
++static void *
++lapis_lock_watchdog(void *arg)
++{
++   (void)arg;
++   int64_t seen_taken = 0;
++   unsigned said = 0;
++   for (;;) {
++      os_time_sleep(2000000);
++      int64_t taken = lapis_lock_taken;
++      if (lapis_lock_holder == NULL)
++         continue;
++      int64_t held_ms = (os_time_get_nano() - taken) / 1000000;
++      if (taken != seen_taken) {
++         seen_taken = taken;
++         said = 0;
++      }
++      static const int64_t at[] = { 10000, 40000, 80000 };
++      if (said < 3 && held_ms >= at[said]) {
++         said++;
++         lapis_lock_stack(held_ms);
++      }
++   }
++   return NULL;
++}
++
 +PUBLIC struct lapis_gpu *
 +lapis_gpu_open(void)
 +{
@@ -517,6 +600,9 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +         gpu->screen = screen;
 +         gpu->ctx = ctx;
 +         pthread_mutex_init(&gpu->lock, NULL);
++         pthread_t wd;
++         if (pthread_create(&wd, NULL, lapis_lock_watchdog, NULL) == 0)
++            pthread_detach(wd);
 +      } else if (screen) {
 +         screen->destroy(screen);
 +      }

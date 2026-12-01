@@ -306,3 +306,4 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   and the first job attached to an imported surface got point 1 too -- already reached, the CPU free to read before
   the GPU was done. g4t: the import's BO read/write points start at 1 (the first job gets 2); lapis-drm says any
   syncobj wait over a second (handles, points, flags, each one's reached point and pending count).
+- g4t on the phone: the same freeze at the lock screen. No syncobj wait over a second -- yet `lapis_gpu_draw2 held it 130874 ms` again (third boot in a row, the same place, after the first frames): one draw spends two minutes inside cso_draw_vbo without waiting on the GPU. g4u: a watchdog thread in liblapis_gallium samples the lock holder's stack (thread_suspend, thread_get_state, frame-pointer walk, dladdr image + offset) at 10, 40 and 80 s of one hold; the unstripped dylib is kept in artifacts/.mesa26-g4u-unstripped for reading the offsets.
