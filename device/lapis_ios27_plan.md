@@ -433,3 +433,7 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
 - GPU G1 (device/lapis_ios27_gpu_plan.md): k42 (build26: apply.py 15 lapis_gpu.c, `lapisgpu=1`, ADT with /chosen
   lapis-gpufw from build/gpu/mali_csffw.bin by lapis27_mkadt.py --gpufw, 310 KB ADT; sha 0b717f8f…). Sent to the
   user to flash from the phone. Expect `LAPIS GPU: GPUEB power-on ... GPU_ID 0xb8a31030` and the self-test lines.
+
+## 2026-12-01: G4 (metal=1) paused, k60 = the daily CPU-rendered image
+
+The GPU work (device/lapis_ios27_gpu_plan.md, g4a-g4zt) is paused by the user's call: the other drivers first, the GPU last. metal=1 reaches the lock and home screens on the Mali but transitions stall (memory-bound at 1.3 GHz, first-use compiles); the GPU plan's last section lists what to do when it is taken up again. k60: the g4zt kernel (the GPU clock fix, the diagnostics) with lapisgpu=0 and no metal=1 -- CoreAnimation's CPU renderer, as in g4zf/g4zm where the lock screen, pages and Control Center were smooth (Settings still restarts backboardd, as before the GPU work). The XR conversion and the diagnostics stay in the kernel; they act only with metal=1.
