@@ -108,7 +108,7 @@ diff -ruN a/src/gallium/meson.build b/src/gallium/meson.build
 diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis/lapis_target.c
 --- a/src/gallium/targets/lapis/lapis_target.c
 +++ b/src/gallium/targets/lapis/lapis_target.c
-@@ -0,0 +1,2125 @@
+@@ -0,0 +1,2145 @@
 +/*
 + * Copyright 2026 the lapis port authors
 + * SPDX-License-Identifier: MIT
@@ -667,10 +667,30 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 + * panfrost's compiler crashed on the deref (sweetlog_m5c: SIGSEGV in
 + * bi_alu_src_index compiling lapis_fs_pos).
 + */
++/* a graphics stage's load_local_invocation_index (AIR's thread_index_in_simdgroup there) is the lane in the warp */
++static bool
++lii_to_lane(nir_builder *b, nir_intrinsic_instr *intr, void *data)
++{
++   (void)data;
++   if (intr->intrinsic != nir_intrinsic_load_local_invocation_index)
++      return false;
++   b->cursor = nir_before_instr(&intr->instr);
++   nir_def_replace(&intr->def, nir_load_subgroup_invocation(b));
++   return true;
++}
++
 +static void
 +shift_ubos(nir_shader *nir)
 +{
 +   NIR_PASS(_, nir, nir_lower_system_values);
++   /* panfrost's compiler has no case for load_local_invocation_index ("Unhandled intrinsic", an abort: G4's window
++    * server died on it): a kernel's from its local invocation id, a graphics stage's the lane */
++   if (nir->info.stage == MESA_SHADER_COMPUTE) {
++      nir_lower_compute_system_values_options o = { .lower_local_invocation_index = true };
++      NIR_PASS(_, nir, nir_lower_compute_system_values, &o);
++   } else {
++      NIR_PASS(_, nir, nir_shader_intrinsics_pass, lii_to_lane, nir_metadata_control_flow, NULL);
++   }
 +   if (nir_shader_intrinsics_pass(nir, shift_ubo, nir_metadata_control_flow, NULL))
 +      nir->info.num_ubos += LAPIS_UBO_SHIFT;
 +}

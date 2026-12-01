@@ -1865,10 +1865,23 @@ program_render(hakios_metal_program *p)
 	pthread_mutex_lock(&p->lock);
 	if (!p->render) {
 		char why[400] = "";
+		int64_t t0 = now_ns();
 		p->render = lapis_gpu_render_new2(p->device->gpu, p->vs, p->vs_size, NULL, p->fs, p->fs_size, NULL, &p->desc, why,
 		    sizeof(why));
 		if (!p->render)
 			fail("%s", why[0] ? why : "the program did not compile");
+		/* (what a pipeline's compiling costs the frame it is first drawn in: the slow ones, and every 50th) */
+		static unsigned long long made, total_ns;
+		int64_t ns = now_ns() - t0;
+		unsigned long long n = __atomic_add_fetch(&made, 1, __ATOMIC_RELAXED);
+		unsigned long long all = __atomic_add_fetch(&total_ns, (unsigned long long)ns, __ATOMIC_RELAXED);
+		if (ns > 30000000 || n % 50 == 0) {
+			char line[200];
+			int k = snprintf(line, sizeof(line), "lapis-metal[%s %d]: program %llu compiled in %.1f ms (%.1f ms on average)\n",
+			    getprogname(), getpid(), n, ns / 1e6, all / 1e6 / n);
+			if (k > 0)
+				(void)!write(2, line, (size_t)k);
+		}
 	}
 	struct lapis_gpu_render *r = p->render;
 	pthread_mutex_unlock(&p->lock);
