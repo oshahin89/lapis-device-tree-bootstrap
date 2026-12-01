@@ -339,14 +339,23 @@ lg_acked(volatile uint32_t *req, volatile uint32_t *ack, uint32_t mask, uint32_t
 	return ~0u;
 }
 
+static uint32_t lg_gpueb_cmd(uint32_t cmd, uint32_t w2, uint32_t w4);
+
 static uint32_t
 lg_gpueb_power(int on)
+{
+	return lg_gpueb_cmd(6, 0, on ? 1u : 0u);    /* CMD_POWER_CONTROL */
+}
+
+/* one gpufreq IPI to GPUEB: [magic, CMD, W2, 0, W4, 0, 0, 0]; the 100 us steps to its answer (~0: no magic, ~1: none) */
+static uint32_t
+lg_gpueb_cmd(uint32_t cmd, uint32_t w2, uint32_t w4)
 {
 	uint32_t magic = lg_rd(lg_gpueb, 0xd1c + 13 * 4);
 	if (!magic) {
 		return ~0u;
 	}
-	uint32_t msg[8] = { magic, 6, 0, 0, on ? 1u : 0u, 0, 0, 0 };
+	uint32_t msg[8] = { magic, cmd, w2, 0, w4, 0, 0, 0 };
 	for (int i = 0; i < 8; i++) {
 		lg_wr(lg_gpueb, 0xd80 + 16 + i * 4, msg[i]);
 	}
@@ -433,6 +442,18 @@ lg_run(void)
 	uint32_t ipi = lg_gpueb_power(1);
 	uint32_t id = g(GPU_ID), mmuf = g(GPU_MMU_FEATURES), va_bits = mmuf & 0xff;
 	printf("LAPIS GPU: GPUEB power-on %u x100us, GPU_ID %#x, MMU_FEATURES %#x\n", ipi, id, mmuf);
+	{	/* the clock: GPUEB keeps whatever OPP it has after the power-on, and nothing here asked for one (G4: frames of
+		 * the unlock took the GPU 50-440 ms). gpufreq's DVFS commit (CMD 8, W2 1, W4 the OPP index; 47 OPPs, 0 = 1.3 GHz,
+		 * 35 = 508 MHz where Android idles). Boot-arg lapisgpu_opp=N (default 12; 99: leave it). */
+		uint32_t opp = 12;
+		(void)PE_parse_boot_argn("lapisgpu_opp", &opp, sizeof(opp));
+		if (opp < 47) {
+			uint32_t t = lg_gpueb_cmd(8, 1, opp);
+			printf("LAPIS GPU: GPUEB DVFS commit to OPP %u: answered in %u x100us, reply %#x %#x %#x %#x\n", opp, t,
+			    lg_rd(lg_gpueb, 0xd80 + 16), lg_rd(lg_gpueb, 0xd80 + 20), lg_rd(lg_gpueb, 0xd80 + 24),
+			    lg_rd(lg_gpueb, 0xd80 + 28));
+		}
+	}
 	if (!id) {
 		return 0;
 	}
