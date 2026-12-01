@@ -108,7 +108,7 @@ diff -ruN a/src/gallium/meson.build b/src/gallium/meson.build
 diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis/lapis_target.c
 --- a/src/gallium/targets/lapis/lapis_target.c
 +++ b/src/gallium/targets/lapis/lapis_target.c
-@@ -0,0 +1,2631 @@
+@@ -0,0 +1,2644 @@
 +/*
 + * Copyright 2026 the lapis port authors
 + * SPDX-License-Identifier: MIT
@@ -2420,6 +2420,19 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +PUBLIC unsigned lapis_gpu_render_color_writes(struct lapis_gpu_render *r);
 +PUBLIC int lapis_gpu_render_describe(struct lapis_gpu_render *r, char *out, size_t size);
 +PUBLIC uint32_t lapis_gpu_submits(void);
++PUBLIC void lapis_gpu_discard(struct lapis_gpu *gpu, struct lapis_gpu_tex *t);
++
++/* an attachment of the pass begun whose contents need not be stored (Metal's StoreActionDontCare): panfrost leaves it
++ * out of the pass's write-back (G4: CoreAnimation's mask attachments, written and read back every pass for nothing) */
++PUBLIC void
++lapis_gpu_discard(struct lapis_gpu *gpu, struct lapis_gpu_tex *t)
++{
++   if (!t)
++      return;
++   lapis_lock(gpu, __func__);
++   gpu->ctx->invalidate_resource(gpu->ctx, t->res);
++   lapis_unlock(gpu);
++}
 +
 +/* the GPU submissions made so far (lapis-drm's count) */
 +PUBLIC uint32_t

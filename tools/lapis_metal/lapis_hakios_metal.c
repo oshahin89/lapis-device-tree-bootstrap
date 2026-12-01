@@ -649,6 +649,8 @@ struct hakios_metal_cb {
 
 static void say_slow(hakios_metal_cb *cb, int64_t gpu_ns);
 extern uint32_t lapis_gpu_submits(void);
+extern void lapis_gpu_discard(struct lapis_gpu *gpu, struct lapis_gpu_tex *t);
+static struct draw *pass_first_draw(struct draw *last, struct draw *d);
 static void say_flushes(hakios_metal_cb *cb, const uint16_t *flushed, uint32_t total);
 
 static void
@@ -1024,6 +1026,7 @@ hakios_metal_cb_commit(hakios_metal_cb *cb, void (*callback)(hakios_metal_cb *cb
 		 * became 120-160 submissions, each a whole pass of the 8-byte screen loaded and stored) */
 		uint16_t *flushed = cb->num_ops ? calloc(cb->num_ops, sizeof(*flushed)) : NULL;
 		uint32_t subs0 = lapis_gpu_submits();
+		struct draw *last_pass = NULL;
 		for (unsigned i = 0; i < cb->num_ops && !cb->failed; i++) {
 			struct op *o = &cb->ops[i];
 			uint32_t before = lapis_gpu_submits();
@@ -1052,6 +1055,7 @@ hakios_metal_cb_commit(hakios_metal_cb *cb, void (*callback)(hakios_metal_cb *cb
 			}
 			case OP_DRAW:
 			case OP_CLEAR:
+				last_pass = pass_first_draw(last_pass, o->draw);
 				if (run_draw(gpu, o->kind, o->draw, cb->error, sizeof(cb->error)) != 0)
 					cb->failed = true;
 				break;
@@ -2431,6 +2435,8 @@ struct draw {
 	hakios_metal_texture *more[7];    /* 1..7 */
 	unsigned levels[8];               /* each one's mip level drawn into */
 	unsigned clear;                   /* the attachments a Clear load fills, one bit each */
+	unsigned dontcare_load;           /* the attachments loaded DontCare: cleared instead at the pass's first draw */
+	unsigned dontcare_store;          /* the attachments stored DontCare: left out of the pass's write-back */
 	double clear_color[4];
 	double more_clear[7][4];
 	float blend_color[4];
@@ -2558,6 +2564,8 @@ draw_pass(struct draw *d, const struct hakios_metal_render_pass *pass)
 	d->target = texture_ref(pass->color0);
 	d->levels[0] = pass->color0_level;
 	d->clear = pass->load_action == 2 ? 1u : 0u;
+	d->dontcare_load = pass->load_action == 0 ? 1u : 0u;
+	d->dontcare_store = pass->store_action == 0 ? 1u : 0u;
 	memcpy(d->clear_color, pass->clear_color, sizeof(d->clear_color));
 	for (unsigned i = 0; i < 7; i++) {
 		if (!pass->more[i].texture)
@@ -2566,6 +2574,10 @@ draw_pass(struct draw *d, const struct hakios_metal_render_pass *pass)
 		d->levels[i + 1] = pass->more[i].level;
 		if (pass->more[i].load_action == 2)
 			d->clear |= 2u << i;
+		if (pass->more[i].load_action == 0)
+			d->dontcare_load |= 2u << i;
+		if (pass->more[i].store_action == 0)
+			d->dontcare_store |= 2u << i;
 		memcpy(d->more_clear[i], pass->more[i].clear_color, sizeof(d->more_clear[i]));
 	}
 }
@@ -2866,6 +2878,39 @@ record_draw(hakios_metal_cb *cb, hakios_metal_program *program, const struct hak
 
 
 /* a recorded draw or clear on the context, at commit (submit_lock held): each is a whole pass, as hakios's are */
+/* a pass's first draw (its attachments not the last draw's): what it loads DontCare is cleared, which on the Mali costs
+ * nothing, rather than read from memory (G4: three full-screen attachments loaded every pass). D, for the next. */
+static bool keep_all(void);
+static struct draw *
+pass_first_draw(struct draw *last, struct draw *d)
+{
+	if (!d)
+		return last;
+	bool first = !last || last->target != d->target || memcmp(last->more, d->more, sizeof(d->more)) != 0 ||
+	    memcmp(last->levels, d->levels, sizeof(d->levels)) != 0;
+	if (first && d->dontcare_load && !keep_all()) {
+		d->clear |= d->dontcare_load;
+		if (d->dontcare_load & 1)
+			memset(d->clear_color, 0, sizeof(d->clear_color));
+		for (unsigned k = 0; k < 7; k++)
+			if (d->dontcare_load >> (k + 1) & 1)
+				memset(d->more_clear[k], 0, sizeof(d->more_clear[k]));
+	}
+	return d;
+}
+
+static bool
+keep_all(void)
+{
+	static int on = -1;
+	if (on < 0) {
+		char args[1024] = "";
+		size_t size = sizeof(args) - 1;
+		on = sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && strstr(args, "metal_keep_all=1") != NULL;
+	}
+	return on != 0;
+}
+
 static int
 run_draw(struct lapis_gpu *gpu, enum op_kind kind, struct draw *d, char *error, size_t error_size)
 {
@@ -2888,6 +2933,11 @@ run_draw(struct lapis_gpu *gpu, enum op_kind kind, struct draw *d, char *error, 
 		lapis_gpu_scissor(gpu, d->scissor[0], d->scissor[1], d->scissor[2], d->scissor[3]);
 	lapis_gpu_blend_color(gpu, d->blend_color);
 	int r = lapis_gpu_draw2(gpu, d->render, &d->args);
+	/* (G4: what CoreAnimation stores DontCare -- the path renderer's mask -- is not written back at the pass's end;
+	 * boot-arg metal_keep_all=1 stores everything as before) */
+	for (unsigned i = 0; r == 0 && !keep_all() && i < 8; i++)
+		if ((d->dontcare_store >> i & 1) && targets[i])
+			lapis_gpu_discard(gpu, targets[i]);
 	if (r != 0) {
 		/* liblapis_gallium's codes: -(1000+i) a vertex buffer, -(2000+i) a texture, -(3000+i) a sampler, -(4000+i) a
 		 * constant buffer; 10000 more for the fragment stage's; -1 a vertex descriptor's buffer */
