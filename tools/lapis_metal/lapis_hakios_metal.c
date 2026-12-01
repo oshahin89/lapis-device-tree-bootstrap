@@ -1594,6 +1594,7 @@ struct lapis_gpu_render_desc {
 	unsigned num_vs_consts, num_fs_consts;
 	struct { unsigned blend_enabled, rgb_op, alpha_op, src_rgb, dst_rgb, src_alpha, dst_alpha, write_mask; } rt[8];
 	unsigned num_rt;
+	unsigned rt_format[8];
 };
 extern unsigned lapis_gpu_render_color_writes(struct lapis_gpu_render *r);
 extern struct lapis_gpu_render *lapis_gpu_render_new2(struct lapis_gpu *gpu, const void *vs, size_t vs_size,
@@ -1728,6 +1729,7 @@ hakios_metal_program_new_bitcode_linked(const void *vs_bitcode, size_t vs_size, 
 	p->desc.num_rt = 8;          /* every attachment its own blending (G4: CoreAnimation draws into up to three) */
 	for (unsigned i = 0; i < 8; i++)
 		p->desc.rt[i].write_mask = 0xf;
+	p->desc.rt_format[0] = color_pixel_format;   /* (552/553, XR: liblapis_gallium writes it encoded) */
 	p->desc.vs_consts = p->vs_consts;
 	p->desc.num_vs_consts = vs_count;
 	p->desc.fs_consts = p->fs_consts;

@@ -108,7 +108,7 @@ diff -ruN a/src/gallium/meson.build b/src/gallium/meson.build
 diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis/lapis_target.c
 --- a/src/gallium/targets/lapis/lapis_target.c
 +++ b/src/gallium/targets/lapis/lapis_target.c
-@@ -0,0 +1,1983 @@
+@@ -0,0 +1,2050 @@
 +/*
 + * Copyright 2026 the lapis port authors
 + * SPDX-License-Identifier: MIT
@@ -888,7 +888,17 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +   struct pipe_resource *res;
 +   struct pipe_sampler_view *view;   /* made the first time a shader reads it */
 +   unsigned width, height, bpp;
++   unsigned mtl_format;              /* Metal's number (552/553: XR, written encoded) */
 +};
++
++/* XR10 in a 16-bit container: 384 + 510 x, ten bits shifted up six */
++#define LAPIS_XR_A (510.0 * 64.0 / 65535.0)
++#define LAPIS_XR_B (384.0 * 64.0 / 65535.0)
++static inline bool
++mtl_format_is_xr(unsigned f)
++{
++   return f == 552 || f == 553;
++}
 +
 +#define LAPIS_GPU_MAX_SAMPLERS 16
 +#define LAPIS_GPU_MAX_TEXTURES 31
@@ -914,6 +924,7 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +    * three attachments) */
 +   struct { unsigned blend_enabled, rgb_op, alpha_op, src_rgb, dst_rgb, src_alpha, dst_alpha, write_mask; } rt[8];
 +   unsigned num_rt;
++   unsigned rt_format[8];   /* each attachment's MTLPixelFormat (0: not said): an XR one is written encoded */
 +};
 +
 +struct lapis_gpu_render {
@@ -1016,7 +1027,12 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +    * 552 BGRA10_XR, 553 its sRGB, 554 BGR10_XR, 555 its sRGB): stored as
 +    * half floats, which hold their range exactly for rendering and sampling;
 +    * CPU copies of them are not in Apple's packing */
-+   case 550: case 552: case 553: case 554: case 555:
++   /* BGRA10_XR (552) and its sRGB twin (553): Apple's own bytes -- B, G, R, A, each ten bits at the top of sixteen,
++    * 0.0 = 384, 1.0 = 894 -- as a 16-bit unorm image the fragment stage writes encoded (xr_encode below), so the
++    * window server's IOSurfaces in it hold what the display reads (G4: CoreAnimation draws the screen in 552) */
++   case 552: case 553:
++      *bpp = 8; return PIPE_FORMAT_R16G16B16A16_UNORM;
++   case 550: case 554: case 555:
 +      *bpp = 8; return PIPE_FORMAT_R16G16B16A16_FLOAT;
 +   default: return PIPE_FORMAT_NONE;
 +   }
@@ -1078,6 +1094,7 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +   t->width = width;
 +   t->height = height;
 +   t->bpp = bpp;
++   t->mtl_format = format;
 +   return t;
 +}
 +
@@ -1177,6 +1194,7 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +   t->width = width;
 +   t->height = height;
 +   t->bpp = bpp;
++   t->mtl_format = format;
 +   return t;
 +}
 +
@@ -1458,6 +1476,40 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +   return false;
 +}
 +
++/*
++ * A fragment function's colour output into an XR attachment, encoded as the attachment stores it: B and R swapped
++ * (Apple's memory order is B, G, R, A) and y = A x + B. Blended over what is there, that stays right: with
++ * straight alpha (or none) the shader writes A x + B, with premultiplied alpha (source factor One: CoreAnimation's)
++ * A x + B alpha -- in both, the blend's result is the encoding of the blend of the colours.
++ */
++struct xr_encode_state {
++   unsigned xr, premultiplied;   /* one bit per attachment */
++};
++
++static bool
++xr_encode_instr(nir_builder *b, nir_intrinsic_instr *intr, void *data)
++{
++   const struct xr_encode_state *st = data;
++   if (intr->intrinsic != nir_intrinsic_store_deref)
++      return false;
++   nir_variable *var = nir_deref_instr_get_variable(nir_src_as_deref(intr->src[0]));
++   if (!var || var->data.mode != nir_var_shader_out)
++      return false;
++   int rt = var->data.location - FRAG_RESULT_DATA0;
++   if (rt < 0 || rt >= 8 || !(st->xr & (1u << rt)))
++      return false;
++   nir_def *v = intr->src[1].ssa;
++   if (v->num_components != 4 || (v->bit_size != 32 && v->bit_size != 16))
++      return false;
++   b->cursor = nir_before_instr(&intr->instr);
++   nir_def *sw = nir_vec4(b, nir_channel(b, v, 2), nir_channel(b, v, 1), nir_channel(b, v, 0), nir_channel(b, v, 3));
++   nir_def *bias = (st->premultiplied & (1u << rt)) ? nir_fmul_imm(b, nir_channel(b, v, 3), LAPIS_XR_B)
++                                                    : nir_imm_floatN_t(b, LAPIS_XR_B, v->bit_size);
++   nir_def *enc = nir_fadd(b, nir_fmul_imm(b, sw, LAPIS_XR_A), nir_vec4(b, bias, bias, bias, bias));
++   nir_src_rewrite(&intr->src[1], enc);
++   return true;
++}
++
 +/* one stage of a pipeline: AIR -> NIR -> a panfrost shader state */
 +static bool
 +stage_new(struct lapis_gpu *gpu, struct lapis_gpu_stage *st, mesa_shader_stage want, const void *bc,
@@ -1491,6 +1543,16 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +   if (want == MESA_SHADER_FRAGMENT) {
 +      uint64_t w = nir->info.outputs_written;
 +      st->color_writes = (unsigned)((w >> FRAG_RESULT_DATA0) & 0xff) | ((w & BITFIELD64_BIT(FRAG_RESULT_COLOR)) ? 0xff : 0);
++      struct xr_encode_state xs = { 0, 0 };
++      for (unsigned i = 0; consts_desc && consts_desc->num_rt && i < 8; i++) {
++         if (!mtl_format_is_xr(consts_desc->rt_format[i]))
++            continue;
++         xs.xr |= 1u << i;
++         if (consts_desc->rt[i].blend_enabled && consts_desc->rt[i].src_rgb == 1)   /* MTLBlendFactorOne */
++            xs.premultiplied |= 1u << i;
++      }
++      if (xs.xr)
++         NIR_PASS(_, nir, nir_shader_intrinsics_pass, xr_encode_instr, nir_metadata_control_flow, &xs);
 +   }
 +   shift_ubos(nir);
 +   bool progress;
@@ -1883,6 +1945,11 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +         continue;
 +      union pipe_color_union color = { .f = { (float)colors[i][0], (float)colors[i][1], (float)colors[i][2],
 +                                              (float)colors[i][3] } };
++      if (mtl_format_is_xr(targets[i]->mtl_format)) {
++         float x[4] = { (float)colors[i][2], (float)colors[i][1], (float)colors[i][0], (float)colors[i][3] };
++         for (unsigned k = 0; k < 4; k++)
++            color.f[k] = (float)(LAPIS_XR_A * x[k] + LAPIS_XR_B);
++      }
 +      if (util_format_is_pure_uint(targets[i]->res->format) || util_format_is_pure_sint(targets[i]->res->format)) {
 +         for (unsigned k = 0; k < 4; k++)
 +            color.ui[k] = (uint32_t)colors[i][k];

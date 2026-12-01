@@ -254,3 +254,11 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
 - g4d: tools/lapis_metal/lapis_metal_quirks.m (built into the bundle) answers -supportsExtendedXR10Formats NO on
   HakiosMetalDevice, said once in the log, so the window server keeps to BGRA8. If it still picks 552: encode XR in
   the fragment output (y = 0.37503 + 0.49806 x into a 16-bit unorm, blending stays right for factors summing to 1).
+- g4d on the phone: the same black. backboardd asked -supportsExtendedXR10Formats (answered NO, logged) and still
+  drew the screen surfaces in '&w4a' (552): the choice is not that question's.
+- g4e: XR written as Apple stores it. liblapis_gallium keeps 552/553 as R16G16B16A16_UNORM (8 bytes, Apple's
+  bytes); a pipeline whose attachment is XR (render_desc rt_format, the core gives attachment 0's) has its fragment
+  output encoded by a NIR pass (xr_encode_instr): B and R swapped, y = A x + B with A = 510*64/65535, B =
+  384*64/65535 (the unorm16 store puts 384 + 510 x in the top ten bits); B times alpha when the attachment blends
+  premultiplied (source factor One), so blending keeps to the encoding; clears of XR attachments encoded the same.
+  Not yet: sampling an XR texture (it reads the encoded values).
