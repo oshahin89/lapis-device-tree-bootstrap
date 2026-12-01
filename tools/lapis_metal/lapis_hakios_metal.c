@@ -29,6 +29,9 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <CoreFoundation/CoreFoundation.h>
+#include <IOSurface/IOSurfaceRef.h>
+
 #include "hakios-metal/hakios_metal.h"
 
 /* --- liblapis_gallium (lapis_target.c) --- */
@@ -1190,6 +1193,15 @@ struct hakios_metal_texture {
 	uint64_t bytes;
 	unsigned surface;            /* the IOSurface whose pixels these are (0: memory of its own) */
 	unsigned pitch;              /* a surface's row bytes */
+	unsigned depth;              /* a 3D texture's slices, an array's layers (6 for a cube), else 1 */
+	/* a texture whose pixels are someone else's memory the GPU cannot take as they are -- a buffer's bytes
+	 * (newTextureWithDescriptor:offset:bytesPerRow:), or an IOSurface panfrost will not import (rows not 64-aligned) --
+	 * is a texture of its own, filled from that memory when it is bound to a draw (G4: nil for these crashed the
+	 * window server) */
+	hakios_metal_buffer *backing;
+	uint64_t backing_offset, backing_row;
+	IOSurfaceRef backing_surface;
+	uint32_t backing_seed;
 };
 
 /* bytes a pixel of MTLPixelFormat F as liblapis_gallium stores it (its mtl_format table), 0 when it does not take F */
@@ -1209,6 +1221,8 @@ format_bpp(unsigned f)
 		return 8;
 	case 123: case 124: case 125:
 		return 16;
+	case 186: case 204:          /* ASTC 4x4 (sRGB, LDR): bytes of a 4x4 block */
+		return 16;
 	default:
 		return 0;
 	}
@@ -1218,6 +1232,13 @@ static struct lapis_gpu_tex *
 tex_of(hakios_metal_texture *t)
 {
 	return t->t;
+}
+
+/* a format's block: 4 x 4 for ASTC 4x4, else one pixel */
+static unsigned
+format_block_side(unsigned f)
+{
+	return f == 186 || f == 204 ? 4 : 1;
 }
 
 static hakios_metal_texture *
@@ -1233,6 +1254,10 @@ texture_unref(hakios_metal_texture *t)
 {
 	if (t && __atomic_sub_fetch(&t->refs, 1, __ATOMIC_ACQ_REL) == 0) {
 		lapis_gpu_tex_free(t->device->gpu, t->t);
+		if (t->backing)
+			buffer_unref(t->backing);
+		if (t->backing_surface)
+			CFRelease(t->backing_surface);
 		__atomic_sub_fetch(&t->device->allocated, t->bytes, __ATOMIC_RELAXED);
 		free(t);
 	}
@@ -1306,10 +1331,143 @@ hakios_metal_texture_new(hakios_metal_device *device, unsigned type, unsigned pi
 }
 
 EXPORT void hakios_metal_texture_free(hakios_metal_texture *t) { texture_unref(t); }
+
+extern struct lapis_gpu_tex *lapis_gpu_tex_new4(struct lapis_gpu *gpu, unsigned width, unsigned height, unsigned depth,
+    unsigned format, unsigned levels, unsigned mtl_type);
+extern int lapis_gpu_tex_write3(struct lapis_gpu *gpu, struct lapis_gpu_tex *tex, unsigned level, unsigned x, unsigned y,
+    unsigned z, unsigned w, unsigned h, unsigned d, const void *src, size_t stride, size_t image_stride);
+
+/* a 2D array (3), cube (5) or 3D (7) texture of DEPTH layers / slices (a cube's are its six faces) and LEVELS levels */
+static hakios_metal_texture *
+texture_layered(hakios_metal_device *device, unsigned type, unsigned pixel_format, unsigned width, unsigned height,
+    unsigned depth, unsigned levels, unsigned usage)
+{
+	if (!device) {
+		fail("no device");
+		return NULL;
+	}
+	if (type != 3 && type != 5 && type != 7) {
+		fail("texture type %u with layers: 2D array (3), cube (5) and 3D (7) are served on the Mali so far", type);
+		return NULL;
+	}
+	unsigned bpp = format_bpp(pixel_format);
+	if (!bpp || format_block_side(pixel_format) != 1) {
+		fail("pixel format %u in a layered texture is not served on the Mali", pixel_format);
+		return NULL;
+	}
+	if (type == 5)
+		depth = 6;
+	struct lapis_gpu_tex *lt = lapis_gpu_tex_new4(device->gpu, width, height, depth, pixel_format, levels ? levels : 1, type);
+	if (!lt) {
+		fail("panfrost made no %ux%ux%u texture of type %u, format %u", width, height, depth, type, pixel_format);
+		return NULL;
+	}
+	hakios_metal_texture *t = calloc(1, sizeof(*t));
+	t->refs = 1;
+	t->device = device;
+	t->t = lt;
+	t->type = type;
+	t->format = pixel_format;
+	t->width = width;
+	t->height = height;
+	t->depth = depth;
+	t->levels = levels ? levels : 1;
+	t->usage = usage;
+	t->bpp = bpp;
+	t->bytes = plan(bpp, width, height, t->levels) * depth;
+	__atomic_add_fetch(&device->allocated, t->bytes, __ATOMIC_RELAXED);
+	return t;
+}
+
+EXPORT hakios_metal_texture *
+hakios_metal_texture_new_3d(hakios_metal_device *d, unsigned f, unsigned w, unsigned h, unsigned depth, unsigned u)
+{
+	return texture_layered(d, 7, f, w, h, depth, 1, u);
+}
+
+EXPORT hakios_metal_texture *
+hakios_metal_texture_new_array(hakios_metal_device *d, unsigned f, unsigned w, unsigned h, unsigned layers, unsigned u)
+{
+	return texture_layered(d, 3, f, w, h, layers, 1, u);
+}
+
+EXPORT hakios_metal_texture *
+hakios_metal_texture_new_layers(hakios_metal_device *d, unsigned type, unsigned f, unsigned w, unsigned h, unsigned layers,
+    unsigned u)
+{
+	return texture_layered(d, type, f, w, h, layers, 1, u);
+}
+
+EXPORT hakios_metal_texture *
+hakios_metal_texture_new_cube(hakios_metal_device *d, unsigned f, unsigned size, unsigned u)
+{
+	return texture_layered(d, 5, f, size, size, 6, 1, u);
+}
+
+EXPORT hakios_metal_texture *
+hakios_metal_texture_new_layered(hakios_metal_device *d, unsigned type, unsigned f, unsigned w, unsigned h, unsigned layers,
+    unsigned levels, unsigned u)
+{
+	return texture_layered(d, type, f, w, h, layers, levels, u);
+}
+
+/* a texture with backing memory brought up to date with it (at a draw that binds it) */
+static void
+texture_refresh(hakios_metal_texture *t)
+{
+	if (!t)
+		return;
+	if (t->backing) {
+		(void)lapis_gpu_tex_write(t->device->gpu, t->t, 0, 0, t->width, t->height,
+		    (const uint8_t *)t->backing->map + t->backing_offset, (size_t)t->backing_row);
+	} else if (t->backing_surface) {
+		uint32_t seed = IOSurfaceGetSeed(t->backing_surface);
+		if (seed == t->backing_seed)
+			return;
+		if (IOSurfaceLock(t->backing_surface, kIOSurfaceLockReadOnly, NULL) == 0) {
+			const void *base = IOSurfaceGetBaseAddress(t->backing_surface);
+			if (base)
+				(void)lapis_gpu_tex_write(t->device->gpu, t->t, 0, 0, t->width, t->height, base,
+				    IOSurfaceGetBytesPerRow(t->backing_surface));
+			IOSurfaceUnlock(t->backing_surface, kIOSurfaceLockReadOnly, NULL);
+			t->backing_seed = seed;
+		}
+	}
+}
+
+/* -[MTLBuffer newTextureWithDescriptor:offset:bytesPerRow:]: a texture of its own filled from the buffer's bytes */
+EXPORT hakios_metal_texture *
+hakios_metal_texture_new_buffer(hakios_metal_buffer *buffer, unsigned type, unsigned pixel_format, unsigned width,
+    unsigned height, unsigned usage, uint64_t offset, uint64_t bytes_per_row)
+{
+	if (!buffer) {
+		fail("a texture over no buffer");
+		return NULL;
+	}
+	unsigned bpp = format_bpp(pixel_format);
+	if (!bpp || format_block_side(pixel_format) != 1 || (type != 2 && type != 0)) {
+		fail("a texture over a buffer of type %u, format %u is not served on the Mali", type, pixel_format);
+		return NULL;
+	}
+	if (!width || !height || bytes_per_row < (uint64_t)width * bpp || offset > buffer->length ||
+	    (uint64_t)(height - 1) * bytes_per_row + (uint64_t)width * bpp > buffer->length - offset) {
+		fail("a %ux%u texture of %u-byte pixels, rows of %llu from %llu, does not fit a %llu-byte buffer", width, height,
+		    bpp, (unsigned long long)bytes_per_row, (unsigned long long)offset, (unsigned long long)buffer->length);
+		return NULL;
+	}
+	hakios_metal_texture *t = hakios_metal_texture_new_levels(buffer->device, type, pixel_format, width, height, 1, usage);
+	if (!t)
+		return NULL;
+	t->backing = buffer_ref(buffer);
+	t->backing_offset = offset;
+	t->backing_row = bytes_per_row;
+	texture_refresh(t);
+	return t;
+}
 EXPORT unsigned hakios_metal_texture_origin(hakios_metal_texture *t) { return t && t->surface ? 1 : 0; }
 EXPORT unsigned hakios_metal_texture_levels(hakios_metal_texture *t) { return t ? t->levels : 0; }
 EXPORT unsigned hakios_metal_texture_samples(hakios_metal_texture *t) { (void)t; return 1; }
-EXPORT unsigned hakios_metal_texture_depth(hakios_metal_texture *t) { (void)t; return 1; }
+EXPORT unsigned hakios_metal_texture_depth(hakios_metal_texture *t) { return t && t->depth ? t->depth : 1; }
 EXPORT unsigned hakios_metal_texture_width(hakios_metal_texture *t) { return t ? t->width : 0; }
 EXPORT unsigned hakios_metal_texture_height(hakios_metal_texture *t) { return t ? t->height : 0; }
 EXPORT unsigned hakios_metal_texture_format(hakios_metal_texture *t) { return t ? t->format : 0; }
@@ -1334,9 +1492,9 @@ hakios_metal_format_block(unsigned pixel_format, unsigned *block_w, unsigned *bl
 		return 0;
 	}
 	if (block_w)
-		*block_w = 1;
+		*block_w = format_block_side(pixel_format);
 	if (block_h)
-		*block_h = 1;
+		*block_h = format_block_side(pixel_format);
 	if (bytes)
 		*bytes = bpp;
 	return 1;
@@ -1372,7 +1530,8 @@ region_ok(hakios_metal_texture *t, unsigned level, unsigned x, unsigned y, unsig
 		fail("region %u,%u %ux%u outside the %ux%u texture", x, y, w, h, t->width, t->height);
 		return 0;
 	}
-	if (bytes_per_row < (uint64_t)w * t->bpp) {
+	unsigned side = format_block_side(t->format);
+	if (bytes_per_row < (uint64_t)((w + side - 1) / side) * t->bpp) {
 		fail("%llu bytes a row for %u pixels of %u bytes", (unsigned long long)bytes_per_row, w, t->bpp);
 		return 0;
 	}
@@ -1423,9 +1582,16 @@ EXPORT int
 hakios_metal_texture_replace_3d(hakios_metal_texture *t, unsigned level, unsigned x, unsigned y, unsigned z, unsigned w,
     unsigned h, unsigned d, const void *bytes, uint64_t bytes_per_row, uint64_t bytes_per_image)
 {
-	(void)bytes_per_image;
+	if (t && t->depth > 1) {
+		if (z + d > t->depth || !w || !h || level >= t->levels) {
+			fail("slices %u..%u of a texture of %u", z, z + d - 1, t->depth);
+			return -1;
+		}
+		return lapis_gpu_tex_write3(t->device->gpu, t->t, level, x, y, z, w, h, d, bytes, (size_t)bytes_per_row,
+		    (size_t)bytes_per_image) == 0 ? 0 : -1;
+	}
 	if (z != 0 || d != 1) {
-		fail("slices %u..%u: one slice is served on the Mali so far", z, z + d - 1);
+		fail("slices %u..%u of a texture of one", z, z + d - 1);
 		return -1;
 	}
 	return hakios_metal_texture_replace_level(t, level, x, y, w, h, bytes, bytes_per_row);
@@ -1472,26 +1638,11 @@ EXPORT hakios_metal_texture *hakios_metal_texture_new_multisample(hakios_metal_d
 EXPORT hakios_metal_texture *hakios_metal_texture_new_iosurface2(hakios_metal_device *d, unsigned id, unsigned p, unsigned f,
     unsigned w, unsigned h, unsigned u, uint64_t co, unsigned crb)
 { (void)d; (void)id; (void)p; (void)f; (void)w; (void)h; (void)u; (void)co; (void)crb; NOT_SERVED("a two-plane IOSurface texture"); return NULL; }
-EXPORT hakios_metal_texture *hakios_metal_texture_new_buffer(hakios_metal_buffer *b, unsigned t, unsigned f, unsigned w,
-    unsigned h, unsigned u, uint64_t o, uint64_t bpr)
-{ (void)b; (void)t; (void)f; (void)w; (void)h; (void)u; (void)o; (void)bpr; NOT_SERVED("a texture over a buffer"); return NULL; }
 EXPORT hakios_metal_texture *hakios_metal_texture_new_swizzled(hakios_metal_texture *t, unsigned r, unsigned g, unsigned b, unsigned a)
 { (void)t; (void)r; (void)g; (void)b; (void)a; NOT_SERVED("a swizzled texture"); return NULL; }
 EXPORT hakios_metal_texture *hakios_metal_texture_new_view(hakios_metal_texture *t, unsigned f, unsigned ty, unsigned bl,
     unsigned l, unsigned bs, unsigned s)
 { (void)t; (void)f; (void)ty; (void)bl; (void)l; (void)bs; (void)s; NOT_SERVED("a texture view"); return NULL; }
-EXPORT hakios_metal_texture *hakios_metal_texture_new_3d(hakios_metal_device *d, unsigned f, unsigned w, unsigned h, unsigned dp, unsigned u)
-{ (void)d; (void)f; (void)w; (void)h; (void)dp; (void)u; NOT_SERVED("a 3D texture"); return NULL; }
-EXPORT hakios_metal_texture *hakios_metal_texture_new_array(hakios_metal_device *d, unsigned f, unsigned w, unsigned h, unsigned l, unsigned u)
-{ (void)d; (void)f; (void)w; (void)h; (void)l; (void)u; NOT_SERVED("a texture array"); return NULL; }
-EXPORT hakios_metal_texture *hakios_metal_texture_new_layers(hakios_metal_device *d, unsigned t, unsigned f, unsigned w, unsigned h,
-    unsigned l, unsigned u)
-{ (void)d; (void)t; (void)f; (void)w; (void)h; (void)l; (void)u; NOT_SERVED("a layered texture"); return NULL; }
-EXPORT hakios_metal_texture *hakios_metal_texture_new_cube(hakios_metal_device *d, unsigned f, unsigned s, unsigned u)
-{ (void)d; (void)f; (void)s; (void)u; NOT_SERVED("a cube texture"); return NULL; }
-EXPORT hakios_metal_texture *hakios_metal_texture_new_layered(hakios_metal_device *d, unsigned t, unsigned f, unsigned w, unsigned h,
-    unsigned l, unsigned lv, unsigned u)
-{ (void)d; (void)t; (void)f; (void)w; (void)h; (void)l; (void)lv; (void)u; NOT_SERVED("a layered mipmapped texture"); return NULL; }
 
 /* -newTextureWithDescriptor:iosurface:plane: (step 3): the GPU draws into and samples the surface's own pixels */
 extern struct lapis_gpu_tex *lapis_gpu_tex_from_surface(struct lapis_gpu *gpu, uint32_t surface_id, unsigned format,
@@ -1519,6 +1670,23 @@ hakios_metal_texture_new_iosurface(hakios_metal_device *device, unsigned surface
 	struct lapis_gpu_tex *lt = lapis_gpu_tex_from_surface(device->gpu, surface_id, pixel_format, width, height, info, why,
 	    sizeof(why));
 	if (!lt) {
+		/* rows the GPU will not take as they are: a texture of its own, filled from the surface when it changes */
+		IOSurfaceRef sref = IOSurfaceLookup(surface_id);
+		if (sref) {
+			unsigned sw = (unsigned)IOSurfaceGetWidth(sref), sh = (unsigned)IOSurfaceGetHeight(sref);
+			hakios_metal_texture *c = hakios_metal_texture_new_levels(device, 2, pixel_format, width ? width : sw,
+			    height ? height : sh, 1, usage);
+			if (c && c->width <= sw && c->height <= sh &&
+			    IOSurfaceGetBytesPerRow(sref) >= (size_t)c->width * c->bpp) {
+				c->backing_surface = sref;
+				c->backing_seed = IOSurfaceGetSeed(sref) - 1;
+				c->surface = surface_id;
+				texture_refresh(c);
+				return c;
+			}
+			hakios_metal_texture_free(c);
+			CFRelease(sref);
+		}
 		fail("%s", why[0] ? why : "no texture over the surface");
 		return NULL;
 	}
@@ -2118,6 +2286,7 @@ hakios_metal_cb_blit(hakios_metal_cb *cb, hakios_metal_texture *from, unsigned f
 	if (!sw || !sh || sx > fw || sw > fw - sx || sy > fh || sh > fh - sy || dx > tw || dw > tw - dx || dy > th ||
 	    dh > th - dy)
 		return refuse(cb, "a blit outside a texture");
+	texture_refresh(from);
 	struct op *o = op_add(cb, OP_BLIT);
 	o->ta = texture_ref(from);
 	o->tb = texture_ref(to);
@@ -2229,12 +2398,14 @@ record_draw(hakios_metal_cb *cb, hakios_metal_program *program, const struct hak
 	}
 	for (unsigned i = 0; i < 31; i++) {
 		if (cb->vtex[i]) {
+			texture_refresh(cb->vtex[i]);
 			d->texs[i] = texture_ref(cb->vtex[i]);
 			a->vtex[i] = cb->vtex[i]->t;
 		}
 	}
 	for (unsigned i = 0; i < fs_texture_count; i++) {
 		if (fs_textures[i]) {
+			texture_refresh(fs_textures[i]);
 			d->texs[31 + i] = texture_ref(fs_textures[i]);
 			a->ftex[i] = fs_textures[i]->t;
 		}

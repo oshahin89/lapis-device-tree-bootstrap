@@ -286,3 +286,12 @@ LapisMetal.m has the hard ones); G4's IOSurface and anything HakiosMetalCA.m ass
   every 64th time).
 - g4l on the phone: black again; the log is 32 000 lines of lapis-drm's call statistics -- one process (2 surfaces, 92 buffers: the first frame) in a wait loop, 62 million 0x7d calls of 3 us; whatever began it was overwritten. The one GPU-side change from g4k: the screen as RGBA16F with real writes, never tried before (g4c/g4d wrote nothing) -- blending into an FP16 attachment beside two others is the suspect. g4m: 552/553 as RGBA16 UNORM (as g4k, which drew) holding plain 0..1 colours, no encoding; the display reads each channel's top byte; lapis-drm's statistics only for the first 20 000 calls, then every million. Kept from g4l: no cleaning of write-combined mappings, surfaces synced before submissions only, the kernel's seed check.
 - g4m on the phone: black; the kernel says `CSG1 CS0 ... fatal 0x49` (panthor's CS_INSTR_INVALID) on the first frame, then every wait returns at once. The mappings are cacheable on this port whatever LapisGPU asks (lgNewMemory: write-combined panicked here, v44): without lapis-drm's dc civac the GPU read command streams still in the CPU's caches -- g4l's hang and g4m's fatal. g4n: every mapping cleaned and invalidated again at every sync (as g4k); kept: imported surfaces synced before submissions only, the kernel's seed check, the screen as plain unorm16.
+- **2026-12-01, g4n on the phone: the HOME SCREEN drawn by the Mali, touch works** -- the lock screen first did not
+  take a swipe, backboardd crashed, came back, then touch unlocked into the home screen; it keeps crashing when
+  something is opened (backboardd 36 -> 382 -> 433 -> 475 -> 508). Each death follows a texture the core refused and
+  the plug-in handed CoreAnimation as nil: a texture over a buffer (23x23 RG8, 47x43 A8...), pixel format 204 (ASTC 4x4,
+  1242x2688: the wallpaper), 3D textures (1x1 BGRA8: colour lookup tables).
+- g4o: liblapis_gallium makes 2D array / cube / 3D textures (lapis_gpu_tex_new4, lapis_gpu_tex_write3 per slice) and
+  ASTC 4x4 (204, sRGB 186); the core serves them, and a texture over memory the GPU cannot take as it is -- a buffer's
+  bytes, or an IOSurface panfrost will not import (rows not 64-aligned) -- is a texture of its own filled from that
+  memory when a draw or blit binds it (a surface only when its seed moved).

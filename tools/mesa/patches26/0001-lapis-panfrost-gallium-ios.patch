@@ -108,7 +108,7 @@ diff -ruN a/src/gallium/meson.build b/src/gallium/meson.build
 diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis/lapis_target.c
 --- a/src/gallium/targets/lapis/lapis_target.c
 +++ b/src/gallium/targets/lapis/lapis_target.c
-@@ -0,0 +1,2059 @@
+@@ -0,0 +1,2125 @@
 +/*
 + * Copyright 2026 the lapis port authors
 + * SPDX-License-Identifier: MIT
@@ -1036,6 +1036,9 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +      *bpp = 8; return PIPE_FORMAT_R16G16B16A16_UNORM;
 +   case 550: case 554: case 555:
 +      *bpp = 8; return PIPE_FORMAT_R16G16B16A16_FLOAT;
++   /* ASTC 4x4 (LDR 204, its sRGB 186): 16 bytes a 4x4 block -- bpp here is the block's (G4: the wallpaper) */
++   case 204: *bpp = 16; return PIPE_FORMAT_ASTC_4x4;
++   case 186: *bpp = 16; return PIPE_FORMAT_ASTC_4x4_SRGB;
 +   default: return PIPE_FORMAT_NONE;
 +   }
 +}
@@ -1198,6 +1201,69 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +   t->bpp = bpp;
 +   t->mtl_format = format;
 +   return t;
++}
++
++/*
++ * A texture of MTLTextureType TYPE: 2D (2), 2D array (3, DEPTH layers), cube (5, six faces), 3D (7, DEPTH slices), with
++ * LEVELS levels; the others as lapis_gpu_tex_new3 makes them (G4: CoreAnimation's colour lookup tables are 3D).
++ */
++PUBLIC struct lapis_gpu_tex *lapis_gpu_tex_new4(struct lapis_gpu *gpu, unsigned width, unsigned height, unsigned depth,
++                                                unsigned format, unsigned levels, unsigned mtl_type);
++/* rows of slices Z .. Z + D - 1 of LEVEL from SRC (STRIDE bytes a row, IMAGE_STRIDE a slice); for a compressed format a
++ * row is a row of blocks */
++PUBLIC int lapis_gpu_tex_write3(struct lapis_gpu *gpu, struct lapis_gpu_tex *tex, unsigned level, unsigned x, unsigned y,
++                                unsigned z, unsigned w, unsigned h, unsigned d, const void *src, size_t stride,
++                                size_t image_stride);
++
++PUBLIC struct lapis_gpu_tex *
++lapis_gpu_tex_new4(struct lapis_gpu *gpu, unsigned width, unsigned height, unsigned depth, unsigned format,
++                   unsigned levels, unsigned mtl_type)
++{
++   if (mtl_type != 3 && mtl_type != 5 && mtl_type != 7)
++      return lapis_gpu_tex_new3(gpu, width, height, format, levels, mtl_type);
++   unsigned bpp;
++   enum pipe_format pf = mtl_format(format, &bpp);
++   if (!gpu || pf == PIPE_FORMAT_NONE || !width || !height || !depth || width > 16384 || height > 16384 || depth > 2048)
++      return NULL;
++   struct pipe_resource templ = {
++      .target = mtl_type == 7 ? PIPE_TEXTURE_3D : mtl_type == 5 ? PIPE_TEXTURE_CUBE : PIPE_TEXTURE_2D_ARRAY,
++      .format = pf,
++      .width0 = width,
++      .height0 = (uint16_t)height,
++      .depth0 = (uint16_t)(mtl_type == 7 ? depth : 1),
++      .array_size = (uint16_t)(mtl_type == 7 ? 1 : mtl_type == 5 ? 6 : depth),
++      .last_level = (uint8_t)(levels > 1 ? levels - 1 : 0),
++      .bind = PIPE_BIND_SAMPLER_VIEW,
++      .usage = PIPE_USAGE_DEFAULT,
++   };
++   struct lapis_gpu_tex *t = calloc(1, sizeof(*t));
++   pthread_mutex_lock(&gpu->lock);
++   t->res = gpu->screen->resource_create(gpu->screen, &templ);
++   pthread_mutex_unlock(&gpu->lock);
++   if (!t->res) {
++      free(t);
++      return NULL;
++   }
++   t->width = width;
++   t->height = height;
++   t->bpp = bpp;
++   t->mtl_format = format;
++   return t;
++}
++
++PUBLIC int
++lapis_gpu_tex_write3(struct lapis_gpu *gpu, struct lapis_gpu_tex *tex, unsigned level, unsigned x, unsigned y, unsigned z,
++                     unsigned w, unsigned h, unsigned d, const void *src, size_t stride, size_t image_stride)
++{
++   if (!tex || !w || !h || !d || level > tex->res->last_level)
++      return -1;
++   struct pipe_box box;
++   u_box_3d((int)x, (int)y, (int)z, (int)w, (int)h, (int)d, &box);
++   pthread_mutex_lock(&gpu->lock);
++   gpu->ctx->texture_subdata(gpu->ctx, tex->res, level, PIPE_MAP_WRITE, &box, src, (unsigned)stride,
++                             (uintptr_t)image_stride);
++   pthread_mutex_unlock(&gpu->lock);
++   return 0;
 +}
 +
 +/* the levels below level 0 made from it (blitCommandEncoder generateMipmapsForTexture:) */
