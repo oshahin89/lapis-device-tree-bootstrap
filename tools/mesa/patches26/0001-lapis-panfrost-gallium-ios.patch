@@ -108,7 +108,7 @@ diff -ruN a/src/gallium/meson.build b/src/gallium/meson.build
 diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis/lapis_target.c
 --- a/src/gallium/targets/lapis/lapis_target.c
 +++ b/src/gallium/targets/lapis/lapis_target.c
-@@ -0,0 +1,2056 @@
+@@ -0,0 +1,2059 @@
 +/*
 + * Copyright 2026 the lapis port authors
 + * SPDX-License-Identifier: MIT
@@ -1028,10 +1028,13 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +    * 552 BGRA10_XR, 553 its sRGB, 554 BGR10_XR, 555 its sRGB): stored as
 +    * half floats, which hold their range exactly for rendering and sampling;
 +    * CPU copies of them are not in Apple's packing */
-+   /* the extended-range formats as half floats, R G B A: exact to draw, blend and sample. The window server's screen
-+    * surfaces in BGRA10_XR (552) hold that, and the display, which converts them, reads it so (apply.py 17); g4e..g4k
-+    * wrote Apple's own ten-bit packing instead, which broke every effect that reads the screen back (g4k: odd colours) */
-+   case 550: case 552: case 553: case 554: case 555:
++   /* BGRA10_XR (552/553) as 16-bit unorm, R G B A, holding plain 0..1 colours (the extended range above 1 is lost): the
++    * window server's screen surfaces are in it and the display, which converts them, reads that (apply.py 17). Not
++    * Apple's ten-bit packing (g4e..g4k: every effect reading the screen back shifted the colours) and not half floats
++    * (g4l: the first frame never finished -- blending into an FP16 attachment beside two others) */
++   case 552: case 553:
++      *bpp = 8; return PIPE_FORMAT_R16G16B16A16_UNORM;
++   case 550: case 554: case 555:
 +      *bpp = 8; return PIPE_FORMAT_R16G16B16A16_FLOAT;
 +   default: return PIPE_FORMAT_NONE;
 +   }

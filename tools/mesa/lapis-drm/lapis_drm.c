@@ -119,7 +119,9 @@ call(unsigned number, void *data, size_t size)
 	if (number < 256 && number != 0x7f) {
 		__atomic_add_fetch(&call_stats[number].calls, 1, __ATOMIC_RELAXED);
 		__atomic_add_fetch(&call_stats[number].ns, now_ns() - t0, __ATOMIC_RELAXED);
-		if (__atomic_add_fetch(&call_total, 1, __ATOMIC_RELAXED) % 500 == 0) {
+		/* (the first 20 000, then every million: g4l's wait loop said it 30 000 times and nothing else was left in the log) */
+		uint64_t total = __atomic_add_fetch(&call_total, 1, __ATOMIC_RELAXED);
+		if ((total % 500 == 0 && total <= 20000) || total % 1000000 == 0) {
 			call_stats_say();
 		}
 	}
