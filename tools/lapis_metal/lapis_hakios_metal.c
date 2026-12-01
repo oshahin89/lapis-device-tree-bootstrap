@@ -1059,6 +1059,26 @@ hakios_metal_cb_commit(hakios_metal_cb *cb, void (*callback)(hakios_metal_cb *cb
 	pthread_mutex_lock(&cb->lock);
 	cb->status = HAKIOS_METAL_SCHEDULED;
 	pthread_mutex_unlock(&cb->lock);
+	{	/* what the GPU is given, every 300 command buffers (G4: what the window server's frames hold) */
+		static unsigned long long commits, kinds[7], failed, skipped;
+		static pthread_mutex_t say_lock = PTHREAD_MUTEX_INITIALIZER;
+		pthread_mutex_lock(&say_lock);
+		commits++;
+		failed += cb->failed;
+		skipped += cb->skipped;
+		for (unsigned i = 0; i < cb->num_ops; i++)
+			kinds[cb->ops[i].kind]++;
+		if (commits % 300 == 0) {
+			char line[300];
+			int n = snprintf(line, sizeof(line), "lapis-metal[%s %d]: %llu command buffers: %llu copies, %llu fills, %llu "
+			    "dispatches, %llu draws, %llu clears, %llu blits, %llu mipmaps; %llu ended in error (%s), %llu pieces left out\n",
+			    getprogname(), getpid(), commits, kinds[OP_COPY], kinds[OP_FILL], kinds[OP_DISPATCH], kinds[OP_DRAW],
+			    kinds[OP_CLEAR], kinds[OP_BLIT], kinds[OP_MIPMAPS], failed, cb->failed ? cb->error : "", skipped);
+			if (n > 0)
+				(void)!write(2, line, (size_t)(n < (int)sizeof(line) ? n : (int)sizeof(line) - 1));
+		}
+		pthread_mutex_unlock(&say_lock);
+	}
 	cb->next = NULL;
 	if (q->tail)
 		q->tail->next = cb;
@@ -2244,6 +2264,25 @@ record_draw(hakios_metal_cb *cb, hakios_metal_program *program, const struct hak
 		a->base_vertex = base_vertex;
 	}
 	op_add(cb, OP_DRAW)->draw = d;
+	{	/* the first draws into an XR target (the window server's screen), said (G4) */
+		static unsigned said;
+		if ((pass->color0->format == 552 || pass->color0->format == 553) && said < 24) {
+			said++;
+			char line[400];
+			int n = snprintf(line, sizeof(line), "lapis-metal[%s %d]: draw %u into XR %ux%u: prim %u, %u vertices x %u, load %u, "
+			    "viewport %s%.0f,%.0f %.0fx%.0f, scissor %s%u,%u %ux%u, writes %#x, blend %u (src %u dst %u), %u vs %u fs buffers, "
+			    "%u fs textures, more %s%s%s\n", getprogname(), getpid(), said, pass->color0->width, pass->color0->height,
+			    primitive, count, instance_count, pass->load_action, viewport ? "" : "(none) ",
+			    viewport ? viewport->x : 0, viewport ? viewport->y : 0, viewport ? viewport->width : 0,
+			    viewport ? viewport->height : 0, scissor ? "" : "(none) ", scissor ? scissor->x : 0, scissor ? scissor->y : 0,
+			    scissor ? scissor->width : 0, scissor ? scissor->height : 0, hakios_metal_program_color_writes(program),
+			    program->desc.rt[0].blend_enabled, program->desc.rt[0].src_rgb, program->desc.rt[0].dst_rgb, vs_count, fs_count,
+			    fs_texture_count, pass->more[0].texture ? "1" : "", pass->more[1].texture ? "2" : "",
+			    pass->more[2].texture ? "3" : "");
+			if (n > 0)
+				(void)!write(2, line, (size_t)(n < (int)sizeof(line) ? n : (int)sizeof(line) - 1));
+		}
+	}
 	return 0;
 }
 
