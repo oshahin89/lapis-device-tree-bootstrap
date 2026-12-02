@@ -2,7 +2,7 @@
 # Build the lapis XNU boot shim (default) or the register-dump probe as a raw
 # arm64 Image (no payload).
 #   tools/lapis_shim/build.sh OUTDIR dual [PROBE]   (PROBE: tvib, tdsi: behind Volume down)
-#   tools/lapis_shim/build.sh OUTDIR [shim|dual|regdump|pstest|tchip|tufs|tnvt|tspi|tkeys|tpmic|tgauge|tchg|tvib|tdsi|tbl|tamp|taud|ttone|tcpu|tgpu|tcsf]
+#   tools/lapis_shim/build.sh OUTDIR [shim|dual|regdump|pstest|tchip|tufs|tnvt|tspi|tkeys|tpmic|tgauge|tchg|tvib|tdsi|tbl|tamp|taud|ttone|tcpu|tgpu|tcsf|tusb]
 # Pack the shim with a SWEETXNU payload into a boot_b copy with
 #   tools/lapis_boot_pack.py STOCK OUT.img --image OUTDIR/Image --append PAYLOAD
 # and the probe with
@@ -33,6 +33,7 @@ case "$WHAT" in
 	tcpu)    MAIN=tcpu.c; EXTRA="" ;;
 	tgpu)    MAIN=tgpu.c; EXTRA="" ;;
 	tcsf)    MAIN=tcsf.c; EXTRA="" ;;
+	tusb)    MAIN=tusb.c; EXTRA="" ;;
 	tufs)    MAIN=tufs.c; EXTRA="reboot.c ufsinit.c" ;;
 	pstest)  MAIN=pstest.c; EXTRA="pstore.c reboot.c" ;;
 	*) echo "unknown target $WHAT" >&2; exit 2 ;;

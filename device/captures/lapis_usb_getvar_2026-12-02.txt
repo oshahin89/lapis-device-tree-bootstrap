@@ -1,0 +1,94 @@
+LAPIS USB getvar probe, 2026-12-02
+==================================
+
+Read-only fastboot-style exchange at LK handoff, after the MTU3 device
+power test. The shim advertises interface class/subclass/protocol
+ff/42/03 and answers one command on bulk EP1 OUT/IN. Host helper:
+tools/lapis_usb_echo.py --port 1-4 --getvar-product (run as root; the
+private 1209:0001 interface has no udev uaccess rule).
+
+Phone pstore (full):
+LAPIS USB LK handoff preflight
+LAPIS USB USB2 read-only fastboot getvar probe
+LAPIS USB SSUSB_PWR_CON=C200000D  PERISYS_PROT_STA1= 00000000
+LAPIS USB CLK_CFG_8=03020101  PERAO1_STA= 00000000
+LAPIS USB power_ack=00000003  protected= 00000000
+LAPIS USB sys_sel=00000001  host_sel= 00000001
+LAPIS USB sys_pdn=00000000  host_pdn= 00000000
+LAPIS USB frmcnt_pdn=00000000  sram_pdn_ack= 00000000
+LAPIS USB UNIVPLL_CON0=FF077A00  UNIVPLL_CON1= 00180000
+LAPIS USB reading IPPC
+LAPIS USB IPPC HW_ID=20180724  HW_SUB_ID= 10080000
+LAPIS USB IP_PW_STS1=00000000  IP_PW_STS2= 00000000
+LAPIS USB DEV_PWR_CTRL=00000001  U2_PORT_CTRL= 0000004F
+LAPIS USB IP_RESET=10411021  DEV_RESET= 00000000
+LAPIS USB HOST_PWR_CTRL=00000001  REF_CK_CTRL= 0000001F
+LAPIS USB OTG_STS=00000000  DEV_CAP= 00000100
+LAPIS USB released IP_RESET 0000000010411020
+LAPIS USB starting temporary device power test
+LAPIS USB active DEV_PWR_CTRL=00000000  U2_PORT_CTRL= 00000048
+LAPIS USB test IP_PW_STS1=01003D0F  IP_PW_STS2= 00000001
+LAPIS USB reading MAC capabilities
+LAPIS USB TX endpoints=00000008  RX endpoints= 00000008
+LAPIS USB EP0 initial OTG_STS 0000000016401640
+LAPIS USB EP0 waiting for host, up to 12 seconds
+LAPIS USB getvar product accepted
+LAPIS USB bulk RX bytes=0000000E  TX bytes= 00000009
+LAPIS USB bulk QMU events=00020002  active= 00000000
+LAPIS USB bulk RX errors=00000000  TX errors= 00000000
+LAPIS USB EP0 bus reset00000040   00000003
+LAPIS USB EP0 setup01000680   00400000
+LAPIS USB EP0 tx queued00900040   00000012
+LAPIS USB EP0 tx event00100040   00000001
+LAPIS USB EP0 tx completed00100040   00080040
+LAPIS USB EP0 status completed00000040   00000000
+LAPIS USB EP0 bus reset00000040   00000003
+LAPIS USB EP0 setup000A0500   00000000
+LAPIS USB EP0 status queued00080040   0000000A
+LAPIS USB EP0 status completed00000040   00000000
+LAPIS USB EP0 setup01000680   00120000
+LAPIS USB EP0 tx queued00900040   00000012
+LAPIS USB EP0 tx event00100040   00000001
+LAPIS USB EP0 tx completed00100040   00080040
+LAPIS USB EP0 status completed00000040   00000000
+LAPIS USB EP0 setup02000680   00090000
+LAPIS USB EP0 tx queued00900040   00000009
+LAPIS USB EP0 tx event00100040   00000001
+LAPIS USB EP0 tx completed00100040   00080040
+LAPIS USB EP0 status completed00000040   00000000
+LAPIS USB EP0 setup02000680   00200000
+LAPIS USB EP0 tx queued00900040   00000020
+LAPIS USB EP0 tx event00900040   00000001
+LAPIS USB EP0 tx completed00100040   00080040
+LAPIS USB EP0 bus resets=00000002  setup packets= 00000006
+LAPIS USB EP0 configured=00000001  forced_vbus= 00000000
+LAPIS USB reset and device power state restored
+LAPIS USB preflight complete
+DUAL press Power = Android (log kept in pstore)
+
+Host helper:
+Waiting for the Lapis USB test device on 1-4
+Sending getvar:product
+USB getvar product verified on 1-4: lapis
+
+Restore:
+boot_a written and verified
+93887bd142c3e272eed9678a93b79ec348582c0f661c90abb80c3b1d68831e90  /dev/block/by-name/boot_a
+
+Earlier runs on the same day (kept for context)
+------------------------------------------------
+The first two runs used the bulk echo helper, which sent its 18-byte
+payload instead of getvar:product. The shim correctly answered
+FAILunsupported command:
+
+LAPIS USB unsupported command rejected
+LAPIS USB bulk RX bytes=00000012  TX bytes= 00000017
+
+The next run reached the probe but the helper could not open
+/dev/bus/usb/001/009 (the 1209:0001 interface has no uaccess ACL):
+
+Waiting for the Lapis USB test device on 1-4
+Sending getvar:product
+open test device: [Errno 13] Permission denied: '/dev/bus/usb/001/009'
+
+Running the same helper as root made the exchange complete.

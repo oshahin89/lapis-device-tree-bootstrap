@@ -438,3 +438,187 @@ Each phone flash still needs the user's OK, Android stays the default boot, and
 
 The GPU work (device/lapis_ios27_gpu_plan.md, g4a-g4zt) is paused by the user's call: the other drivers first, the GPU last. metal=1 reaches the lock and home screens on the Mali but transitions stall (memory-bound at 1.3 GHz, first-use compiles); the GPU plan's last section lists what to do when it is taken up again. k60: the g4zt kernel (the GPU clock fix, the diagnostics) with lapisgpu=0 and no metal=1 -- CoreAnimation's CPU renderer, as in g4zf/g4zm where the lock screen, pages and Control Center were smooth (Settings still restarts backboardd, as before the GPU work). The XR conversion and the diagnostics stay in the kernel; they act only with metal=1.
 - k61: lapis_cpufreq.c asks the big domain for LUT 0 (2600 MHz; k31-k60 LUT 6, 2000 MHz), and a thread steps it down by the battery's temperature (lapis_battery.c exports lapis_battery_temp_c100): from 40 C to LUT 6, from 44 C to LUT 10 (1600 MHz), back a degree lower (lapisbig_heat=0: none). It measures what cpu4 and cpu0 really run at (bound to each, a one-cycle loop timed) at the start and after each step: "LAPIS CPUFREQ: big: LUT ...; measured cpu4 ... MHz, cpu0 ... MHz".
+
+## 2026-12-01: Android baseline for the remaining drivers
+
+Run `tools/lapis_android_hw_baseline.sh [adb-serial]` on the host while Lapis
+is booted into Android and ADB Shell has root. One capture records bindings,
+USB device-tree resources, sensor definitions and the relevant Android HAL
+service names. The script reads metadata and does not change hardware state.
+[Capture on the test phone](captures/lapis_android_hw_baseline_2026-12-01.txt).
+
+| Subsystem | Observed on Android | First iOS verification target |
+|---|---|---|
+| USB | `mtu3` at `0x11201000`, xHCI child at `0x11200000`, XS-PHY at `0x11f40000`; device role configured at High-Speed | Resolve the clock, power-domain and PHY references, then enumerate a diagnostic device over the existing cable. Validate host mode separately. |
+| Wi-Fi | `wlan` bound at `0x18400000`, `wlan0` and `phy0`; ConnFEM and ConnSCP bound | Observe the Android firmware and power sequence, then verify firmware readiness and a scan before system integration. |
+| Bluetooth | `bt@18800000` and Android's Bluetooth HCI service | Identify the active host-to-controller transport and verify HCI command completion. The inventory alone does not establish that transport. |
+| GNSS | GPS driver at `0x18c00000`, `mt6685-gps` and Android's GNSS service | Identify the firmware transport and validate location output before Core Location integration. |
+| Modem | CCCI/CCIF bindings and CCMNI interfaces; Android Radio HAL | Establish modem readiness and identify the control and data interfaces before starting iOS telephony integration. |
+| Camera | MT6878 ISP, SENINF CSI ports, camera I²C devices and CCD RPMsg endpoints | Map one sensor to its CSI port and verify a single frame before adding the remaining cameras. |
+| Sensors | Android reports BMI260 acceleration and gyro, QMC6308 magnetometer and SIP1328 light. The visible IIO devices are ADCs. | Identify the sensor transport behind the Android HAL, then verify one timestamped accelerometer stream. The captured SCP endpoint is a candidate to investigate. |
+
+The live USB clock and power cells match `device/runtime_fdt.dtb`.
+`sys_ck` and `host_ck` reference TOPCKGEN at `0x10000000` (clock
+indices `0x1f` and `0x20`). `frmcnt_ck` references PERICFG_AO at
+`0x11036000` (index `0x12`). The SPM power-domain argument is `5`.
+The MTU3 node references `usb2-phy0@11f40000`, which uses a fixed 26 MHz
+reference and has USB2 calibration properties in the device tree. Resolve
+these dependencies before probing the MTU3 register windows after LK.
+
+The capture is an Android reference. Each subsystem still needs an iOS
+driver and its own hardware verification.
+
+### USB preflight at LK handoff
+
+`tools/lapis_shim/tusb.c` prints the SSUSB power and SRAM acknowledgements,
+PERISYS bus protection, the USB system and host clock selectors and gates,
+and the frame-counter clock gate. It only reads the always-on control
+blocks. The first phone run establishes which prerequisites LK leaves
+active before an MTU3 MAC or PHY access is attempted.
+
+Build it as the Volume Down option alongside the existing k61 payload:
+
+```sh
+LAPIS_NO_GPUFW=1 tools/lapis_dual_image.sh /path/to/k61/payload.bin /path/to/usb-preflight.img tusb
+```
+
+Choose **Vol− = test** at the dual-boot prompt. Take a picture if needed,
+then press Power at the prompt to chain directly into Android so the
+console survives. On Android, extract the lines beginning with
+`LAPIS USB` from `/sys/fs/pstore/console-ramoops-0`. QEMU verified the
+probe entry and pstore output using the hardware-free branch.
+
+On the phone, the preflight completed and Android kept its console in
+pstore. At LK handoff the SSUSB power acknowledgements were both set,
+PERISYS protection was clear, SRAM power-down acknowledgement was clear,
+and the system, host and frame-counter gates all reported enabled. The
+system and host selector values were both 1. These are handoff readings.
+The next probe can try reading MTU3 status while these conditions hold.
+[Phone log](captures/lapis_usb_preflight_2026-12-01.txt).
+
+The controller probe read IPPC hardware ID `0x20180724` and sub-ID
+`0x10080000`. The device domain and USB2 port were disabled at handoff.
+Temporarily enabling the two controls left both clock readiness registers at
+zero after 50 ms. The probe restored the original IPPC settings and Android
+booted. Android's regulator class reported the `mt6369_vusb` rail enabled
+at 3.0 V while Android owned the port; the rail was not measured at handoff.
+[IPPC capture](captures/lapis_usb_status_2026-12-01.txt) and
+[temporary power test](captures/lapis_usb_power_2026-12-01.txt).
+
+The next probe retains the k61 HakiOS payload and logs the reset controls,
+reference clock control and UNIVPLL registers. It reads the device and port
+controls back immediately after each temporary enable sequence. It skips
+the sequence if reset is held and checks restoration before chaining to
+Android. This separates a rejected control write from a clock timeout
+without adding PHY or regulator writes.
+
+The HakiOS reference at `62e09f8` puts its polled USB command channel in
+the loader, on top of the EFI USB device protocol. Lapis needs its own MTU3
+and PHY backend for that interface because the LK shim does not supply the
+EFI protocol. First verify controller readiness and endpoint-zero
+enumeration. USB services inside iOS are a separate milestone.
+
+After the OTA to HyperOS `OS4.0.11.0.XPPMIXM`, Slot A was active and the
+16 GiB `iosroot` still had its APFS container header. The k61 probe was
+repacked from the updated Android boot image. At LK handoff,
+`IP_RESET=0x10411021`: the global software reset was asserted and the
+separate device reset bit was clear. The probe skipped enabling the port.
+Android returned on Slot A and the original boot image was restored and
+verified. The next hardware experiment is a temporary release of the
+global reset with the host and device paths initially disabled.
+[Slot A phone log](captures/lapis_usb_clock_2026-12-02.txt).
+
+The temporary reset release worked on Slot A. Clearing bit 0 changed
+`IP_RESET` from `0x10411021` to `0x10411020`. With the host still powered
+down, the device and USB2 port enable bits latched. Status became
+`IP_PW_STS1=0x01003d0f` and `IP_PW_STS2=0x1`, meeting the readiness
+conditions, and the device MAC reported eight TX and eight RX endpoints.
+The test restored the original control registers before chaining to Android.
+This verifies register access and clock readiness. Host enumeration over
+endpoint zero is the next test. [Reset-release log](captures/lapis_usb_reset_2026-12-02.txt).
+
+The EP0 probe opens a bounded 12-second USB2 device session after the same
+verified reset release. It polls for a bus reset and USB SETUP packets,
+serves small device and configuration descriptors, and logs whether the
+host completed configuration. If natural VBUS detection produces no bus
+activity within four seconds, it tries the MAC's force-VBUS quirk from
+the board DT. It disconnects and restores the original IPPC state before
+returning to Android. This is a shim test of USB enumeration for the HakiOS
+loader path. The private test VID/PID `1209:0001` is shared and must not
+be used on a distributed device.
+
+The first EP0 phone test saw two bus resets and three eight-byte SETUP
+packets with natural VBUS detection. Linux detected a new high-speed USB
+device on the same port, then timed out on the 64-byte device-descriptor
+read (`-110`). It never registered the test VID/PID. The controller
+restored the IPPC controls and Android enumerated normally afterward.
+The next probe needs a bounded trace of setup words and EP0 TX/status
+transitions to distinguish a missing IN packet from an uncompleted status
+stage. [EP0 phone log](captures/lapis_usb_ep0_2026-12-02.txt).
+
+The transaction trace showed three `GET_DESCRIPTOR(Device)` requests for
+64 bytes and an 18-byte response queued each time. TX_READY already read
+clear while the FIFO still indicated data. The following probe enabled
+the EP0 event latch and waited for the completion event and FIFO drain
+before finishing the data stage.
+
+The event-based probe completed USB2 enumeration on Lapis. The host
+registered `1209:0001` as high-speed; the phone saw two bus resets, six
+SETUP packets and a completed `SET_CONFIGURATION`. Natural VBUS detection
+was sufficient. The probe then disconnected, restored the IPPC state and
+chained into Android. The original Slot A boot image was restored and
+verified. [Initial transaction trace](captures/lapis_usb_ep0_trace_2026-12-02.txt)
+and [successful phone and host log](captures/lapis_usb_ep0_event_2026-12-02.txt).
+
+Next, add one bulk IN/OUT pair for an in-memory request/reply test. Use
+that to validate the transfer and completion semantics required by the
+HakiOS loader's USB transport before wiring its command channel.
+
+The bulk probe advertises endpoint 1 OUT and 1 IN at USB2 High-Speed.
+After configuration, it submits one 512-byte-capacity RX buffer through
+MTU3 QMU and echoes exactly the received bytes through TX. Its DMA
+descriptors and buffer are in shim-owned, cache-disabled memory, and the
+probe stops both queues before handing off to Android. The host helper
+`tools/lapis_usb_echo.py --port 1-4` uses Linux usbfs and compares both
+length and contents. The host needs write access to the private test
+device (`1209:0001`). QEMU verified the probe entry and pstore path with
+the hardware-free branch.
+
+The first cable test enumerated at High-Speed and completed both QMU
+transfers. The phone recorded 18 bytes received and the echo TX done
+event. Both queue error registers stayed zero and the queues were inactive
+before restoring IPPC. Android enumerated afterward on the same port.
+[Phone and host kernel log](captures/lapis_usb_bulk_2026-12-02.txt).
+
+The host helper reported `ENODEV` on that run, so host-side payload
+verification did not complete. The follow-up holds the device connected
+for one second after TX completion to let usbfs return the IN transfer,
+and the host helper identifies which operation fails if an error recurs.
+
+With the disconnect delayed, the host helper received all 18 bytes and
+verified an exact match, including embedded non-text bytes. The phone
+again recorded both QMU completion bits, zero queue errors, and inactive
+queues before restoring IPPC. Android returned and the original Slot A
+boot image was restored and verified.
+[Verified bulk echo](captures/lapis_usb_bulk_drain_2026-12-02.txt).
+
+Building `tusb` with `SHIM_DEFS=-DLAPIS_USB_GETVAR` advertises the
+fastboot interface class/subclass/protocol (`ff/42/03`) and processes one
+read-only request in the shim. `getvar:product` returns `OKAYlapis`;
+other commands get `FAILunsupported command`. The default build still
+runs the echo test. This tests the HakiOS-style command exchange without
+implementing kernel staging or a fastboot command server inside iOS.
+
+On 2026-12-02 the exchange completed on the phone: the host verified
+`getvar:product` -> `OKAYlapis`, and the shim logged `getvar product
+accepted`, RX 14 bytes, TX 9, both QMU error registers zero and the queues
+inactive before restoring IPPC. Android returned and the original Slot A
+boot image was restored and verified. The first two runs sent the old
+18-byte bulk echo payload because the helper had no getvar mode, so the
+shim answered `FAILunsupported command`; the next reached the probe but
+the helper could not open `/dev/bus/usb` (the private `1209:0001`
+interface has no udev uaccess rule). `tools/lapis_usb_echo.py` now uses
+the interface's sibling sysfs path and `--getvar-product`, and runs as
+root for the test. [Verified getvar log](captures/lapis_usb_getvar_2026-12-02.txt).
+The HakiOS loader's command channel still needs kernel staging and a
+fastboot command server inside iOS.

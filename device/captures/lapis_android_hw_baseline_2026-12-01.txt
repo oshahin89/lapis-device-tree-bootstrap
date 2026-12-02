@@ -1,0 +1,157 @@
+product=lapis android=17
+
+[USB]
+11200000.xhci0 driver= compatible=mediatek,mtk-xhci
+  reg=00000000112000000000000000001000
+  interrupts=00000000000001810000000400000000
+  clocks=000000ba
+  clock-names=sys_ck
+  status=okay
+11201000.usb0 driver=mtu3 compatible=mediatek,mtu3
+  reg=00000000112010000000000000002e000000000011203e000000000000000100
+  interrupts=00000000000001800000000400000000
+  clocks=000000420000001f00000042000000200000004000000012
+  phys=000000c300000003
+  power-domains=0000002300000005
+  clock-names=sys_ck,host_ck,frmcnt_ck
+  dr_mode=otg
+  maximum-speed=high-speed
+11f40000.usb-phy0 driver=mtk-xsphy compatible=mediatek,xsphy,mediatek,mt6878-xsphy
+  reg=0000000011f400000000000000000400
+extcon-usb driver=mtk-extcon-usb compatible=mediatek,extcon-usb
+11201000.usb0 state=configured current_speed=high-speed maximum_speed=high-speed
+11201000.usb0-role-switch role=device
+
+[Wi-Fi, Bluetooth and GNSS]
+18400000.wifi driver=wlan compatible=mediatek,wifi
+18800000.bt driver= compatible=mediatek,bt
+18c00000.gps driver=gps compatible=mediatek,mt6878-gps
+connscp driver=conn_scp compatible=mediatek,mt6897-conn_scp
+connfem driver=mtk_connfem compatible=mediatek,mt6878-connfem
+mt6685-gps driver=mt6685-gps
+rfkill0 name=phy0 type=wlan soft=0 hard=0
+wlan0
+
+[Modem]
+10209000.ccifdriver driver=ccci_hif_ccif compatible=mediatek,ccci_ccif
+1020b000.ap-ccif1 driver= compatible=mediatek,ap_ccif1
+1020c000.md-ccif1 driver= compatible=mediatek,md_ccif1
+10211000.md2md-md1-ccif0 driver= compatible=mediatek,md2md_md1_ccif0
+10213000.md2md-md2-ccif0 driver= compatible=mediatek,md2md_md2_ccif0
+1023e000.ap-ccif3 driver= compatible=mediatek,ap_ccif3
+1023f000.md-ccif3 driver= compatible=mediatek,md_ccif3
+1024c000.ap-ccif4 driver= compatible=mediatek,ap_ccif4
+1024d000.md-ccif4 driver= compatible=mediatek,md_ccif4
+1025c000.ap-ccif5 driver= compatible=mediatek,ap_ccif5
+1025d000.md-ccif5 driver= compatible=mediatek,md_ccif5
+1023c000.ccci-scp driver=ccci_md_scp compatible=mediatek,ccci_md_scp
+ccmni0
+ccmni1
+ccmni10
+ccmni11
+ccmni12
+ccmni13
+ccmni14
+ccmni15
+ccmni16
+ccmni17
+ccmni18
+ccmni19
+ccmni2
+ccmni20
+ccmni3
+ccmni4
+ccmni5
+ccmni6
+ccmni7
+ccmni8
+ccmni9
+
+[Camera]
+1a000000.camisp driver=mtk-cam compatible=mediatek,mt6878-camisp
+1a000000.syscon driver=clk-mt6878-cam compatible=mediatek,mt6878-camsys_main,syscon
+1a00e000.seninf-top driver=seninf-core compatible=mediatek,seninf-core
+1a00e000.seninf-top:seninf-csi-port-0 driver=seninf compatible=mediatek,seninf
+1a00e000.seninf-top:seninf-csi-port-1 driver=seninf compatible=mediatek,seninf
+1a00e000.seninf-top:seninf-csi-port-3 driver=seninf compatible=mediatek,seninf
+1a030000.cam-raw-a driver=mtk-cam raw compatible=mediatek,cam-raw
+1a070000.cam-raw-b driver=mtk-cam raw compatible=mediatek,cam-raw
+1a050000.cam-yuv-a driver=mtk-cam yuv compatible=mediatek,cam-yuv
+1a090000.cam-yuv-b driver=mtk-cam yuv compatible=mediatek,cam-yuv
+4-0010 name=imgsensor
+4-0051 name=camera_eeprom
+7-0010 name=imgsensor
+7-0036 name=camera_eeprom
+8-000a name=main_vcm
+8-0010 name=imgsensor
+8-0051 name=camera_eeprom
+remoteproc-ccd.mtk-camsys0.1.0
+remoteproc-ccd.mtk-camsys1.2.0
+remoteproc-ccd.mtk-camsys2.3.0
+remoteproc-ccd.mtk-camsys3.4.0
+remoteproc-ccd.mtk_ccd_msgdev.1008.-1
+
+[Sensors]
+1c400000.scp driver=scp compatible=mediatek,scp
+1c400000.scp..52.0
+iio:device0 name=mt6363-auxadc
+iio:device1 name=mt6369-auxadc
+iio:device2 name=11280000.i2c:mt6375@34:adc
+iio:device3 name=11280000.i2c:mt6375@34:auxadc
+0x00000001) bmi260_acc                | bosch           | ver: 1 | type: android.sensor.accelerometer(1) | perm: n/a | flags: 0x00000000
+0x00000002) qmc6308                   | qst             | ver: 1 | type: android.sensor.magnetic_field(2) | perm: n/a | flags: 0x00000000
+0x00000003) orientation               | mtk             | ver: 1 | type: android.sensor.orientation(3) | perm: n/a | flags: 0x00000000
+0x00000004) bmi260_gyro               | bosch           | ver: 1 | type: android.sensor.gyroscope(4) | perm: n/a | flags: 0x00000000
+0x00000005) sip1328_als               | SI              | ver: 1 | type: android.sensor.light(5) | perm: n/a | flags: 0x00000002
+0x00000009) gravity                   | mtk             | ver: 1 | type: android.sensor.gravity(9) | perm: n/a | flags: 0x00000000
+0x0000000a) linear_acc                | mtk             | ver: 1 | type: android.sensor.linear_acceleration(10) | perm: n/a | flags: 0x00000000
+0x0000000b) rot_vec                   | mtk             | ver: 1 | type: android.sensor.rotation_vector(11) | perm: n/a | flags: 0x00000000
+0x0000000e) uncali_mag                | mtk             | ver: 1 | type: android.sensor.magnetic_field_uncalibrated(14) | perm: n/a | flags: 0x00000000
+0x0000000f) game_rotvec               | mtk             | ver: 1 | type: android.sensor.game_rotation_vector(15) | perm: n/a | flags: 0x00000000
+0x00000010) uncali_gyro               | mtk             | ver: 1 | type: android.sensor.gyroscope_uncalibrated(16) | perm: n/a | flags: 0x00000000
+0x00000011) significant               | mtk             | ver: 1 | type: android.sensor.significant_motion(17) | perm: n/a | flags: 0x00000005
+0x00000012) step_detect               | mtk             | ver: 1 | type: android.sensor.step_detector(18) | perm: android.permission.ACTIVITY_RECOGNITION | flags: 0x00000006
+0x00000013) step_count                | mtk             | ver: 1 | type: android.sensor.step_counter(19) | perm: android.permission.ACTIVITY_RECOGNITION | flags: 0x00000002
+0x00000014) geo_rotvec                | mtk             | ver: 1 | type: android.sensor.geomagnetic_rotation_vector(20) | perm: n/a | flags: 0x00000000
+0x00000016) tilt                      | mtk             | ver: 1 | type: android.sensor.tilt_detector(22) | perm: n/a | flags: 0x00000007
+0x00000019) pickup  Wakeup            | xiaomi          | ver: 1 | type: xiaomi pick up sensor(33171036) | perm: n/a | flags: 0x00000007
+0x0000001b) dev_orient                | mtk             | ver: 1 | type: android.sensor.device_orientation(27) | perm: n/a | flags: 0x00000002
+0x00000023) uncali_acc                | mtk             | ver: 1 | type: android.sensor.accelerometer_uncalibrated(35) | perm: n/a | flags: 0x00000000
+0x00000048) hx9036                    | HX              | ver: 1 | type:   android.sensor.sar(33171015) | perm: n/a | flags: 0x00000003
+0x00000049) gt9786v                   | giantec         | ver: 1 | type:   android.sensor.ois(33171073) | perm: n/a | flags: 0x00000000
+0x0000004d) sip1328_flicker           | SI              | ver: 1 | type: android.sensor.flicker(33171056) | perm: n/a | flags: 0x00000002
+0x00000052) sip1328_als_str           | xiaomi          | ver: 1 | type: xiaomi.sensor.als_factory_strm(33171007) | perm: n/a | flags: 0x00000002
+0x00000053) sip1328_als_raw           | xiaomi          | ver: 1 | type: xiaomi.sensor.ambientlight.raw(33171111) | perm: n/a | flags: 0x00000006
+0x00000054) sip1328_back              | SI              | ver: 1 | type:  xiaomi.sensor.lux_b(33171055) | perm: n/a | flags: 0x00000002
+0x00000055) back_als_str              | xiaomi          | ver: 1 | type: xiaomi.sensor.back_lux_strm(33171085) | perm: n/a | flags: 0x00000002
+0x00000056) Aod  Wakeup               | xiaomi          | ver: 1 | type:    xiaomi.sensor.aod(33171029) | perm: n/a | flags: 0x00000007
+0x00000057) Fod  Wakeup               | xiaomi          | ver: 1 | type:    xiaomi.sensor.fod(33171030) | perm: n/a | flags: 0x00000007
+0x00000058) NonUi  Wakeup             | xiaomi          | ver: 1 | type:  xiaomi.sensor.nonui(33171027) | perm: n/a | flags: 0x00000007
+0x0000005a) pocket                    | xiaomi          | ver: 2 | type: xiaomi.sensor.pocket(33171095) | perm: n/a | flags: 0x00000002
+0x0000005b) sar_algo                  | xiaomi          | ver: 1 | type: xiaomi.sensor.sar_algo(33171028) | perm: n/a | flags: 0x00000003
+0x0000005c) sar_algo_1                | xiaomi          | ver: 1 | type: xiaomi.sensor.sar_algo_1(33171059) | perm: n/a | flags: 0x00000003
+0x0000005d) sar_algo_2                | xiaomi          | ver: 1 | type: xiaomi.sensor.sar_algo_2(33171109) | perm: n/a | flags: 0x00000003
+0x0000005e) sip1328_flkraw            | xiaomi          | ver: 1 | type: android.sensor.flicker_rawdata(33171052) | perm: n/a | flags: 0x00000002
+0x0000005f) collide_detect            | xiaomi          | ver: 1 | type: xiaomi.sensor.collide_detect(33171115) | perm: n/a | flags: 0x00000003
+0x00000076) step_detect_wakeup        | mtk             | ver: 1 | type: android.sensor.step_detector(18) | perm: android.permission.ACTIVITY_RECOGNITION | flags: 0x00000007
+0x01000000) Elliptic Proximity        | Elliptic Labs   | ver: 4 | type: android.sensor.proximity(8) | perm: n/a | flags: 0x00000003
+0x02000001) Touch Sensor              | Xiaomi Large Area Detect | ver: 1 | type: xiaomi.sensor.large_area_detect(33171031) | perm: n/a | flags: 0x00000002
+0x5f636779) Corrected Gyroscope Sensor | AOSP            | ver: 1 | type: android.sensor.gyroscope(4) | perm: n/a | flags: 0x00000000
+0x5f676172) Game Rotation Vector Sensor | AOSP            | ver: 3 | type: android.sensor.game_rotation_vector(15) | perm: n/a | flags: 0x00000000
+0x5f676273) Gyroscope Bias (debug)    | AOSP            | ver: 1 | type: android.sensor.accelerometer(1) | perm: n/a | flags: 0x00000000
+0x5f67656f) GeoMag Rotation Vector Sensor | AOSP            | ver: 3 | type: android.sensor.geomagnetic_rotation_vector(20) | perm: n/a | flags: 0x00000000
+0x5f677276) Gravity Sensor            | AOSP            | ver: 3 | type: android.sensor.gravity(9) | perm: n/a | flags: 0x00000000
+0x5f6c696e) Linear Acceleration Sensor | AOSP            | ver: 3 | type: android.sensor.linear_acceleration(10) | perm: n/a | flags: 0x00000000
+0x5f726f76) Rotation Vector Sensor    | AOSP            | ver: 3 | type: android.sensor.rotation_vector(11) | perm: n/a | flags: 0x00000000
+0x5f797072) Orientation Sensor        | AOSP            | ver: 1 | type: android.sensor.orientation(3) | perm: n/a | flags: 0x00000000
+
+[Remote processors and Android hardware services]
+remoteproc0 name=apusys-rv state=offline
+remoteproc1 name=ccu_rproc state=offline
+remoteproc2 name=remoteproc-ccd state=running
+android.hardware.bluetooth.IBluetoothHci/default
+android.hardware.camera.provider.ICameraProvider/internal/0
+android.hardware.gnss.IGnss/default
+android.hardware.radio.config.IRadioConfig/default
+android.hardware.sensors.ISensors/default
+android.hardware.wifi.IWifi/default
