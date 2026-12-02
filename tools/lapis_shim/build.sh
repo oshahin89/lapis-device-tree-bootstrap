@@ -33,13 +33,13 @@ case "$WHAT" in
 	tcpu)    MAIN=tcpu.c; EXTRA="" ;;
 	tgpu)    MAIN=tgpu.c; EXTRA="" ;;
 	tcsf)    MAIN=tcsf.c; EXTRA="" ;;
-	tusb)    MAIN=tusb.c; EXTRA="" ;;
+	tusb)    MAIN=tusb.c; EXTRA="loader.c ufsinit.c xnuwatch.c" ;;
 	tufs)    MAIN=tufs.c; EXTRA="reboot.c ufsinit.c" ;;
 	pstest)  MAIN=pstest.c; EXTRA="pstore.c reboot.c" ;;
 	*) echo "unknown target $WHAT" >&2; exit 2 ;;
 esac
 CC=aarch64-linux-gnu-gcc
-CFLAGS="${DEFS:-} ${SHIM_DEFS:-} -I$OUT -O2 -ffreestanding -nostdlib -fno-pic -mgeneral-regs-only -mstrict-align -fno-stack-protector -Wall -Wextra -Werror"
+CFLAGS="${DEFS:-} ${SHIM_DEFS:-} -I$OUT -O2 -fno-jump-tables -fno-tree-switch-conversion -ffreestanding -nostdlib -fno-pic -mgeneral-regs-only -mstrict-align -fno-stack-protector -Wall -Wextra -Werror"
 mkdir -p "$OUT"
 if [ "$WHAT" = tnvt ] || [ "$WHAT" = tspi ]; then
 	# the NT38771 firmware Android runs (HyperOS 4 TianMa 0x2B), as a C array

@@ -2,8 +2,14 @@
  * Addresses come from the Lapis FDT and offsets from Linux's MTU3 driver. */
 #include <stdint.h>
 #include "console.h"
+#ifdef LAPIS_USB_LOADER
+#include "ufsinit.h"
+#endif
 #ifdef LAPIS_DUAL_PROBE
 #include "dual.h"
+#endif
+#ifdef LAPIS_DUAL
+#include "xnuwatch.h"
 #endif
 
 #ifndef LAPIS_QEMU
@@ -56,10 +62,61 @@ static void read_mac_capabilities(void)
 	    " RX endpoints=", (endpoints >> 8) & 31u);
 }
 
+#ifdef LAPIS_USB_LOADER
+/* The loader jumps to XNU with the controller back in LK's hands, so an
+ * Android return or a power cycle finds IPPC as it was left. */
+static uint32_t ippc_reset_state, ippc_host_state, ippc_device_state, ippc_port_state;
+static uint32_t usb_saved_power, usb_saved_misc;
+
+static void usb_restore_link(void);
+static void usb_restore_ippc(void)
+{
+	write_control(USB2_PORT, ippc_port_state);
+	write_control(DEVICE_POWER, ippc_device_state);
+	write_control(IP_RESET, ippc_reset_state);
+}
+
+/* The USB probe path does not run shim.c's UFS bring-up, which the normal
+ * appended-payload path does before loader_boot(). XNU's own ufshc adopts the
+ * host, so initialise it here or /dev/ufs_iosroot cannot mount. */
+static void usb_prepare_boot(void)
+{
+	con_str("UFS", "bringing up the host for XNU");
+	const char *ufs = ufs_bring_up();
+	con_str("UFS", ufs ? ufs : "host up, device initialised");
+	if (!ufs) {
+		unsigned int gear = 0, lanes = 0;
+		const char *hs = ufs_set_hs(&gear, &lanes);
+		con_str("UFS", hs ? hs : "HS mode (FAST, rate B)");
+		if (hs) {
+			ufs = ufs_bring_up();
+			con_str("UFS", ufs ? ufs : "recovered in PWM");
+		}
+	}
+	if (!ufs)
+		con_hex("UFS TUR", (uint64_t)ufs_park_tur());
+}
+#endif
+
 #include "tusb_ep0.h"
+
+#ifdef LAPIS_USB_LOADER
+/* Undo the probe's MAC-level deanonymization before handing the core to XNU. */
+static void usb_restore_link(void)
+{
+	write_control(USB2_POWER, usb_saved_power);
+	write_control(USB_MISC, usb_saved_misc);
+}
+#endif
 
 static void try_device_power(uint32_t reset, uint32_t host, uint32_t device, uint32_t port)
 {
+#ifdef LAPIS_USB_LOADER
+	ippc_reset_state = reset;
+	ippc_host_state = host;
+	ippc_device_state = device;
+	ippc_port_state = port;
+#endif
 	/* The global reset is shared with xHCI. Only exercise the fully
 	 * disabled handoff state, and leave host power untouched. */
 	if (!(host & POWER_DOWN) || !(device & POWER_DOWN) ||
@@ -162,12 +219,18 @@ static void read_controller(void)
 
 void shim_main(uint64_t dtb, uint64_t entry_el)
 {
-	(void)dtb;
 	(void)entry_el;
+#ifdef LAPIS_DUAL
+	xw_dtb = dtb;	/* the loader's return path chains Android with it */
+#else
+	(void)dtb;
+#endif
 	con_clear(BLUE);
 	con_skip();
 	con_str("LAPIS USB", "LK handoff preflight");
-#ifdef LAPIS_USB_GETVAR
+#ifdef LAPIS_USB_LOADER
+	con_str("LAPIS USB", "USB2 fastboot loader (stage + run)");
+#elif defined(LAPIS_USB_GETVAR)
 	con_str("LAPIS USB", "USB2 read-only fastboot getvar probe");
 #else
 	con_str("LAPIS USB", "USB2 bulk echo probe with delayed disconnect");

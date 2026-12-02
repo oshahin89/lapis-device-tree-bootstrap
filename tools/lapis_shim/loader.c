@@ -104,41 +104,63 @@ static int in_safe_ram(uint64_t lo, uint64_t hi)
 
 typedef void (*xnu_entry_t)(uint64_t boot_args_pa);
 
-const char *loader_boot(void)
+static const char *payload_validate(uintptr_t base, uint64_t size, uint64_t *hi_out)
 {
 	uintptr_t img = (uintptr_t)_head;
-	uintptr_t base = ((uintptr_t)_end + 0xfff) & ~0xfffUL;
 	uint64_t image_size = *(volatile uint64_t *)(img + 16);
-	con_hex2("IMAGE", "at=", img, "size=", (uint32_t)image_size);
-	con_hex("PAYLOAD", base);
-
 	const struct payload *p = (const struct payload *)base;
-	if (image_size <= base - img || !magic_ok(p->magic))
+
+	if (!size || size < sizeof(*p) || !magic_ok(p->magic))
 		return "no SWEETXNU payload behind the shim";
 	if (p->version != 1 || (p->adt_off & 7))
 		return "bad payload header";
+	if (p->nsegs > (size - sizeof(*p)) / sizeof(struct payload_seg))
+		return "segment table beyond the payload";
 
 	uint64_t delta = p->phys_base - p->virt_base;	/* pa = va + delta */
-	con_hex("PHYSBASE", p->phys_base);
-	con_hex("MEMSIZE", p->mem_size);
-	con_hex("ENTRY", p->entry_va);
-
 	if (!in_safe_ram(p->phys_base, p->phys_base + p->mem_size))
 		return "kernel RAM outside the measured free bank";
 	if (img + image_size > p->phys_base)
 		return "shim image overlaps kernel RAM";
+	if (p->adt_off > size || p->adt_size > size - p->adt_off)
+		return "ADT beyond the payload";
 
 	uint64_t hi = 0;
 	for (uint32_t i = 0; i < p->nsegs; i++) {
 		const struct payload_seg *s = &p->segs[i];
-		uint64_t end = s->vmaddr + delta + s->vmsize;
-		if (!in_safe_ram(s->vmaddr + delta, end))
+		uint64_t start = s->vmaddr + delta;
+		uint64_t end = start + s->vmsize;
+		if (!in_safe_ram(start, end))
 			return "segment outside kernel RAM";
-		if (s->file_off + s->file_size > image_size - (base - img))
+		if (s->file_off > size || s->file_size > size - s->file_off)
 			return "segment beyond the payload";
 		if (end > hi)
 			hi = end;
 	}
+	*hi_out = hi;
+	return 0;
+}
+
+const char *loader_check_at(uintptr_t base, uint64_t size)
+{
+	uint64_t hi;
+	return payload_validate(base, size, &hi);
+}
+
+const char *loader_boot_at(uintptr_t base, uint64_t size)
+{
+	uint64_t hi;
+	const char *why = payload_validate(base, size, &hi);
+	if (why)
+		return why;
+
+	const struct payload *p = (const struct payload *)base;
+	uint64_t delta = p->phys_base - p->virt_base;	/* pa = va + delta */
+	con_hex("PAYLOAD", base);
+	con_hex("PAYLOAD SIZE", size);
+	con_hex("PHYSBASE", p->phys_base);
+	con_hex("MEMSIZE", p->mem_size);
+	con_hex("ENTRY", p->entry_va);
 
 	for (uint32_t i = 0; i < p->nsegs; i++) {
 		const struct payload_seg *s = &p->segs[i];
@@ -212,4 +234,16 @@ const char *loader_boot(void)
 	__asm__ volatile("dsb sy; ic iallu; dsb sy; isb" ::: "memory");
 	((xnu_entry_t)entry_pa)(ba_pa);
 	return "xnu returned";
+}
+
+/* Boot the payload the packer appended to this Image (the usual path). */
+const char *loader_boot(void)
+{
+	uintptr_t img = (uintptr_t)_head;
+	uintptr_t base = ((uintptr_t)_end + 0xfff) & ~0xfffUL;
+	uint64_t image_size = *(volatile uint64_t *)(img + 16);
+	con_hex2("IMAGE", "at=", img, "size=", (uint32_t)image_size);
+	if (image_size <= base - img)
+		return "no SWEETXNU payload behind the shim";
+	return loader_boot_at(base, image_size - (base - img));
 }

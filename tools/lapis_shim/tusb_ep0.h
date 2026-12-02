@@ -28,6 +28,9 @@
 #define USB_ADDRESS	(0x7fu << 24)
 
 #include "tusb_bulk.h"
+#ifdef LAPIS_USB_LOADER
+#include "tusb_loader.h"
+#endif
 
 struct ep0_trace_entry {
 	const char *event;
@@ -73,17 +76,33 @@ static void probe_ep0(uint64_t frequency)
 {
 	/* One vendor-specific interface with one bulk endpoint per direction. */
 	static const uint8_t device[] = {
-		18, 1, 0, 2, 0, 0, 0, 64, 9, 0x12, 1, 0, 0, 1, 0, 0, 0, 1
+		18, 1, 0, 2, 0, 0, 0, 64, 9, 0x12, 1, 0, 0, 1, 1, 2, 3, 1
 	};
 	static const uint8_t config[] = {
 		9, 2, 32, 0, 1, 1, 0, 0x80, 50,
-#ifdef LAPIS_USB_GETVAR
-		9, 4, 0, 0, 2, 0xff, 0x42, 0x03, 0, /* Fastboot interface */
+#if defined(LAPIS_USB_GETVAR) || defined(LAPIS_USB_LOADER)
+		9, 4, 0, 0, 2, 0xff, 0x42, 0x03, 4, /* Fastboot interface */
 #else
 		9, 4, 0, 0, 2, 0xff, 0, 0, 0,
 #endif
 		7, 5, 0x01, 2, 0, 2, 0,
 		7, 5, 0x81, 2, 0, 2, 0
+	};
+	static const uint8_t lang[] = {4, 3, 0x09, 0x04};
+	static const uint8_t manufacturer[] = {
+		12, 3, 'L', 0, 'a', 0, 'p', 0, 'i', 0, 's', 0
+	};
+	static const uint8_t product[] = {
+		34, 3, 'L', 0, 'a', 0, 'p', 0, 'i', 0, 's', 0, ' ', 0,
+		'U', 0, 'S', 0, 'B', 0, ' ', 0, 'l', 0, 'o', 0, 'a', 0,
+		'd', 0, 'e', 0, 'r', 0
+	};
+	static const uint8_t serial[] = {
+		20, 3, 'L', 0, 'A', 0, 'P', 0, 'I', 0, 'S', 0,
+		'0', 0, '0', 0, '0', 0, '1', 0
+	};
+	static const uint8_t iface[] = {
+		18, 3, 'f', 0, 'a', 0, 's', 0, 't', 0, 'b', 0, 'o', 0, 'o', 0, 't', 0
 	};
 	static const uint8_t status[] = {0, 0};
 	unsigned resets = 0, setups = 0, configured = 0;
@@ -94,6 +113,10 @@ static void probe_ep0(uint64_t frequency)
 
 	uint32_t saved_misc = read_status(USB_MISC);
 	uint32_t saved_power = read_status(USB2_POWER);
+#ifdef LAPIS_USB_LOADER
+	usb_saved_misc = saved_misc;
+	usb_saved_power = saved_power;
+#endif
 	uint32_t link_power = (saved_power & ~USB_SOFT_CONN) | USB_HS_ENABLE | 1u;
 	write_control(USB3_CONFIG, read_status(USB3_CONFIG) & ~1u);
 	write_control(USB_DEVICE_CONF, 0);
@@ -153,9 +176,30 @@ static void probe_ep0(uint64_t frequency)
 			setups++;
 			const uint8_t *reply = 0;
 			unsigned size = 0;
-			if (type == 0x80 && code == 6 && !index && len) {
-				if (value == 0x0100) { reply = device; size = sizeof(device); }
-				if (value == 0x0200) { reply = config; size = sizeof(config); }
+			if (type == 0x80 && code == 6 && len) {
+				if (value == 0x0100 && !index) {
+					reply = device;
+					size = sizeof(device);
+				} else if (value == 0x0200 && !index) {
+					reply = config;
+					size = sizeof(config);
+				} else if ((value >> 8) == 3) {
+					/* String descriptors; accept any language ID. */
+					unsigned which = value & 0xffu;
+					if (which == 0) {
+						reply = lang;
+					} else if (which == 1) {
+						reply = manufacturer;
+					} else if (which == 2) {
+						reply = product;
+					} else if (which == 3) {
+						reply = serial;
+					} else if (which == 4) {
+						reply = iface;
+					}
+					if (reply)
+						size = reply[0];
+				}
 			} else if (type == 0x80 && code == 0 && !value && !index && len == 2) {
 				reply = status;
 				size = sizeof(status);
@@ -209,8 +253,13 @@ static void probe_ep0(uint64_t frequency)
 		}
 	}
 	ep0_trace_add(&trace, "final CSR/events", read_status(EP0_CSR), read_status(EP_EVENTS));
-	if (configured)
+	if (configured) {
+#ifdef LAPIS_USB_LOADER
+		usb_loader(frequency, usb_prepare_boot);
+#else
 		probe_bulk(frequency);
+#endif
+	}
 	write_control(USB2_POWER, saved_power & ~USB_SOFT_CONN);
 	write_control(USB_MISC, saved_misc);
 	for (unsigned i = 0; i < trace.used; i++)

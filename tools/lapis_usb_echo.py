@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Verify a single echo or getvar round trip with the Lapis USB probe."""
+"""Verify the Lapis USB probes, or stage a payload with the USB loader.
+
+The bulk echo/getvar modes exercise the one-shot probe.  With --stage the
+host speaks the subset of the fastboot protocol implemented by the loader
+build: download:<size>, then oem run (and optionally reboot).
+"""
 
 import argparse
 import ctypes
@@ -8,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import struct
+import sys
 import time
 
 
@@ -56,17 +62,107 @@ def wait_for_probe(port, seconds):
     raise TimeoutError(f"no Lapis test device on {port}")
 
 
+class Fastboot:
+    def __init__(self, fd):
+        self.fd = fd
+
+    def write(self, data):
+        buffer = ctypes.create_string_buffer(data)
+        sent = transfer(self.fd, 0x01, buffer, len(data))
+        if sent != len(data):
+            raise RuntimeError(f"bulk OUT sent {sent} of {len(data)} bytes")
+
+    def read(self, length=512):
+        buffer = ctypes.create_string_buffer(length)
+        got = transfer(self.fd, 0x81, buffer, length)
+        if got < 0:
+            raise RuntimeError("bulk IN failed")
+        return buffer.raw[:got]
+
+    def command(self, text):
+        self.write(text.encode())
+        return self.read()
+
+    def expect(self, text, prefix):
+        reply = self.command(text)
+        if not reply.startswith(prefix):
+            raise RuntimeError(f"{text!r} -> {reply!r} (wanted {prefix!r})")
+        return reply
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", required=True, help="Linux USB path, such as 1-4")
     parser.add_argument("--wait", type=float, default=55, help="seconds to wait for enumeration")
     parser.add_argument("--getvar-product", action="store_true", help="expect OKAYlapis from the getvar probe")
+    parser.add_argument("--stage", help="stage this SWEETXNU payload with the USB loader")
+    parser.add_argument("--run", action="store_true", help="send oem run after --stage")
+    parser.add_argument("--reboot", action="store_true", help="send reboot to the loader")
+    parser.add_argument("--command", help="send one fastboot command and print the reply")
     args = parser.parse_args()
     if not re.fullmatch(r"[0-9]+-[0-9]+(?:\.[0-9]+)*", args.port) or not 0 < args.wait <= 120:
         parser.error("expected a USB port path and a wait between 0 and 120 seconds")
+    if args.run and not args.stage:
+        parser.error("--run needs --stage")
 
     print(f"Waiting for the Lapis USB test device on {args.port}", flush=True)
     device, fastboot_interface = wait_for_probe(args.port, args.wait)
+
+    if args.stage or args.command or args.reboot:
+        if not fastboot_interface:
+            raise RuntimeError("the device is not advertising the fastboot ff/42/03 interface")
+        stage = "open test device"
+        fd = None
+        try:
+            fd = os.open(device, os.O_RDWR)
+            interface = struct.pack("I", 0)
+            stage = "claim interface"
+            fcntl.ioctl(fd, usb_ioctl(2, 15, len(interface)), interface)
+            fb = Fastboot(fd)
+            if args.command:
+                reply = fb.command(args.command)
+                print(f"{args.command!r} -> {reply!r}")
+            if args.stage:
+                data = Path(args.stage).read_bytes()
+                if not data.startswith(b"SWEETXNU"):
+                    raise RuntimeError(f"{args.stage} is not a SWEETXNU payload")
+                if len(data) > 0x4000000:
+                    raise RuntimeError(f"{args.stage} is larger than the 64 MiB download limit")
+                # Two short commands first: this proves the loader can reuse
+                # its bulk queues before committing to the large download.
+                reply = fb.expect("getvar:product", b"OKAY")
+                if reply != b"OKAYlapis":
+                    raise RuntimeError(f"getvar:product -> {reply!r}")
+                reply = fb.expect("getvar:max-download-size", b"OKAY")
+                if reply != b"OKAY0x4000000":
+                    raise RuntimeError(f"getvar:max-download-size -> {reply!r}")
+                print("loader preflight: product=lapis, max-download-size=64 MiB", flush=True)
+                print(f"staging {len(data)} bytes from {args.stage}", flush=True)
+                reply = fb.expect(f"download:{len(data):x}", b"DATA")
+                print(f"device ready for data: {reply.decode(errors='replace')}", flush=True)
+                for offset in range(0, len(data), 65536):
+                    chunk = data[offset:offset + 65536]
+                    fb.write(chunk)
+                    done = offset + len(chunk)
+                    if done % (4 * 1024 * 1024) < 65536 or done == len(data):
+                        print(f"  {done}/{len(data)} bytes", flush=True)
+                reply = fb.read()
+                if not reply.startswith(b"OKAY"):
+                    raise RuntimeError(f"download -> {reply!r}")
+                print(f"payload staged on {args.port}", flush=True)
+            if args.run:
+                reply = fb.expect("oem run", b"OKAY")
+                print(f"oem run accepted: {reply.decode(errors='replace')}; iOS is booting", flush=True)
+            if args.reboot:
+                reply = fb.expect("reboot", b"OKAY")
+                print(f"reboot accepted: {reply.decode(errors='replace')}", flush=True)
+        except OSError as error:
+            raise RuntimeError(f"{stage}: {error}") from error
+        finally:
+            if fd is not None:
+                os.close(fd)  # usbfs releases interface 0.
+        return
+
     getvar = args.getvar_product or fastboot_interface
     payload = b"getvar:product" if getvar else b"Lapis bulk echo\0\xa5\xff"
     expected = b"OKAYlapis" if getvar else payload
@@ -100,5 +196,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, RuntimeError) as error:
+    except (OSError, RuntimeError, TimeoutError) as error:
         raise SystemExit(str(error)) from error

@@ -620,5 +620,45 @@ the helper could not open `/dev/bus/usb` (the private `1209:0001`
 interface has no udev uaccess rule). `tools/lapis_usb_echo.py` now uses
 the interface's sibling sysfs path and `--getvar-product`, and runs as
 root for the test. [Verified getvar log](captures/lapis_usb_getvar_2026-12-02.txt).
-The HakiOS loader's command channel still needs kernel staging and a
-fastboot command server inside iOS.
+The HakiOS loader's command channel is now wired onto the same MTU3
+transport: building `tusb` with `SHIM_DEFS=-DLAPIS_USB_LOADER` serves a
+small fastboot-protocol subset instead of the one-shot echo. `getvar`
+answers `product=lapis`, `version=0.5`, `max-download-size=0x4000000`
+and `serialno=LAPIS0001`; `download:<hex>` stages a `SWEETXNU` payload in
+the free bank at `0x90000000` (64 KiB QMU chunks, 64 MiB limit);
+`oem run` validates it with `loader_check_at` and only then replies
+`OKAY` and calls the same `loader_boot_at` path as the appended payload;
+`reboot` restarts to Android. `flash:` and `erase:` are refused, so the
+loader cannot write storage. Before jumping, the shim stops both QMU
+queues and restores `USB2_POWER`, `USB_MISC`, `USB2_PORT`,
+`DEVICE_POWER` and `IP_RESET` to the LK handoff values.
+
+Each transfer uses a two-GPD one-shot ring. After a completion the
+hardware points at the software-owned sentinel, and `QMU_START` is
+ignored while the queue is active, so `bulk_queue` stops the queue, waits
+for `QMU_ACTIVE` to clear, rewrites the start address, re-enables the
+endpoint DMA request (`DMAREQEN`, bit 29) and starts it again. This is
+the point the first hardware run has to prove: the host preflight sends
+two short `getvar` commands before the 28.5 MB download, so a bad restart
+fails early, before any payload is staged.
+
+The command channel was proved on the phone on 2026-12-02. v4
+(`d7398634…`) staged the payload, but the kernel's `ufshc_probe` refused
+the controller because the USB path skipped the UFS bring-up that
+`shim.c` runs, and storage fell back to the stale loader page until it
+timed out. v5 adds the same `ufs_bring_up`/`ufs_set_hs`/`ufs_park_tur`
+sequence; with v5 (`0ef01cf5…`) the two-command preflight, seven GPD
+chunks of 28,491,456 bytes, `oem run`, native UFS (`lapis ufs:
+/dev/ufs_iosroot is read by this kernel's own driver from LUN 2`) and
+the iOS lock screen all came up. The stock `boot_a` was restored and
+verified afterwards (`93887bd1…`).
+
+The test image is
+`artifacts/.xnu27-usb-loader/usb-loader-v5.img`, sha256
+`0ef01cf51c4ffa7d751d8c59e383d6d16084e4edef7db9c45531af08dca0c6df`
+(64 MiB; k61 payload `37cb34ac…`, Android fallback at `0x1c00000`).
+Flash it to `boot_a`, hold Volume Down at the dual-boot line, then run
+`tools/lapis_usb_echo.py --port 1-4 --stage <payload> --run` as root.
+If the loader fails it prints the reason and returns to the dual probe's
+"press Power = Android" prompt; restore the stock Slot A image with
+`artifacts/.xnu27-usb-loader/write-boot-a.sh restore`.
