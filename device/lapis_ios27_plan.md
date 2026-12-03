@@ -653,6 +653,13 @@ chunks of 28,491,456 bytes, `oem run`, native UFS (`lapis ufs:
 the iOS lock screen all came up. The stock `boot_a` was restored and
 verified afterwards (`93887bd1…`).
 
+A second v5 run with the updated Linux host helper staged all 28,491,456
+bytes of k61 and received `OKAY` for `oem run`. The phone log confirmed
+native UFS, SpringBoard startup and both volume-key events. The user
+confirmed the home screen, touch and volume controls worked. Android
+returned and the original Slot A boot image was restored and hash-verified
+(`93887bd1…`).
+
 The test image is
 `artifacts/.xnu27-usb-loader/usb-loader-v5.img`, sha256
 `0ef01cf51c4ffa7d751d8c59e383d6d16084e4edef7db9c45531af08dca0c6df`
@@ -662,3 +669,2055 @@ Flash it to `boot_a`, hold Volume Down at the dual-boot line, then run
 If the loader fails it prints the reason and returns to the dual probe's
 "press Power = Android" prompt; restore the stock Slot A image with
 `artifacts/.xnu27-usb-loader/write-boot-a.sh restore`.
+
+## 2026-12-02: Wi-Fi firmware baseline
+
+The `Wi-Fi firmware bring-up` section of
+`tools/lapis_android_hw_baseline.sh` captures the live Android device-tree
+resources, driver dependencies, partition names and selected startup
+messages. Verified on HyperOS `OS4.0.11.0.XPPMIXM`.
+
+- The WLAN node at `0x18400000` describes a register window at
+  `0x18000000` of length `0x700000`. Its `memory-region` resolves to a
+  20 MiB reserved DMA pool at `0x86b00000` in the running Android tree.
+- `wlan_drv_gen4m_6878` depends on `conninfra` and `connfem`. Android
+  exposes `connsys_wifi_a` and `connsys_wifi_b`.
+- The observed startup took about 188 ms from WMMCU power-on start to
+  completion, then about 201 ms to the WLAN Ready bit. The driver logged
+  hardware ID `0x31`, successful loads of `wifi.cfg` and
+  `txpowerctrl.cfg`, and that it read patch information without
+  downloading the MCU patch in this run.
+
+Resolve who loads the MCU image and which clock and power acknowledgments
+are present at LK handoff before selecting firmware or adding register
+access to the iOS driver. Compare that state with Android's Ready
+milestone, then use a firmware command with a verified reply as the first
+driver test.
+
+Both `connsys_wifi` slots carry an image header named
+`connsys_wifi_mt6878_mt6631`. The saved LK binary contains the same image
+name, the `consys_emi_reserved` label and `conninfra_smc_set_emi_addr`.
+The runtime tree places the shared CONNSYS firmware reservation at
+`0x85e00000`, separate from the WLAN DMA pool. These identify LK as a
+candidate for preparing firmware, pending a live handoff measurement.
+
+The `twifi` shim probe reads SPM power/reset/isolation and INFRACFG_AO
+bus-protection status. It leaves CONNSYS registers and the Wi-Fi power
+state untouched. The dual image retains k61 on Volume Up and stock
+Android by default. QEMU verified the diagnostic banner, pstore capture
+and the return-to-Android prompt. The actual MT6878 register reads require
+the phone.
+
+[Handoff capture on the phone](captures/lapis_wifi_preflight_2026-12-02.txt).
+Both CONNSYS power acknowledgments were set (`CONN_PWR_CON=0xc200000d`).
+The AP reset was released, isolation and the bus-clock disable were clear,
+and AP-to-CONNSYS RX/TX protection was clear. CONNSYS-to-AP RX/TX protection
+was still set. The probe therefore establishes access prerequisites on the
+AP side, while WLAN MCU readiness and firmware contents remain to be
+measured. Android returned through the probe's Power prompt, and the stock
+`boot_a` was restored and hash-verified.
+
+The WFSYS follow-up reads four registers in the CONNSYS always-on region:
+top power request, WM CPU reset, WFSYS sleep protection and off-domain
+reset status. It skips those reads unless the AP-side prerequisites from
+the first probe are met. It does not access WLAN DMA or start the WM CPU.
+QEMU verifies the pstore and Android return prompt with hardware access
+compiled out. The phone run is needed to read the actual WFSYS values.
+
+[WFSYS handoff capture](captures/lapis_wifi_wfsys_2026-12-02.txt).
+The phone reached all four status reads. WFSYS top power was not requested
+(`WF_TOP_PWR=0x52`), the WLAN MCU and off-domain bus reset were asserted,
+and both WLAN sleep-protection bits were set (`WF_SLP_STA=0xff000000`).
+CONNSYS remained powered, so the next test can focus on the WFSYS power
+sequence and leave the MCU in reset until the firmware mapping is confirmed.
+Android returned and the stock `boot_a` was restored and hash-verified.
+
+Build `dual twifi` with `SHIM_DEFS=-DLAPIS_WIFI_POWER_PROBE` for the
+temporary WFSYS power test. It checks the cold-state prerequisites,
+requests power with the WM CPU held in reset, then polls for bus reset
+release and removal of sleep protection. It reads the WFSYS IP version
+only if the WFSYS and DMA protection checks pass. The probe restores the
+saved sleep control and power request. If restoration cannot be verified,
+Power requests a full reboot instead of starting Android in the same boot.
+The probe does not start firmware or enable radio traffic.
+
+[First power-probe capture](captures/lapis_wifi_power_precheck_2026-12-02.txt).
+LK left the software sleep-protection control at zero while hardware
+reported WFSYS and DMA sleep protection asserted. The initial guard
+skipped the power request, and stock `boot_a` was restored and verified.
+The revised probe uses the hardware protection status as the cold-state
+guard. On shutdown it asserts the software request through power-off,
+restores the saved control value, then verifies protection again.
+
+[Verified WFSYS power cycle](captures/lapis_wifi_power_v2_2026-12-02.txt).
+With the WM CPU held in reset, WFSYS released the off-domain bus reset,
+cleared the WFSYS and DMA protection checks, and reported IP version
+`0x02040300`. The probe shut WFSYS down and verified the original control
+and protection state (`POWER_OFF_STATES=0x0209f600`,
+`OFF_SLP_STA=0xff000000`). Android returned and the stock `boot_a` hash
+was verified. The next test needs to establish that the WLAN firmware is
+mapped in EMI before releasing the WM CPU and waiting for its Ready bit.
+
+The active Slot A LK binary reads the BT, GNSS and WLAN reserved sizes
+and places the WLAN image after the first two in CONNSYS EMI. In the
+captured tree that gives `0x85e00000 + 0x2e0000 + 0x0a0000 =
+0x86180000`. The active `connsys_wifi_a` image has a 512-byte header
+followed by 0x1741f8 bytes of firmware, CRC32 `0x18685c43`.
+
+The combined Volume Down probe adds
+`-DLAPIS_WIFI_ROM_CRC=0x18685c43u -DLAPIS_WIFI_ROM_SIZE=0x1741f8u`
+to the proven power probe. It checks the actual EMI bytes after the
+power and bus checks pass. With a matching image, it briefly releases
+the WM CPU and polls the WLAN monitor for `0x1d1e`, the vendor driver's
+ROM idle marker. It reasserts WM reset and restores the monitor, wake,
+and power controls before Android. ROM idle precedes host-driver
+initialization, firmware command exchange and scanning.
+
+[Combined WLAN ROM probe capture](captures/lapis_wifi_rom_2026-12-02.txt).
+The live EMI CRC matched `0x18685c43`, verifying the LK firmware placement
+at `0x86180000`. After the WM reset release the mailbox monitor remained
+at zero through the one-second poll. The probe reasserted reset and
+verified the original WFSYS state. Android returned and stock `boot_a`
+was hash-verified. Before attempting the iOS driver, diagnose WM reset
+readback, ROM progress and CONNSYS-to-AP protection during startup.
+
+The follow-up records WM reset readback, the ROM code index, the WM PC
+debug register, the mailbox monitor and both CONNSYS-to-AP protection
+bits before release, early in the poll and at its end. It checks the
+monitor configuration before releasing the MCU and retains the same
+firmware CRC gate and verified shutdown sequence.
+
+[WM reset and ROM trace](captures/lapis_wifi_rom_trace_2026-12-02.txt).
+WM reset release latched, and both CONNSYS-to-AP protection bits cleared
+after release. The WM PC debug register changed from zero to `0x00800058`
+and held that value in the early and final samples. The ROM index and
+mailbox monitor remained zero. The next comparison is between the
+vendor driver's pre-release register setup and the shim's, with
+particular attention to the connectivity clocks and EMI mapping.
+The probe verified WFSYS shutdown and stock `boot_a` was restored.
+
+The next ROM probe follows the vendor driver's pre-power CONNSYS wake and
+PTA coexistence-clock setup. It logs and verifies both clock groups, then
+reads the MCU EMI and WLAN peripheral remaps before releasing WM reset.
+The MCU EMI field must match the LK CONNSYS reservation (`0x85e0` in
+64 KiB units). The probe leaves the remap registers as it found them and
+clears only clock bits it added after WFSYS powers down.
+
+[CONNSYS clocks and remap capture](captures/lapis_wifi_rom_clocks_2026-12-02.txt).
+Both coexistence clock groups latched, WFSYS passed its power checks,
+and the EMI firmware CRC still matched. The MCU-side EMI remap read
+`0x00000000` rather than the expected `0x000085e0`, so the guard skipped
+WM reset release. Both WFSYS and CONNSYS clock state were restored, and
+stock `boot_a` was hash-verified. The MT6878 Android driver delegates EMI
+remap setup to ATF. Validate that initialization path and its readback
+before retesting the ROM.
+
+The experimental `LAPIS_WIFI_ATF_REMAP` build used the same CONNSYS SiP call as the
+installed `conninfra.ko`: service `0xc2000534`, operation `70`, remaining
+arguments zero. It calls only after the verified firmware CRC and a
+missing MCU remap. WM release requires a successful call and matching
+register readback. After the call, the probe restores WFSYS and the
+coexistence clocks, then requests a full reboot on Power because the
+secure service owns the remap state. Take a photo of the final probe
+screen if needed to retain the result across the reboot.
+
+[ATF remap capture](captures/lapis_wifi_atf_remap_2026-12-02.txt).
+The vendor SiP call returned zero, while the MCU EMI remap, lock and mode
+all still read zero. The WM release guard stopped the ROM test. The probe
+restored WFSYS and the clocks and returned through a full reboot. Android
+retained the pstore capture and stock `boot_a` was restored and verified.
+Compare this readback with the working Android driver before assuming
+the register is writable or that zero means the effective map is absent.
+
+[Live Android WLAN register capture](captures/lapis_wifi_android_remap_2026-12-02.txt).
+With `wlan0` up, the installed Android driver's CONNSYS diagnostics also
+read zero for MCU EMI remap, lock and mode. The WLAN peripheral remap,
+however, read `0x1000` in Android and `0x1100` at LK handoff. This matches
+the WLAN field described in MediaTek's `mt6878_pos_gen.c`.
+
+The updated ROM probe reports the EMI registers and uses the verified CRC
+to check firmware presence. It temporarily sets the peripheral remap
+field to `0x1000`, verifies it before WM release, then verifies restoration
+after WM reset. The earlier ATF experiment is superseded by the live
+comparison.
+
+[WLAN peripheral remap capture](captures/lapis_wifi_peri_remap_2026-12-02.txt).
+The Android value `0x1000` latched before WM reset release. The WM PC
+still read `0x00800058` in both samples, and the ROM index and mailbox
+stayed zero. The probe verified that the peripheral field, WFSYS power,
+and CONNSYS clocks were restored. Android returned and stock `boot_a`
+was hash-verified. Compare the prerequisite D-die, RF SPI and AFE/PLL
+initialization documented in the vendor power-on path before testing
+another remap change.
+
+[Android CONNSYS platform baseline](captures/lapis_wifi_android_platform_2026-12-02.txt).
+With `wlan0` up, the MT6878 driver reported the MT6631 A-die,
+the RF SPI WLAN clock and wake configuration, and the 26 MHz AFE/PLL
+settings. The values agree with the fields initialized in
+`mt6878_pos_gen.c`. The shim now reads the same fields after forcing
+CONNSYS awake and before WFSYS power-on. It also captures SYSRAM and
+external-memory power/sleep controls. These additions only read
+registers, so board-specific RF calibration remains under the vendor
+driver's control.
+
+[CONNSYS platform state at LK handoff](captures/lapis_wifi_lk_platform_2026-12-02.txt).
+Before WFSYS power-on, LK had SYSRAM and external-memory power-down controls
+set to 3 and 1, versus zero in running Android. The corresponding sleep
+controls were zero versus 3 and 1. The RF SPI WLAN clock/wake addresses
+and several AFE control fields also differed, while the PLL stability
+timer matched. The LK SYSRAM A-die and radio-state words did not match
+the initialized Android values. These samples identify missing
+platform setup candidates; they do not establish which one stalls WM.
+The WM PC and timeout repeated, then the probe verified restoration
+and stock `boot_a` was hash-verified.
+
+The `LAPIS_WIFI_MEMORY_PROBE` variant tests the four D-die memory control
+fields before WFSYS power-on. It clears SYSRAM and external memory
+hardware power-down and sets their hardware sleep controls to 3 and 1,
+respectively, as the Android driver does. It logs each readback before
+WM release, then restores the original fields after WFSYS shuts down.
+The probe leaves SYSRAM contents and the RF and AFE configuration untouched.
+
+[D-die memory control capture](captures/lapis_wifi_memory_2026-12-02.txt).
+All four requested fields latched before WFSYS power-on. The WM PC
+remained at `0x00800058`; the ROM index and monitor remained zero.
+The original memory controls, WFSYS power and CONNSYS clocks were
+verified after shutdown. Android returned and stock `boot_a` was
+hash-verified. Test the vendor WLAN RF SPI clock/wake and AFE digital
+setup next, with board-specific calibration values left alone.
+
+The combined `LAPIS_WIFI_MEMORY_PROBE` and
+`LAPIS_WIFI_RF_CLOCK_PROBE` build adds the vendor WLAN clock/wake
+address fields and three AFE digital fields to the memory test.
+It checks each written field before powering WFSYS and verifies the
+saved values after shutdown. The PLL stability timer already matched
+Android, and the probe does not run RF calibration or change A-die
+registers.
+
+[Combined WLAN clock and AFE capture](captures/lapis_wifi_rf_clock_2026-12-02.txt).
+All nine memory, WLAN clock/wake and AFE fields latched. WM still
+reported PC `0x00800058` with ROM index and mailbox zero. The probe
+verified restoration of all nine fields, WFSYS power and CONNSYS
+clocks. Android returned and stock `boot_a` was hash-verified.
+Compare the live Android WM boot-status and shared SYSRAM initialization
+path before trying additional clock fields.
+
+[Android WM comparison](captures/lapis_wifi_android_wm_2026-12-02.txt).
+Running Android reported a ROM index of `0x1d1e` and a WM PC in the
+`0x0090xxxx` range. The vendor SYSRAM initialization routine also
+selects hardware clock requests and sets the CONNSYS-side EMI window
+to `0x04000000–0x43ffffff`, confirmed by live Android readback.
+
+The `LAPIS_WIFI_EMI_PATH_PROBE` build adds those three settings to the
+verified memory and RF-clock sequence. It captures the prior values and
+verifies restoration after shutdown. It leaves shared SYSRAM contents
+and the separate MCU EMI remap register untouched.
+
+[CONNSYS EMI path capture](captures/lapis_wifi_emi_path_2026-12-02.txt).
+At LK handoff the clock mode was 2 and the EMI range was
+`0x00000000–0x7fffffff`. The Android clock mode and range both latched.
+The WM PC remained `0x00800058`, and the ROM index and mailbox stayed zero.
+All controls and stock `boot_a` were restored and verified. The next
+comparison should focus on the vendor's shared SYSRAM initialization
+and the controller boot state before repeating any EMI or clock changes.
+
+The `LAPIS_WIFI_SYSRAM_PROBE` variant initializes five shared SYSRAM
+words before WFSYS power-on. It copies the D-die word from the live
+read-only hardware register, as confirmed on Android, uses the A-die ID
+measured on this phone, and sets production build mode, 26 MHz clock
+type and the WLAN status bit. Each word is read back before WM release
+and restored after shutdown. The diagnostic reports only whether the
+D-die copy and restore verified. It leaves the rest of SYSRAM and
+board-specific RF calibration untouched. Either the ROM index or the
+mailbox idle marker can now establish ROM completion.
+
+[Shared SYSRAM test capture](captures/lapis_wifi_sysram_2026-12-02.txt).
+All five words verified before WM release. WM still showed PC
+`0x00800058`, ROM index zero and mailbox zero. The probe verified
+restoration of the SYSRAM words and prior platform fields, then Android
+returned and stock `boot_a` was hash-verified. Further testing should
+compare the vendor's actual cold WM startup sequence, including the
+operations immediately before reset release, with the shim trace.
+
+[Android WLAN startup trace](captures/lapis_wifi_android_startup_2026-12-02.txt).
+Run `tools/lapis_android_wifi_trace.sh SERIAL` over USB to capture a
+single Android Wi-Fi off/on cycle in a private tracefs instance. The
+observed cycle restarted WM and reached Ready. CONNSYS may stay running
+for other radios during this comparison, so it is a WM startup trace
+rather than a full cold boot of the shared subsystem.
+
+Android requested WFSYS power with `0x57460092`. The shim used the LK
+baseline `0x52` and set the request bit, yielding `0x574600d2`.
+In `conn_rgu_on.h`, the differing bit 6 masks the two power-acknowledgment
+checks before power-on. Android then programmed the MCU bus timeout and
+debug window before releasing WM reset. About 189 ms later Android
+logged ROM power-on completion, followed by WLAN Ready. This trace
+identifies the startup operations to compare in the next phone probe.
+
+The `LAPIS_WIFI_VENDOR_STARTUP_PROBE` build clears the power-ACK mask in
+the WFSYS request, then configures the WM bus timeout and the debug window
+before the mailbox monitor and WM reset release. It checks the fields
+before starting WM and restores the timeout, debug controls, remap and
+power-ACK mask before returning to Android. The optional Android
+driver-own interrupt diagnostics are outside this probe.
+
+[Vendor startup sequence test](captures/lapis_wifi_vendor_startup_2026-12-02.txt).
+The request read back as `0x92`. The WM bus timeout and debug window
+controls all latched. WM still reported PC `0x00800058`, ROM index zero
+and mailbox zero. The test verified restoration of the debug window,
+WFSYS and CONNSYS controls. Android returned and stock `boot_a` was
+hash-verified. The next diagnostic can collect the vendor WM debug
+result registers while the MCU is stalled, before reasserting reset.
+
+The stall-capture build reads the vendor AHB/APB timeout latch and
+CONNSYS-to-AP timeout words before WM release and again after a ROM
+timeout. On timeout it also reads the WM link-register debug output
+and debug-window results 2–18 with the existing window still mapped.
+The startup writes and restoration sequence are unchanged by the
+additional readback.
+
+[WM stall capture](captures/lapis_wifi_stall_2026-12-02.txt).
+The early and final samples both showed WM PC `0x00801cac`, beyond the
+earlier `0x00800058` sample. The AHB/APB latch did not change. The
+CONN2AP timeout words changed from zero to `0x00e0a631` and
+`0xffffffd8`. The vendor register layout decodes this as a write with
+transaction ID 49. The address alone does not identify the instruction
+or the cause. The probe restored the controls and stock `boot_a` was
+restored and hash-verified before the USB cable was disconnected.
+
+The mobile WM core probe additionally records the timeout write data
+and the vendor WM debug selector values before resetting WM. Its Termux
+bundle reconstructs the diagnostic boot image from the verified stock
+Slot A partition and saves that original image on the phone. The probe
+menu offers Android and the Volume Down test. The bundle collects the
+ramoops log and restores the original image after the test.
+
+[Mobile WM core capture](captures/lapis_wifi_mobile_core_2026-12-02.txt).
+The Termux build reached the WM reset-release test and repeated the
+ROM timeout at PC `0x00800058`. CONN2AP started clear and latched
+`0x00a0a601`, a 32-bit read (transaction ID 1) at `0xfffffffc`.
+The preceding probe had latched a write near the same address boundary
+at `0xffffffd8`. The mobile debug window and selector output repeat
+`0xfffffffc`; they do not identify the originating instruction or
+prove a stack-pointer fault. The log verifies controller restoration
+and shows the Android return prompt. It does not contain the Termux
+`boot_a` restore result. Compare the CONN2AP capture during a successful
+Android WM startup to distinguish a normal transient from a failing
+access before changing the startup sequence again.
+
+The user confirmed Termux reported `Original boot_a restored and verified`.
+The Android comparison script, `tools/lapis_android_wifi_bus.sh`, runs as
+root in Termux on the same HyperOS release. It samples the three CONN2AP
+timeout words before, during and after one Wi-Fi restart and saves only
+those reads and the WM startup milestones. Android rejected the Wi-Fi
+service command in the Termux root session, so the user toggles Wi-Fi
+from Quick Settings. After Enter, the script samples for up to 20
+seconds. It uses a fresh WM Ready message to verify startup.
+The test does not require association with an access point. Failed
+register reads during the transition remain in the log.
+
+[Manual Android bus capture](captures/lapis_wifi_android_bus_2026-12-02.txt).
+The capture ended with `wlan0 up`. No fresh WM startup or Ready markers
+were present, so this is an Android comparison sample without a proven
+controller restart. Of 94 timeout address reads, 35 returned
+`0xdeadfeed`. The remaining 59 contained neither `0xfffffffc` nor
+`0xffffffd8`, nor any address in `0xffff0000–0xffffffff`. Metadata
+`0x00a0a601` occurred twice. One adjacent address read was `0xf03a8a5c`;
+the other returned `0xdeadfeed`. Reads of separate words are sequential
+and may observe different transactions. A startup-aligned comparison
+requires an independent WM release or Ready marker.
+
+The Termux startup trace (`tools/lapis_android_wifi_bus_trace.sh`)
+uses a private tracefs instance and a common clock for WM reset release,
+the firmware-ready check and its return status, and the three CONN2AP
+diagnostic readbacks. The readback probe is gated on the SHA-256 of the
+measured `conninfra.ko` because it uses a verified instruction offset.
+The script verifies a WM reset release, a successful Ready check and a
+non-sentinel address read in between. It saves the trace even if that
+sequence is missing and removes its probes on exit.
+
+On the phone, the Termux session verified the module hash but tracefs
+rejected a setup write with `Operation not permitted`. The read-only
+vendor diagnostic fallback samples WM reset (`0x18000120`) and WFSYS
+power (`0x18060a10`) alongside CONN2AP. It labels off and on phases
+after the manual toggle and requires consistent reset/power readback
+to report the WM transition. A `0xdeadfeed` power read does not qualify.
+
+[Android WM and bus power-transition capture](captures/lapis_wifi_android_wm_bus_2026-12-02.txt).
+WFSYS power-state readback changed from `0x3df40800` after Wi-Fi off to
+`0xfdf5f6f0` after Wi-Fi on, with the off-domain bus reset-release bit
+changing from zero to one. WM reset reads were `0xdeadfeed` while off and
+`1` after the toggle. The capture ends with `wlan0 up` but has no fresh
+firmware Ready marker or valid asserted WM reset readback.
+
+The first nonzero, non-sentinel timeout address during the on phase was
+`0xf03a8a5c`. None of the 45 non-sentinel address reads hit the
+`0xffff0000–0xffffffff` range seen in the shim. On Android the active
+power-state value differs from the shim's `0xfd09f6f0` by
+`0x00fc0000` (bits 18–23). The available register header leaves that
+status word unnamed at field level, so the difference is a diagnostic
+lead rather than a control value to write.
+
+That last difference compares different stages: the shim
+`POWER_ON_STATES` value was logged before WM reset release, while
+Android's `0xfdf5f6f0` sample was after release. The MediaTek source
+only names bit 30 at this address. The mobile power-comparison image
+keeps the same WM startup writes and samples the raw state, the RGU
+debug word and the clock-generator debug word before reset release,
+early after release, around 200 ms and at the result. The Termux bundle
+captures the same Android register group before flashing and combines
+both captures when restoring stock `boot_a`.
+
+[Mobile power comparison](captures/lapis_wifi_power_comparison_2026-12-02.txt).
+The six-bit power-state difference persisted after WM reset release:
+the shim still read `0xfd09f6f0` in every ROM phase, while Android read
+`0xfdf5f6f0` when WM reset read back as released and the clock debug
+word was `2`. The corresponding RGU debug words were `0x3dd8777f`
+on the shim and `0x3ff8777f` in one Android sample, differing in bits
+21 and 25. The clock debug word matched in those samples. The Android
+register reads are sequential and the same capture includes idle
+samples, so these comparisons do not establish causal bit meanings.
+The ROM timed out at `0x00800058` and CONN2AP recorded a read at
+`0xfffffff8`, another address near the prior failure boundary.
+The captured shim log verifies controller restoration; it does not
+include the Termux flash-restore confirmation.
+
+The user confirmed original `boot_a` was restored after the mobile
+power comparison. MediaTek provides separate named RGU registers for
+WFSYS and CONN_INFRA_OFF power acknowledgment and for SYSRAM and
+external-memory isolation. The vendor D-die sequence also clears the
+acknowledgment mask on CONN_INFRA_OFF_TOP_PWR_CTL, a different control
+from the WFSYS acknowledgment mask already tested. Compare those
+named status and control fields before attributing the aggregate
+debug-word difference to a specific domain or making another write.
+
+The next mobile variant reads the named RGU power, acknowledgment and
+memory-isolation registers in Android and through the shim's ROM stages.
+It tests the vendor CONN_INFRA_OFF acknowledgment-mask setting only if
+the mask is set and the shared domain reports both acknowledgments
+while forced awake. It verifies the temporary field change and restores
+that bit after WFSYS shuts down. The sample does not change the RGU or
+power debug output words themselves.
+
+[Mobile RGU comparison](captures/lapis_wifi_rgu_comparison_2026-12-02.txt).
+The CONN_INFRA_OFF control changed from `0x72` to `0x32` and was
+restored to `0x72`. Valid Android samples and the shim both showed
+`0x03000001` for the two named power-acknowledgment registers, and zero
+for SYSRAM/external-memory power-down and isolation when the words were
+readable. Android's OFF control reads themselves all returned
+`0xdeadfeed`, so its actual mask was not independently verified.
+The shim power debug word stayed at `0xfd09f6f0`. WM PC reached
+`0x00801cec` at 200 ms and returned to `0x00800058` by the final
+sample; the ROM index and mailbox stayed zero. CONN2AP again reported
+a read timeout at `0xfffffff8`. Earlier traces also showed WM progress
+beyond `0x00800058`, so this run does not isolate an effect of the mask.
+The shim verified rollback; the Termux flash-restore result is separate.
+
+The user confirmed stock `boot_a` was restored. To establish when the
+near-wrap address appears, the mobile `LAPIS_WIFI_WM_TIMELINE_PROBE`
+logs WM PC, ROM index, mailbox and the CONN2AP metadata/address from
+immediately after reset release through one second. It retains the
+first observed metadata change between scheduled samples and prints
+only after the recording window. The metadata and address are separate
+register reads. The probe keeps the RGU startup settings and rollback
+from the preceding test.
+
+[Mobile WM startup timeline](captures/lapis_wifi_wm_timeline_2026-12-02.txt).
+At 10 microseconds the sampled PC was `0x0080018c` and the CONN2AP
+latch was still clear. The first recorded latch change was at 15
+microseconds, with a read at `0xf0380000` and PC `0x008001bc`.
+MediaTek's WLAN EMI helper keeps the low 24 address bits. That gives
+offset `0x380000`, exactly the Wi-Fi image offset in CONNSYS EMI; the
+corresponding AP address is `0x86180000`, where the probe verified
+the firmware CRC. This points to checking the WM-side path to the
+existing EMI contents.
+
+At 25 microseconds the latch reported a write at `0xffffffe4`;
+at 50 microseconds it reported a read at `0xfffffff8`, with PC
+`0x00800058`. Later samples alternated near-wrap read addresses.
+The timing shows the firmware-base read was observed before the
+near-wrap addresses. It does not independently identify the failing
+translation or protection step. The user confirmed stock `boot_a`
+was restored.
+
+The EMI-route mobile comparison reads the MT6878 CONN2AP link and EMI
+sleep status, EMI request control, GALS debug word, and AXI read-address,
+read-response and busy latches. Android samples the same registers with
+Wi-Fi connected. The shim records them before WM release, following
+the first CONN2AP latch change, and at the end of the timeline. These
+are sequential reads; the first snapshot describes conditions near the
+fault. The added instrumentation performs no control writes and reuses
+the preceding test's WFSYS setup and rollback.
+
+[Mobile EMI route comparison](captures/lapis_wifi_emi_route_comparison_2026-12-02.txt).
+The firmware CRC still matched. The first CONN2AP latch change was at
+16 microseconds, at the same `0xf0380000` address and PC `0x008001bc`
+as the previous run. At that point the sampled CONN2AP sleep word
+had lost its protection-enable and ready bits and EMI sleep status had
+changed from 4 to 0. AXI S1 read-address, response and busy latches were
+zero throughout the shim samples. The CONN2AP sleep timeout bit was
+already set before WM release and was also present in both readable
+Android samples of that register. The Android EMI control, GALS debug,
+AXI S1 response and busy values that were readable also matched the
+shim's final values. Android supplied sentinel values for every read of
+EMI sleep status and the AXI S1 read-address latch, leaving those
+comparisons open. Most Android samples were sentinels (44 of 54).
+The user confirmed stock `boot_a` was restored.
+
+[Android EMI startup sample](captures/lapis_wifi_android_emi_startup_2026-12-02.txt).
+The Wi-Fi toggle produced 56 usable EMI sleep reads (26 zero, 30 with
+bit 2 set) and 52 usable AXI S1 read-address latch reads (all zero).
+The CONN2AP sleep status also included both `0xb0c88000` and
+`0x00008000`, the same two words seen around WM release in the shim.
+These fields therefore do not distinguish the stalled shim from this
+working Android capture. Android logged `wlan0 up` and WM reset
+deasserted, but the sampled reads are sequential and there is no
+fresh ROM-ready milestone in this log.
+
+None of the 54 usable Android CONN2AP address-latch reads landed in
+`0xffff0000–0xffffffff`; 33 landed inside `0xf0380000–0xf04f41f7`,
+the firmware payload's WM address range. This is evidence for the
+near-wrap accesses as a failure signature, not evidence about which
+instruction caused them. The addresses in this capture are diagnostic
+latch values rather than a log of every memory transaction.
+
+The installed `wlan_drv_gen4m_6878.ko` has no firmware-load call in
+`soc7_0_McuInit` before reset release. The partition header identifies
+its first payload as `connsys_wifi_mt6878_mt6631`, and its calculated
+CRC agrees with the shim's live CRC. The next comparison is the stock
+CONNINFRA setup and wake sequence before `soc7_0_McuInit`. In the
+MT6878 first-power-on sequence, `connsys_low_power_setting_mt6878_gen`
+configures the DDR acknowledgment wait and timeout in the off-domain
+`CONN_CFG_EMI_CTL_0` at `0x18011100`. The earlier route probe sampled
+the separate always-on control at `0x180013a0`. The associated
+`CONN_CFG_EMI_CTL_1` at `0x18011104` exposes AP-bus, DDR and clock
+acknowledgment and error bits, and `CONN_CFG_EMI_CTL_WF` at
+`0x18011114` exposes the WLAN requests. These addresses were absent
+from the previous captures. Compare the request and acknowledgment
+readbacks in Android and in the existing probe before changing controls.
+
+The mobile `LAPIS_WIFI_EMI_ACK_PROBE` comparison records those three
+off-domain registers and the two EMI probe words at `0x18011130` and
+`0x18011134`. It samples before WM reset release, at the first
+observed CONN2AP latch change, and at the scheduled timeline points.
+The reads are sequential. Android samples the same registers during
+one manual Wi-Fi restart, with WM reset and CONN2AP address as context.
+The installer requires usable Android acknowledgment, WLAN request
+and EMI probe readbacks before writing the diagnostic image. It saves
+an incomplete baseline separately if those reads could not be obtained.
+The added instrumentation is read-only. The existing power sequence
+and verified `boot_a` restoration carry over from the preceding probe.
+
+[Android and shim EMI handshake comparison](captures/lapis_wifi_emi_ack_comparison_2026-12-02.txt).
+Android returned `0x00148004` in all 56 usable reads of the off-domain
+EMI control. The shim had `0x00100004` before WM release and at the
+first recorded latch change. The difference, `0x00048000`, is bits 18
+and 15. MediaTek sets both during CONNINFRA first-power-on. Bit 18
+sets the DDR acknowledgment wait behavior during the sleep-protection
+transition. Bit 15 strobes the DDR timeout-counter update. The live
+Android readback has the timeout-limit field at zero, so it does not
+tell us the value accepted by the counter during initialization.
+
+The acknowledgment word changed from `0x81818181` to `0x85858585` in
+the shim. Both values also occur on Android. The four acknowledgment
+bits were set by the 13-microsecond shim sample, and the corresponding
+error bits were clear in every valid Android and shim observation.
+This checks the power/clock handshake, not whether the addressed EMI
+read transaction completed. The aggregate EMI-request bit was seen in
+active Android `EMI_PROBE` values but was absent in the shim samples.
+Android also reported `EMI_CTL_WF=1` six times, while the shim reported
+zero. These fields may reflect later activity once Android WM is
+running, so neither difference justifies forcing a request.
+
+At 13 microseconds the shim's address was `0xf0380000` with metadata
+still read as zero. The first observed metadata change, at 22
+microseconds, accompanied address `0xffffffec`. Earlier captures
+recorded nonzero firmware-base metadata. The two latch words are
+sequential and this run's extra instrumentation adds reads near that
+transition. Android again had no near-wrap addresses across 54 usable
+reads. The test still timed out waiting for ROM idle. The user
+confirmed that the original boot image was restored.
+
+The `LAPIS_WIFI_DDR_SLEEP_PROBE` variant enables only the vendor's
+DDR acknowledgment setting for sleep-protection transitions (bit 18
+of off-domain `CONN_CFG_EMI_CTL_0`) while CONNINFRA is awake and before
+WFSYS power-on. It checks that the setting is still active before
+releasing WM, records the same EMI/WM timeline, and verifies restoration
+of the saved bit after WFSYS shuts down. Bit 15 and the timeout-limit
+field are outside this test. The vendor register description says the
+timeout counter is loaded on a rising edge of bit 15. A raw readback
+alone cannot establish the previously loaded value for rollback.
+This experiment reuses the Android reference from the preceding
+capture and requires one diagnostic Android reboot with Volume Down.
+
+[DDR sleep-transition capture](captures/lapis_wifi_ddr_sleep_2026-12-02.txt).
+Bit 18 read back set before release and in all 17 scheduled samples.
+Bit 15 remained zero. At about 13 microseconds the first latched
+transaction read `0xf0380000` at PC `0x008001bc`, with the four
+power/clock acknowledgments set and no acknowledgment errors. The
+near-wrap accesses returned, and the ROM index and monitor stayed
+zero through the one-second window. The final PC `0x00801cac` had
+already been observed in the earlier WM stall capture, so this
+endpoint does not establish progress from the setting change.
+The firmware CRC and restoration of bit 18, WFSYS, and the saved
+platform and clock controls all verified. The user confirmed that
+the original boot image was restored. This isolates bit 18 as
+insufficient to bring up WM on its own; the DDR timeout counter
+has not been tested.
+
+The follow-up `LAPIS_WIFI_DDR_TIMEOUT_PROBE` keeps bit 18 as in the
+preceding test and adds the installed MediaTek driver's 1023-cycle
+DDR timeout update before WFSYS power-on. It requires the observed
+zero limit/update baseline, checks the limit before the update, and
+gates WM start on update-bit readback. Register readback does not
+expose the hidden counter. The probe clears the visible timer fields,
+rolls back the WFSYS/platform controls and presents a compact result
+before a full reset to Android. Capture that screen first, because
+ramoops retention across the reset is unverified. The mobile finish
+script restores the stock boot partition even if the probe log was
+lost across reset.
+
+[DDR timeout capture](captures/lapis_wifi_ddr_timeout_2026-12-02.txt).
+The limit write produced `0x00143ff4`, then the update edge produced
+`0x0014bff4`. All 17 scheduled samples read 1023 in the limit field
+and saw the update bit set. All had clear power/clock ACK error bits.
+The first changed latch again reported a read at `0xf0380000` with
+PC `0x008001bc`, this time at 14 microseconds versus 13 microseconds
+with bit 18 alone. Both captures sampled near-wrap addresses 16 times
+and ended at PC `0x00801cac` with ROM index and mailbox zero. The
+configured timeout update did not make WM reach ROM idle. These are
+configuration readbacks, so the hidden counter itself remains unobserved.
+
+The shim logged the cleared timer fields, restoration of bit 18 and
+the WFSYS/platform/clock checks. It showed the full reboot prompt and
+the probe log was recovered from Android. The log does not include
+the separate Termux stock-partition verification. Prioritize the
+WM-visible memory mapping and the stock platform initialization order
+over more DDR timer variants.
+
+The captured Lapis FDT gives CONNSYS EMI base `0x85e00000`, with
+Wi-Fi following the `0x2e0000` BT and `0x0a0000` GNSS regions.
+The installed MediaTek driver calls the firmware EMI setup service
+before the first power-on platform settings. The older ATF test
+called it after WFSYS power-on and skipped WM when the nonsecure
+mirror remained zero. Working Android also reads zero there.
+
+The `LAPIS_WIFI_ATF_REMAP_PROBE` build requests the same service with
+CONNSYS awake, firmware CRC verified, and WFSYS still held in reset,
+before applying the existing platform settings. It logs the return
+status and the mirror before and after. A zero return lets the
+existing ROM probe proceed; the mirror is diagnostic only. This
+variant uses the previous bit-18 configuration without the DDR
+timer update, making the DDR sleep capture its comparison. It
+restores the platform controls and returns through a full reboot,
+since the firmware owns the effective remap state.
+
+[Early ATF EMI capture](captures/lapis_wifi_atf_emi_2026-12-03.txt).
+The service returned zero and the mirror remained zero. The first bus
+transaction matched the DDR sleep comparison at 13 microseconds, with a
+read at `0xf0380000` and PC `0x008001bc`. The following samples showed
+WM executing in `0xf038xxxx`. Both the monitor and ROM index read
+`0x1d1e` in the 200 ms sample, after reading zero at 100 ms. WM ended
+at PC `0x00800108`; the DDR sleep comparison ended at `0x00801cac`
+with both markers zero. The phone video shows `WM ROM reached idle`.
+
+The probe verified WFSYS shutdown and restoration of the saved platform
+and clock controls. The user confirmed restoration of the original
+Slot A boot image after returning to Android.
+
+The next Termux bundle is
+`artifacts/.xnu27-wifi-ready-mobile/lapis-wifi-ready-mobile.tar.gz`.
+The `LAPIS_WIFI_READY_PROBE` build uses the verified early ATF EMI
+startup. The installed MT6878 driver's `wlanCheckWifiFunc` tests mask
+`0x3` at chip address `0x7c0600f0`. Its AP-to-WF mapping table resolves
+the selector to AP `0x18400120` and the read aperture to `0x18500000`.
+The probe temporarily selects that address only after ROM idle, polls
+for both bits for up to 2.5 seconds, and restores the WM debug mapping
+before the existing shutdown sequence. This measures whether Ready
+asserts without host firmware commands or DMA setup. The Android driver
+calls `wlanDownloadFW` before its Ready check, so a timeout would leave
+that host initialization sequence to investigate.
+
+QEMU captured the probe banner and Android return prompt in pstore.
+The actual Ready register read requires Lapis. After the phone test,
+`finish.sh` saves `lapis-wifi-ready.txt` and restores the original
+Slot A boot image, including when the reboot loses the pstore log.
+
+[First WLAN Ready capture](captures/lapis_wifi_ready_2026-12-03.txt).
+WM reproduced ROM idle (`MON=ROM_INDEX=0x1d1e`). The AP-to-WF selector
+latched `0x7c0600f0`, and the final aperture read returned `0xdeaddead`.
+The timeout label therefore does not establish the Ready state. The
+probe verified restoration of the debug window, WFSYS, platform and
+clock controls. The separate stock Slot A verification is pending.
+
+The MT6878 `conn_host_csr_top.h` defines `CONN_ON_MISC` directly at
+AP address `0x180600f0`, with the driver/firmware status in bits 2:0.
+The revised `lapis-wifi-ready-direct-mobile` bundle samples the direct
+register before WM reset release and polls it after ROM idle. It tests
+the same `0x3` mask as the installed driver, distinguishes invalid bus
+values from valid samples lacking Ready, and does not reprogram the
+debug window to read the Ready register.
+
+[Direct WLAN Ready capture](captures/lapis_wifi_ready_direct_2026-12-03.txt).
+WM reached `0x1d1e` in both ROM markers by the 200 ms sample. Direct
+`CONN_ON_MISC` read zero before WM release and the last valid sample
+was still zero after the 2.5-second poll. The probe verified WFSYS,
+debug-window, platform and clock restoration. The separate stock
+Slot A verification is pending confirmation.
+
+In the installed WLAN module, `wlanAdapterStart` obtains driver
+ownership and initializes the adapter before `wlanDownloadFW` and
+`wlanCheckWifiFunc`. The SoC's firmware callback points to
+`wlanFwImageDownload`, which reads the release manifest and calls
+`wlanFwImageSendStart`. That function submits init command `0x42` via
+the driver's init-command path, which has a TX submission and RX reply
+path. The bare ROM probe performs none of this host-side setup. The
+capture establishes a zero Ready status after ROM idle and leaves the
+required host steps to be isolated.
+
+`tools/lapis_android_wifi_ready.sh` provides a Termux comparison on
+stock Android through one manual Wi-Fi off/on cycle. It collects
+`CONN_ON_MISC`, band-0 ownership status, and the available driver log
+markers. The script uses vendor register reads and requires no reboot
+or tracefs access. Compare the ownership and Ready values before
+choosing the first host-interface probe.
+
+[Android Ready comparison](captures/lapis_wifi_android_ready_2026-12-03.txt).
+All 88 `CONN_ON_MISC` reads returned `0x3`, including the first sample.
+The 88 band-0 `LPCTL` reads returned `0x0` 48 times and `0x4` 40 times.
+The MT6878 `conn_host_csr_top.h` defines bit 2 as the synchronized
+firmware-ownership field (`0` driver-owned, `1` firmware-owned). The
+capture shows both ownership states with Ready already set. It has no
+fresh WM startup or Ready log marker and therefore cannot locate the
+Ready transition. The same AP register read zero in the bare shim.
+
+The installed driver's init-command path enters `nicTxInitCmd` and
+`kalDevPortWrite` to send the command. Its reply path enters
+`halRxWaitResponse`, which checks the WPDMA RX pending count before
+`kalDevPortRead`. The next shim test should first establish band-0
+host ownership at ROM idle, then verify the command TX and reply RX
+rings before submitting the firmware-start command.
+
+The `LAPIS_WIFI_HOST_OWN_PROBE` variant runs after `ROM idle`. It reads
+band-0 `WF_BAND0_LPCTL` at `0x18060010`. If bit 2 shows firmware
+ownership, it pulses bit 1 and waits up to 100 ms for host ownership.
+If the host already owns the interface, it proceeds with reads alone.
+While the host owns it, the probe captures WFDMA global configuration
+and TX15, TX16 and RX0–RX3 base, count and indices, then repeats the
+direct Ready poll. It does not program rings or submit a command.
+When the probe changes ownership, it pulses bit 0 to return ownership
+to firmware before the existing shutdown and full reboot path.
+
+The Termux package is
+`artifacts/.xnu27-wifi-host-own-mobile/lapis-wifi-host-own-mobile.tar.gz`.
+After the test, photograph the `OWN` and `WLAN` lines before Power.
+Run `finish.sh` in Android to restore stock Slot A and collect
+`lapis-wifi-host-own.txt`.
+
+[Host ownership capture](captures/lapis_wifi_host_own_2026-12-03.txt).
+WM reached ROM idle. Band-0 `LPCTL` read `0x4` before the request,
+`0x0` with host ownership, and `0x4` after the return pulse. The final
+valid `CONN_ON_MISC` sample was `0x1` after the host claim, compared
+with `0x0` in the direct Ready probe and `0x3` on working Android.
+The full Ready mask did not assert in the observed window.
+
+The WFDMA register window returned `GLO_CFG=0x1010b870`. TX15, TX16
+and RX0–RX3 each had base zero, count `0x200`, and both indices zero.
+These are register readbacks before host ring initialization. The
+probe verified the debug-window, WFSYS, platform and clock restoration.
+The separate stock Slot A verification is pending confirmation.
+
+The SoC map labels hardware TX15 as AP CMD, TX16 as firmware download,
+and RX2 as AP EVENT (`soc7_0_wfmda_host_tx_group`,
+`soc7_0SetRxRingHwAddr`). Before sending `0x42`, verify the init-mode
+software port mapping and the programmed TX and event RX ring registers,
+including DMA address extension and index initialization.
+
+The `LAPIS_WIFI_RING_PROBE` build exercises TX15 and RX2 programming
+after obtaining host ownership. It requires the observed idle baseline:
+DMA enable and busy bits clear, both ring bases and indices zero,
+and both count registers `0x200`. It temporarily points each ring at a
+64-entry table within shim memory below 4 GiB. The expected count is
+`0x40` with address-extension bits zero, and the CPU indices are zero
+for TX and `0x3f` for RX, as in the vendor initialization sequence.
+The probe checks both device indices stay zero, reads back the staged
+registers and restores and verifies the idle ring configuration.
+DMA stays disabled and no firmware command is issued. A verified
+result establishes register programming only. DMA address translation,
+descriptor fetches and the init command port remain to be verified.
+
+The Termux bundle is
+`artifacts/.xnu27-wifi-wfdma-rings-mobile/lapis-wifi-wfdma-rings-mobile.tar.gz`.
+Photograph the `WFDMA` result before Power. `finish.sh` collects
+`lapis-wifi-wfdma-rings.txt` and restores stock Slot A on Android.
+
+[WFDMA register capture](captures/lapis_wifi_wfdma_rings_2026-12-03.txt).
+After ROM idle and the host ownership claim, TX15 read back base
+`0x400160c0`, count `0x40`, and CPU index zero. RX2 read back base
+`0x400164c0`, count `0x40`, and CPU index `0x3f`. Both device indices
+read zero. `GLO_CFG` was `0x1010b870` before, during, and after, and
+the probe verified restoration of both ring configurations. Ready
+again ended at `0x1`, and ownership returned to firmware. The log
+verifies the WFSYS/platform/clock rollback and ends at the reboot
+prompt; the Termux stock boot verification is separate.
+
+The installed module now confirms the firmware-start transport.
+`wlanFwImageSendStart` passes nonzero init command `0x42`. Its init
+helper reads the normal init command port at chip-info offset `0xa8`;
+`asicConnac2xCapInit` sets that port to the `TX_RING_CMD` software
+index 6 on AXI. The adjacent firmware-download port is index 7.
+The installed SoC bus table maps these to TX15 and TX16 respectively.
+`halRxWaitResponse` checks software port 1 (`RX_RING_EVT`), which
+the SoC maps to hardware RX2. The remaining hardware milestone is
+an actual DMA transfer through TX15 and matching RX2 completion
+using validated DMA buffers and descriptors.
+
+The Android runtime FDT assigns `wifi@18400000` to a 20 MiB
+`shared-dma-pool` at `0x86b00000`. The vendor AXI setup attaches that
+reserved memory and configures a 36-bit DMA mask. The SoC's active
+WFDMA setup includes per-ring manual prefetch controls in addition to
+the base/count/index registers. `tools/lapis_android_wifi_wfdma.sh`
+captures the active stock GLO_CFG, TX15/TX16/RX2 and their prefetch
+registers while Wi-Fi is on. The Ready reads at both ends of the
+capture identify whether firmware was Ready during the snapshot.
+Compare the resulting ring addresses with the reserved pool and the
+prefetch values with the vendor initialization before enabling DMA
+in the shim. The prior `0x4001xxxx` address readback established only
+what the ring registers accepted.
+
+For the active test, the installed `asicConnac2xFillInitCmdTxd` lays
+out a 32-byte MAC TXD followed by a 32-byte init header. For firmware
+start the command payload is two 32-bit words at offset 64, with
+the start address zero on the LK-preloaded path. The expected reply
+is init event 1 (`CMD_RESULT`), carrying the command sequence and
+firmware status. Validate descriptor completion and reply fields
+before using the Ready value to report command success.
+
+[First Android WFDMA snapshot](captures/lapis_wifi_android_wfdma_2026-12-03.txt).
+Wi-Fi was enabled and unassociated (`wlan0 down`). Both Ready reads
+returned `0x3`, and `LPCTL=0x4` indicated firmware ownership at its
+sample. `GLO_CFG` read zero, all three ring bases and prefetch controls
+read zero, and only the TX16 count was nonzero (`0x200`). This capture
+cannot establish the active DMA configuration or its address mapping.
+The revised capture waits up to 20 seconds for both DMA enable bits
+while the Android Wi-Fi network list is open. It records a fresh
+GLO_CFG sample on each side of the ring reads, and reports how many
+of those two samples saw both engines enabled.
+
+[Android Wi-Fi settings WFDMA snapshot](captures/lapis_wifi_android_wfdma_scan_2026-12-03.txt).
+Both GLO_CFG bookends returned zero, and Ready remained `0x3`. Every
+ring base, count, index and prefetch control in this snapshot read
+zero. The diagnostic again did not observe the driver with both DMA
+engines enabled. Runtime DMA addresses remain unobserved.
+
+Use the installed vendor initialization to recover the prefetch
+configuration. The `soc7_0asicConnac2xWfdmaManualPrefetch` disassembly
+clears `GLO_CFG` bit 15 and programs RX2 at `0x18024688` to
+`0x00800004`, TX15 at `0x1802463c` to `0x02c00004`, and TX16 at
+`0x18024640` to `0x03000004`. These are descriptor prefetch controls,
+distinct from the DRAM ring-base addresses. The runtime FDT provides
+the WLAN DMA pool. A bounded active shim probe can test device access
+to a small verified portion of that pool and require descriptor
+completion before treating an address as usable for DMA.
+
+The `LAPIS_WIFI_DMA_PROBE` variant checks the live LK device tree for
+the expected WLAN consumer, phandle and `no-map` DMA pool. It backs
+up the last 260 KiB of that reservation and uses it for one TX15
+descriptor and bounded receive buffers for the eight RX rings in
+the vendor prefetch sequence. It requires host ownership, an idle
+WFDMA, and empty baseline ring pointers before enabling DMA.
+
+The probe submits `0x42` once with sequence 1 and the LK-preloaded
+firmware arguments. The one-second poll requires TX descriptor
+completion and checks RX2 descriptors for event type `0xe000`, event
+ID 1, the matching sequence and firmware status. It records the DMA
+indices and polls Ready separately. After stopping DMA it resets the
+test ring indices and verifies restoration of the ring registers and
+scratch contents. Failure to stop DMA triggers a full reboot before
+the scratch area can be overwritten by the CPU during rollback.
+
+The Termux bundle is
+`artifacts/.xnu27-wifi-wfdma-active-mobile/lapis-wifi-wfdma-active-mobile.tar.gz`.
+`finish.sh` collects `lapis-wifi-wfdma-active.txt` and restores stock
+Slot A on Android. The descriptor and reply paths were exercised in a
+host mock with reply and timeout cases. QEMU checks the logging path;
+DMA, the live LK tree and firmware behavior require the phone.
+
+[Active WFDMA capture on Lapis](captures/lapis_wifi_wfdma_active_2026-12-03.txt).
+The live FDT passed the pool check and the probe used `0x87ebf000`.
+TX15 advanced DIDX to `1` and set DDONE (`0xc0480000`), confirming
+descriptor completion. RX2 advanced DIDX to `7` and at least one
+descriptor reported DDONE with a 40-byte length (`0xc0280000`). The
+parser did not recognize a matching init `CMD_RESULT`. After the
+single submission, the direct Ready poll returned `0x3` for the first
+time in the shim, versus `0x1` in the ownership and staged-ring runs.
+
+The log verifies restoration of the DMA registers and scratch area,
+return of firmware ownership, and WFSYS/platform/clock rollback. The
+Termux stock boot verification is separate. The next diagnostic can
+record the initial header words of completed RX2 buffers before
+scratch restoration to identify the firmware event and its sequence.
+
+`LAPIS_WIFI_RX2_TRACE` repeats the one-command active probe. After
+the DMA engines stop and before scratch restoration, it records each
+completed RX2 descriptor's index, status, and up to 48 bytes of its
+buffer in little-endian 32-bit words. It skips incomplete descriptors
+and bounds reads by the reported packet length. The existing reply
+check still runs during the active transfer. The screen reports the
+number of completed RX2 entries. The full header trace goes to pstore.
+
+The Termux bundle is
+`artifacts/.xnu27-wifi-rx2-trace-mobile/lapis-wifi-rx2-trace-mobile.tar.gz`.
+`finish.sh` saves `lapis-wifi-rx2-trace.txt` and restores stock Slot A.
+
+[RX2 header capture on Lapis](captures/lapis_wifi_rx2_trace_2026-12-03.txt).
+TX15 completed and RX2 recorded seven done descriptors. The first
+descriptor reported 36 bytes. After the 24-byte RX descriptor its
+event header was `0x0007000c` (type `0x0007`, length 12), followed
+by `0x00000101` (CMD_RESULT ID 1, sequence 1) and status zero. The
+following six frames contained event ID 7, so they cannot satisfy the
+command-result match. Ready again reached `0x3`. DMA state and scratch,
+ownership and platform rollback verified. The stock boot restoration
+is confirmed separately in Termux.
+
+The parser now accepts the observed init event type `0x0007` alongside
+`0xe000`, retaining the length, event ID and sequence checks. The
+result build reports the firmware status on-screen and keeps the raw
+RX2 trace in pstore. Its actual early-match exit remains to be tested
+on the handset.
+
+Replaying the seven captured descriptors against the corrected parser
+accepted the command result and rejected the other events, mismatched
+sequence and truncated lengths. The updated Termux bundle is
+`artifacts/.xnu27-wifi-rx2-result-mobile/lapis-wifi-rx2-result-mobile.tar.gz`.
+Its `finish.sh` saves `lapis-wifi-rx2-result.txt` and restores stock
+Slot A.
+
+[Corrected RX2 result on Lapis](captures/lapis_wifi_rx2_result_2026-12-03.txt).
+TX15 and RX2 each advanced to device index 1. The corrected parser
+matched the first RX2 frame (`0x0007000c`, `0x00000101`) and reported
+firmware status zero. Only one RX2 descriptor completed before the
+probe stopped DMA, verifying the early-match return on hardware.
+`WLAN Ready` reached `0x3`, the DMA rollback verified, and firmware
+ownership returned to `0x4`. After Android booted, ADB recovered the
+log and verified the restored stock `boot_a` SHA-256 (`93887bd1…`).
+
+The next firmware checkpoint is the runtime NIC capability query.
+The installed Android driver's `wlanQueryNicCapabilityV2` submits
+`CMD_ID_GET_NIC_CAPABILITY_V2` (`0x8a`) through the normal command
+path and waits for `EVENT_ID_NIC_CAPABILITY_V2` (`0xec`) on the event
+ring. The response carries capability elements. This requires
+keeping WFDMA active after the `0x42` result, issuing a second
+command with a fresh sequence, and consuming and replenishing RX
+descriptors while skipping unrelated events. The init `CMD_RESULT`
+parser is specific to the firmware start command.
+
+After a verified runtime reply, add the Lapis station backend for
+an initial scan and expose completion and results through Hakios's
+existing `hakios_sta_ops` and Apple80211 layers. The reference
+backend in `bsd/dev/board/wifi.c` brings up Qualcomm WCN6750;
+the MediaTek transport and station operations belong in the Lapis
+backend. Association, authentication, and Ethernet frame TX/RX
+are subsequent checkpoints before DHCP can establish a usable link.
+
+The `LAPIS_WIFI_CAPABILITY_PROBE` build keeps the verified WFDMA
+session after `0x42`. With TX15's first descriptor done, firmware
+status zero, and Ready at `0x3`, it submits `0x8a` as a normal
+CONNAC2X command with sequence 2. The RX2 consumer returns completed
+descriptors as it advances, including unrelated events. It checks
+for event `0xec` with sequence 2, validates the capability element
+lengths, and reports the element count and tag bitmap. It then uses
+the active probe's verified DMA and scratch rollback path.
+
+The wired test image is
+`artifacts/.xnu27-wifi-capability/wifi-capability-probe.img`.
+The command layout, RX wrap, matching and wrong-sequence responses,
+malformed TLV, and Ready gate passed a host mock. The previous RX2
+result configuration rebuilt byte-for-byte. The runtime capability
+reply still requires the phone.
+
+[Runtime capability response on Lapis](captures/lapis_wifi_capability_2026-12-03.txt).
+The `0x42` init command returned status zero. TX15 completed the
+64-byte runtime query (`0xc0400000`), and RX2 matched `0xec` with
+sequence 2. The 584-byte event contained 25 validated capability
+elements, with tag bitmap `0x7d777ff1`. Both RX entries were recycled.
+Ready held at `0x3`, DMA and scratch restoration verified, and
+ownership returned to the firmware. ADB recovered the capture after
+Android booted and verified the original Slot A boot hash (`93887bd1…`).
+
+The `LAPIS_WIFI_SCAN_PROBE` build follows the runtime capability
+query with three normal TX15 commands. It activates AIS BSS 0 with
+`0x11`, sends the stock 1192-byte `SCAN_REQ_V2` payload with `0x03`,
+and deactivates the test BSS with `0x11` after the scan. The payload
+specifies passive mode, zero probe requests, and a single 180 ms
+dwell on 2.4 GHz channel 6. It uses the NIC capability MAC in the
+BSS payload and does not log it. The installed BSS allocator starts
+at broadcast WTBL entry 4 on a fresh context.
+
+The probe recycles RX0–RX3 and matches `SCAN_DONE` (`0x0d`) on
+RX2 by the scan sequence in the event body. A completed single
+channel at firmware state 7 establishes scan completion. It logs
+the aggregate firmware beacon count and RX counters. It does not
+parse per-network results. A host mock verified the command payload,
+sequence handling, early stop, timeout and BSS deactivation. The
+wired image is `artifacts/.xnu27-wifi-passive-scan/wifi-passive-scan-probe.img`.
+
+[First scan build on Lapis](captures/lapis_wifi_passive_scan_2026-12-03.txt).
+The firmware-start and capability queries succeeded. The scan path
+returned before submitting BSS activation. The final TX15 device
+index was 2, but the log did not distinguish an earlier index read
+from an unavailable or invalid MAC in the capability response.
+DMA and scratch restoration verified, and ADB restored and verified
+the original boot image after Android returned.
+
+The retry waits up to 100 ms for TX15's device index to reach 2 after
+descriptor completion. It logs a timeout and uses a locally
+administered address for the temporary passive-scan BSS when the
+firmware capability address is absent or invalid. A host mock
+verified valid and missing capability addresses and the device-index
+timeout. The wired image is
+`artifacts/.xnu27-wifi-passive-scan-retry/Image.img`.
+
+The retry showed a black screen and the phone returned to Android
+after a long Power press (`ro.boot.bootreason=reboot_longkey`,
+`sys.boot.reason=reboot,userrequested`). Android exposed no pstore
+file for the retry. Its debuglogger copy contains the first scan
+build, and the available LK lines show a kernel handoff without a shim
+checkpoint. The evidence does not locate the failure or establish a
+power-off. ADB restored and hash-verified stock Slot A.
+
+The `LAPIS_WIFI_SCAN_BSS_PROBE` diagnostic keeps the completed
+capability exchange and submits BSS activation and deactivation with
+visible checkpoints. It bypasses the scan request and records both
+TX descriptor outcomes before the normal rollback. The prepared image
+is `artifacts/.xnu27-wifi-bss-only/wifi-bss-only-probe.img`.
+
+[BSS-only result on Lapis](captures/lapis_wifi_bss_only_2026-12-03.txt).
+The capability exchange still matched (25 elements, tags
+`0x7d777ff1`). The probe submitted BSS activation on TX15 slot 2 and
+deactivation on slot 3; both descriptors completed (`0xc04c0000`),
+`RX2` advanced, and the DMA/scratch/WFSYS rollback verified. This
+establishes that the firmware accepts the BSS commands. The scan
+request itself has not yet been accepted on hardware.
+
+The scan-v2 probe keeps that proven BSS path and adds the first real
+`SCAN_REQ_V2` (`0x03`) submission with checkpoints before and after
+it (`BSS activation TX complete`, `Submitting SCAN_REQ_V2`,
+`SCAN_REQ_V2 TX <status>`, `SCAN_DONE received | not seen`). The
+payload is the same stock 1192-byte passive request (channel 6,
+180 ms dwell). The prepared image is
+`artifacts/.xnu27-wifi-scan-v2/wifi-scan-v2-probe.img`, SHA-256
+`daeeb7c237c36ac3d3ad279e3efc53b46e49c775523adae9de3b0b4f84e2d336`;
+the artifact README records the exact build defines and the
+install/restore sequence. The phone run is pending owner approval.
+
+The first scan-v2 image was packed without `--android`, so after the
+probe the shim's Android return path printed
+`no Android kernel in this image` and waited. The phone was recovered
+through fastboot: `fastboot flash boot_a` with the stock image, then
+`fastboot reboot`; Android returned and `boot_a` verified as
+`93887bd1…`. The corrected image embeds the stock Android Image at
+`0x1c00000` (`--android`), so the probe can chainload Android after
+`press Power`.
+
+That first `--android` image also omitted the ATF/EMI/WM-timeline
+defines that the BSS-only build used. Its pstore shows the fallback
+path ending at `WM ROM idle timed out`, so it never reached WFDMA or
+the scan. The rebuilt image uses the same full define set as BSS-only
+(plus `SCAN_PROBE`) and its string set differs only by the new scan
+checkpoints. `boot_a` was restored and verified before this rebuild.
+
+The first scan-v2 phone run produced no shim log: the screen stayed
+black and Android returned after a long Power press. The `LAPIS` line
+had appeared, but the selection window was only 2 s, so the Volume
+Down press arrived after `dual_pick()` had already chosen Android.
+Probe builds now use an 8 s window (`WINDOW_MS` under
+`LAPIS_DUAL_PROBE`) and the line reads
+`Vol+ = iOS  Vol- = test 8s  (Android)`. The rebuilt image is
+`artifacts/.xnu27-wifi-scan-v2/wifi-scan-v2-probe.img`, SHA-256
+`daeeb7c237c36ac3d3ad279e3efc53b46e49c775523adae9de3b0b4f84e2d336`;
+stock `boot_a` was verified before the retry.
+
+The 8 s-window run reached the blue screen with text, then went black;
+the following long Power press was a key reset, so pstore was lost. To
+remove that dependency, the scan-reset build queues `SCAN_REQ_V2` and
+calls `dual_reboot()` immediately, with no MMIO read after the
+doorbell. The warm reset keeps DRAM, so the pstore console log survives
+into the Android boot; the shim then chainloads the embedded Android
+Image because Volume Down is released. This also avoids a possible bus
+wedge on the first RX read. The image is
+`artifacts/.xnu27-wifi-scan-reset/wifi-scan-reset-probe.img`, SHA-256
+`89d89da8f43ef23440d0cf07e1d4fd784d019b396c0ef719bbabff7f376f2627`.
+It does not poll `SCAN_DONE`, deactivate the BSS, or run the rollback;
+the reset restores the hardware. The phone run is pending approval.
+
+[Scan-reset result on Lapis](captures/lapis_wifi_scan_reset_2026-12-03.txt).
+The warm-reset build reached `WM ROM reached idle`, acquired host
+ownership, enabled WFDMA (`requested=54303c75 actual=54303c7d`), used
+the local MAC, completed BSS activation, and wrote the
+`SCAN_REQ_V2` doorbell (`SCAN_REQ_V2 queued; warm reset to Android`).
+The self-reset preserved the pstore log and Android booted with
+`ro.boot.bootreason=reboot` (a warm reset, not a key reset). This
+establishes that the scan submission itself does not wedge the bus.
+It does not yet establish whether the firmware accepted the scan or
+produced `SCAN_DONE`/beacons, because this build skipped the poll.
+
+The poll-reset build keeps the same bring-up and payload, polls the
+bounded scan wait, logs `SCAN_REQ_V2 TX <status>`,
+`SCAN_DONE received | not seen`, the event word and beacon count, then
+warm-resets before the DMA-stop/rollback path. The image is
+`artifacts/.xnu27-wifi-scan-poll-reset/wifi-scan-poll-reset-probe.img`,
+SHA-256 `857cb8f9ea22a5ca23fd29cf6c3a6ebdb933d7a98845888a1b3b8f8d0449c061`.
+The phone run is pending approval.
+
+[Poll-reset result on Lapis](captures/lapis_wifi_scan_poll_reset_2026-12-03.txt).
+The scan descriptor completed (`SCAN_REQ_V2 TX 0xC4E80000`; the
+status length field is 1256 = 64 + 1192), but the firmware sent no
+`SCAN_DONE` within 3 s and no beacons (`SCAN_DONE=0 beacons=0`). So
+the command is transmitted; the payload or its flags are not yet
+accepted as a scan.
+
+The stock Android driver `wlan_drv_gen4m_6878.ko` is unstripped and
+was pulled from `/vendor/lib/modules`. `scnSendScanReqV2` allocates
+exactly 1192 bytes (`0x4a8`) and calls `wlanSendSetQueryCmd` with
+command 3, set 1, length 1192. It fills `[0]` (sequence), `[1]`
+(BSS), `[2]` (scan type), `[3]` (wildcard flag), `[6]` (DBDC/flags),
+`[7] = 1`, `[1164] = 1`, and the channel-list fields at `[152]`,
+`[154]`, `[156]`, `[158]`, `[159]`, `[160]`, `[161]`, `[224]`,
+`[826]`, `[828]`, `[830]`, `[831]`. The passive payload left `[3]`
+and `[6]` zero.
+
+The active probe uses the MT6768 reference's proven field set
+(`[2]=1` active, `[3]=1` wildcard, `[6]=2` DBDC scan disable,
+`[158]=0` every channel, `[1164]=1`), extends the poll to 10 s, and
+logs every RX descriptor seen during the scan (ring, event id, length,
+sequence) so a mismatched `SCAN_DONE` is visible. The image is
+`artifacts/.xnu27-wifi-scan-active/wifi-scan-active-probe.img`,
+SHA-256 `4e695db17aea1778d0bf9f5ca4d5d7618132a6f7b0d39163da688984fc4462b3`.
+
+[Active scan result on Lapis](captures/lapis_wifi_scan_active_2026-12-03.txt).
+The current phone pstore capture matches this file byte for byte.
+BSS activation and the 1256-byte command TX descriptor completed
+(`0xc4e80000`). The 10-second window showed no `SCAN_DONE` or
+beacon count. The warm reboot returned to Android. ADB confirmed
+stock Slot A (`93887bd1…`). The probe did not identify whether the
+firmware rejected the request or waited on another prerequisite.
+
+[Successful stock Android scan trace](captures/lapis_wifi_android_scan_command_2026-12-03.txt).
+With the installed module hash verified, an isolated tracefs
+instance observed the stock command and completion without reading
+SSID or MAC bytes. Android submitted legacy CID `0x03`, set=1,
+BSS 0, scan sequence 4, version 1, and DBDC-disable flag `0x2`.
+It used specified-channel mode with four channels, and zero explicit
+dwell and timeout. This particular request used SSID type 4 and one
+SSID. The firmware reported state 7, four channels and three beacons
+about 381 ms after submission. Legacy command selection is therefore
+confirmed on this module.
+
+[Stock Wi-Fi power cycle through scan](captures/lapis_wifi_android_init_to_scan_2026-12-03.txt).
+Temporarily disabling background scanning allowed the Wi-Fi radio to
+power off. The power-on trace shows `conninfra_pwr_on(3)`, followed
+402 ms later by the successful `wlanCheckWifiFunc(check=1)` in
+`wlanAdapterStart`. The installed driver then submitted customer
+configuration `0x70` (284 bytes), queried NIC capability `0x8a`, and
+called `wlanUpdateBasicConfig` to send `0x02` (12 bytes). It then called
+`wlanUpdateNetworkAddress` and sent an RRM capability command `0x5a`.
+`wlanLoadManufactureData` followed. The driver sent two domain
+commands `0x0f` (64 bytes each), 23 NVRAM commands `0x48` (1500 bytes
+each), and nine country power-limit commands `0x49` (1472 bytes each).
+The domain and power-limit commands were sent again before the first
+scan. These are driver submissions, with dependencies still to be
+established on the shim.
+
+The first scan used BSS 0, sequence 1, flags `0x13` and 21 specified
+channels. Its matching completion arrived after 1.044 s. The second
+scan used sequence 2 and flags `0x2`, with a matching completion after
+2.133 s. Use the separate stock scan command trace for decoded
+completion fields. The startup trace recorded only completion
+sequence numbers at verified offsets.
+
+Disassembly of the installed module's `wlanUpdateBasicConfig` shows
+a zero-initialized 12-byte payload. It writes a little-endian
+adapter-sourced field at offset 1 and optional offload fields at
+offsets 4 and 6 before submitting `0x02` without requesting a reply.
+Capture those configuration fields before testing the command by
+itself after NIC capability. Keep board NVRAM and regulatory values
+tied to their stock data sources before using them for a radio scan.
+
+The stock payload was captured at `wlanUpdateBasicConfig+0xb8` after a
+Wi-Fi power cycle. Its little-endian words were `0x00000000`,
+`0x00070007`, and `0x00000000`. The temporary Android tracing instance
+was removed and background scanning was restored.
+
+The `LAPIS_WIFI_BASIC_CONFIG_PROBE` build submits those 12 bytes as CID
+`0x02` on TX15 slot 2 after a matched capability response and DIDX 2.
+The completion criterion is descriptor DDONE and DIDX 3. The stock
+driver requests no reply for this command, so the probe checks DMA
+completion. It uses the existing DMA and WFSYS rollback and issues no
+BSS or scan command. The packed image is
+`artifacts/.xnu27-wifi-basic-config/wifi-basic-config-probe.img`,
+SHA-256 `1a102686aca57bc544ef444635d2bd4f14580c91875ed830c55c5bfa9102ebe4`.
+The existing active scan build remained byte-for-byte identical.
+
+[Basic Config result on Lapis](captures/lapis_wifi_basic_config_2026-12-03.txt).
+The capability reply again contained 25 elements. TX15 marked the
+76-byte Basic Config packet done (`0xc04c0000`) and advanced to DIDX 3.
+The probe verified the original WFSYS state and returned to Android.
+ADB restored and hash-verified stock Slot A. This establishes DMA
+completion for CID `0x02`; its effect on scanning remains untested.
+
+The follow-up probe adds the captured Basic Config command before
+the previous active scan. It requires the Basic Config descriptor
+to complete and TX15 DIDX to reach 3 before activating BSS 0.
+BSS activation and scan move to TX15 slots 3 and 4. The scan payload
+and its embedded sequence 4 are unchanged, as are the ten-second
+poll, RX diagnostics, and warm reset. The baseline active-scan and
+Basic Config images still build byte-for-byte.
+
+Prepared image: `artifacts/.xnu27-wifi-basic-scan/wifi-basic-scan-probe.img`.
+SHA-256: `95d756924ed609ae4ed27b8f207aa4c2a46b0338e39f3d2c7885c67125237179`.
+
+[Basic Config plus active scan result on Lapis](captures/lapis_wifi_basic_scan_2026-12-03.txt).
+Basic Config completed (`0xc04c0000`, DIDX 3), BSS activation
+completed, and the scan TX descriptor completed (`0xc4e80000`).
+The ten-second poll showed no RX event and no `SCAN_DONE`.
+Basic Config alone did not change the observed scan result.
+The probe warm-reset to Android, and ADB restored and hash-verified
+stock Slot A.
+
+[Stock early customer configuration payload](captures/lapis_wifi_android_early_cfg_2026-12-03.txt).
+The first `0x70` comes from `wlanAdapterStart` through
+`wlanSetConnsysFwLog` and `connsysFwLogControl`. The stock module
+submitted one string item `EnableDbgLog=1` (ASCII `0x31`) in the
+284-byte command, then issued `0x8a` 37 microseconds later.
+The key controls firmware logging. The shim already completes
+capability discovery without it. An eventual firmware log capture
+could use this setting for diagnostics. The later `0x70` submissions
+and the separate domain and NVRAM commands still need their own
+comparison for scan bring-up.
+
+[Stock BSS and customer configuration before scan](captures/lapis_wifi_android_scan_cfg_2026-12-03.txt).
+The later `0x70` packets carry feature keys in batches of four.
+They include `AdapScan`, `DbdcMode`, station bandwidth, and VHT/HE
+settings. Stock activates and deactivates a separate BSS 4 with
+WTBL 4 during startup. Immediately before a scan on AIS BSS 0 it
+activates BSS 0 with network type 0, own-MAC index 0, and WTBL 5.
+
+[Stock scan header and fields](captures/lapis_wifi_android_scan_wire_2026-12-03.txt).
+The stock directed scan used SSID type 4, one nonempty SSID, the
+DBDC-disable flag, and an explicit channel list. The command header
+matched the shim apart from the firmware command sequence counter.
+`AdapScan` and `DbdcMode` were both set to the string `0x0`.
+
+The directed 2.4 GHz probe keeps Basic Config and uses WTBL 5,
+SSID type 4, a synthetic nine-byte SSID, and explicit channels
+1, 6, and 11. It retains the previous ten-second poll and warm reset.
+The previous Basic Config plus active scan image remains byte-for-byte
+identical. New image SHA-256:
+`79be5ea17578c856f79d4aefbe3fedad4764f4ff250928d452e9707c8eccaf3a`.
+
+[Directed scan result on Lapis](captures/lapis_wifi_directed_scan_2026-12-03.txt).
+Basic Config, BSS activation, and the scan command all completed on TX15.
+No RX event or `SCAN_DONE` appeared in the ten-second window. The
+probe returned to Android, and ADB restored and verified stock Slot A.
+
+[Stock domain command payloads and NVRAM chunk sizes](captures/lapis_wifi_android_domain_nvram_2026-12-03.txt).
+The two 64-byte `0x0f` packets use the legacy domain layout.
+`rlmDomainSendPassiveScanInfoCmd` sets the 16-bit selector at offset
+2 to 1. `rlmDomainSendDomainInfoCmd` clears it. Android sends the
+pair once with country code zero during adapter startup and again
+with the configured country after startup. The later enabled-channel
+table differs from the startup table. In the same run
+`wlanLoadManufactureData` sent 23 `0x48` packets of 1500 bytes,
+containing 4863 source bytes in total before zero padding. The trace
+did not capture calibration contents. A subsequent passive-scan probe
+can use the board's stock channel policy to test the domain commands
+separately from the NVRAM sequence.
+
+The `LAPIS_WIFI_SCAN_DOMAIN_PROBE` build uses the second `0x0f`
+pair, after Android applied the configured country. Its compiled
+payloads matched both stock packets byte for byte. The probe requires
+Basic Config and both domain commands to complete before activating
+BSS 0 with WTBL 5. It then requests a passive scan on channel 6
+with the existing ten-second timeout for observing an event and
+warm reset. The previously tested directed build remained unchanged
+byte for byte.
+
+Prepared image: `artifacts/.xnu27-wifi-domain-scan/wifi-domain-scan-probe.img`.
+SHA-256: `2e1b1a61b9482ede33976a48e48965148f5265761d5a4d873201960fad8cefd7`.
+
+[Domain plus passive scan result on Lapis](captures/lapis_wifi_domain_scan_2026-12-03.txt).
+Both `0x0f` TX descriptors completed (`0xc0800000`), taking DIDX to
+4 and 5. BSS activation and the scan descriptor also completed.
+The ten-second poll showed no RX event and no `SCAN_DONE`. The
+phone warm-reset to Android, and ADB restored and hash-verified
+stock Slot A.
+
+The device has a 6146-byte `/mnt/vendor/nvdata/APCFG/APRDEB/WIFI`
+file. The installed module's `wlanNvramBufHandler` copies a userspace
+buffer into `g_aucNvram`.
+
+[Stock calibration frame comparison](captures/lapis_wifi_android_nvram_compare_2026-12-03.txt).
+Two Wi-Fi power cycles produced identical copies of all 23 full
+1500-byte calibration payloads. The first 4863 bytes of `WIFI` have
+the same chunk boundaries as the driver buffer, with 30 differing
+bytes across frames 1, 2, 4, and 8 using zero-based numbering.
+The comparison capture contains lengths and difference counts.
+
+The `LAPIS_WIFI_SCAN_NVRAM_PROBE` image uses the verified effective
+payloads from this device after the two domain commands. It waits
+for TX completion and DIDX advancement for each packet before
+reusing its DMA buffer, and gives commands consecutive sequence
+numbers across TX15 ring wraps. It uses the same passive channel-6
+scan as the domain-only probe. Calibration data are included through
+a generated header in the private build directory.
+
+[NVRAM plus passive scan result on Lapis](captures/lapis_wifi_nvram_scan_2026-12-03.txt).
+All 23 NVRAM TX descriptors completed, covering 4863 source bytes
+and ending at DIDX 4 after three TX15 wraps. BSS activation and
+`SCAN_REQ_V2` completed on TX15. No RX event or `SCAN_DONE` appeared
+in ten seconds. The phone warm-reset to Android and stock Slot A
+was restored and hash-verified. The capture establishes command
+delivery through DMA. The next comparison should trace the stock
+firmware pre-calibration sequence and check whether it runs before
+a successful scan.
+
+[Stock PHY calibration restore before firmware start](captures/lapis_wifi_android_phy_restore_2026-12-03.txt).
+The Android boot log showed the conninfra pre-calibration once at
+boot. It sent tag 2 before a forced calibration (tag 1, command 1).
+The firmware returned event `0x81`, status 0, and an EMI region of
+`0x2b000` bytes at firmware address `0xf0b701a4`. Android backed up
+that data. The installed module masks firmware EMI addresses to
+the low 24 bits, giving offset `0xb701a4` within its mapped EMI region.
+
+The radio disable/re-enable trace recorded a successful restore
+from the backup, then initialization CID `0x08` with a 532-byte
+payload, four TLVs and calibration tag 1, command 2. It waited for
+initialization event `0x05`. The calibration reply had event
+`0x82` and status 0. Android then sent CID `0x42`, checked Ready,
+and later received scan completions. Before PHY restore it also
+sent two init register-access requests (`0x03`) and one log time
+sync (`0x09`). The shim's `0x42` tests skip this PHY path. The
+trace establishes ordering but does not by itself show that PHY
+calibration will fix scan. The restore request depends on the EMI
+backup from the same board; the trace contains metadata only.
+
+[Stock PHY packet layout and mapped EMI](captures/lapis_wifi_android_phy_packet_2026-12-03.txt).
+The driver mapped a 12 MiB EMI window at `0x85e00000`. The boot
+device tree reserves 13 MiB at that base. Android wrote the
+calibration backup at physical `0x869701a4`, inside both ranges.
+The stock restore request contained four TLVs: calibration, NVRAM,
+common FEM, and LAA. The installed driver's packet builder uses the
+same layout for commands 1 and 2, with only the calibration command
+byte selecting force or restore.
+
+The `LAPIS_WIFI_PHY_CAL_PROBE` image verifies the CONNSYS EMI and
+Wi-Fi DMA reservations. It submits the captured board-specific
+payload with command 1 before `0x42`, and requires the firmware's
+`0x81` completion with status zero and the stock calibration area
+before advancing. The test leaves the runtime configuration,
+NVRAM, and passive scan stages in place. The NVRAM-only baseline
+still builds byte-for-byte.
+
+Image: `artifacts/.xnu27-wifi-phy-scan/wifi-phy-scan-probe.img`.
+SHA-256: `23343447c3d4d2e544dee39905d7bb4bb7aa00d93471e9090950d9a20112b4e0`.
+
+[PHY calibration probe result on Lapis](captures/lapis_wifi_phy_scan_2026-12-03.txt).
+TX15 completed the 596-byte frame (`0xc2540000`, DIDX 1).
+The RX indices remained zero on rings 0 through 3 throughout the
+five-second wait. The probe did not reach `0x42` or scan. It
+warm-reset to Android, and ADB restored and hash-verified stock
+Slot A.
+
+[Stock init command transport](captures/lapis_wifi_android_pre_phy_transport_2026-12-03.txt).
+Both `0x03` packets before PHY calibration were reads, of
+`0x88000000` and `0x88000004`. The PHY packet and `0x42` used the
+same driver port 6 and command ring CIDX at `0x7c0243f8` (TX15).
+
+[FEM then PHY probe result](captures/lapis_wifi_phy_fem_2026-12-03.txt).
+The second probe adds the stock cold-boot FEM configuration request
+first, with the three board-specific TLVs and no CAL TLV. Firmware
+replied successfully on RX2, event `0x05`, tag 0 and status 0.
+The following force-calibration packet completed TX (`0xc2540000`,
+DIDX 2), but the RX indices showed no second response in five
+seconds. The probe warm-reset before `0x42` and scan, and ADB
+restored and hash-verified stock Slot A. The successful FEM reply
+confirms the initialization command and response transport on the
+shim. The remaining discrepancy is specific to the force path
+or its power-on prerequisites.
+
+FEM probe SHA-256:
+`6b1458de0935b3a079da8fc36db150cb165c2f1fe05957b1fac8b4a33f6eea71`.
+
+The `LAPIS_WIFI_PHY_RESTORE_PROBE` build uses a 176128-byte
+calibration image captured at the stock driver's EMI write on two
+radio startups. All 172 1024-byte slices matched. The compiled
+calibration image matched those captures byte for byte.
+The probe runs the successful FEM exchange, copies the data to
+`0x869701a4` inside the validated CONNSYS EMI reservation, verifies
+the entire region by readback, and issues PHY command 2. It requires
+event `0x82`, status zero, and the expected EMI address and length
+before firmware start. The previous FEM probe still builds
+byte-for-byte.
+
+Image: `artifacts/.xnu27-wifi-phy-restore/wifi-phy-restore-probe.img`.
+SHA-256: `08a136dda2a55dadb4cd66f11df362d74cb4084926bd2d0dfb95eb871ed01964`.
+
+[PHY restore plus passive scan result on Lapis](captures/lapis_wifi_phy_restore_scan_2026-12-03.txt).
+All `0x2b000` EMI bytes verified. FEM and restore both responded on
+RX2. Restore returned `0x82`, status 0, firmware EMI address
+`0xf0b701a4`, and length `0x2b000`, matching stock Android.
+The subsequent firmware start, capability, domain, NVRAM, BSS,
+and scan TX stages completed. No `SCAN_DONE` arrived in ten
+seconds. The calibration restore is now confirmed in the shim.
+The phone warm-reset to Android and ADB restored and hash-verified
+stock Slot A.
+
+[Calibrated directed scan on Lapis](captures/lapis_wifi_phy_directed_scan_2026-12-03.txt).
+The same PHY restore succeeded. BSS activation and the directed
+scan on channels 1, 6, and 11 completed on TX15. No `SCAN_DONE`
+arrived in ten seconds. The preceding passive-scan image still
+builds byte-for-byte.
+
+[Stock DBDC and country power command timeline](captures/lapis_wifi_android_rf_policy_2026-12-03.txt).
+After NVRAM, stock sent a 36-byte DBDC setting (`0x28`) with
+DBDC disabled, command version 1, and otherwise zero fields.
+Stock sent nine 1472-byte power-limit packets (`0x49`) at
+startup and another nine after applying the current country.
+Only one corresponding packet matched between the two batches.
+The follow-up probe adds the captured DBDC command and the
+configured-country batch before BSS activation. The compiled
+power payloads matched the capture.
+
+RF policy image SHA-256:
+`7a5607898c71b00b1e6548ffc8957dc8d796070516aae5b29f56fd6de6e448ec`.
+
+[Stock RF policy plus directed scan result on Lapis](captures/lapis_wifi_rf_policy_scan_2026-12-03.txt).
+PHY restore succeeded. The DBDC setting and all nine configured-country
+power packets completed on TX15, ending at DIDX 0. BSS activation
+and `SCAN_REQ_V2` also completed. No `SCAN_DONE` appeared in the
+ten-second window. The phone warm-reset to Android and stock Slot A
+was restored and hash-verified.
+
+### Wi-Fi checkpoint for the next session
+
+Paused after the RF policy directed-scan probe on 2026-12-03.
+The board's PHY calibration restore returned `0x82` with status 0.
+The last probe completed DBDC setup, all nine country power-limit
+TX packets, BSS activation and scan TX. Both passive and directed
+tests still lack `SCAN_DONE`. Android boot completed, Wi-Fi reconnected,
+and the original `boot_a` SHA-256 was verified.
+
+Resume by identifying the stock firmware logging buffer and how
+the driver reads it after `EnableDbgLog=1` (CID `0x70`). Then capture
+firmware diagnostics around the shim's existing `SCAN_REQ_V2` using
+the RF policy image as the behavioral baseline. Keep board-specific
+calibration data in the private build artifacts.
+
+### Wi-Fi firmware log snapshot build
+
+The stock WLAN module's `fw_log_wifi_read` calls
+`connsys_log_read_to_user`. The stock conninfra tables confirm the
+MT6878 Wi-Fi log allocation at CONNSYS EMI + `0xb00000`, size
+`0x30000`, with 128 KiB primary and 32 KiB MCU rings.
+
+The opt-in `LAPIS_WIFI_SCAN_FW_LOG_PROBE` build uses the RF-policy
+directed-scan baseline. It checks both ring headers before scan TX
+and after the bounded scan wait. When metadata is valid in both
+snapshots, it reports producer movement modulo the ring and at most
+32 newly visible bytes per ring in pstore. It does not set
+`EnableDbgLog`, initialize EMI, or advance the read cursor, so a
+missing header or unchanged producer does not prove logging is broken.
+If no initialized producer is visible, use the stock log-handshake
+and CID 0x70 as the next separate test, not a scan-parameter change.
+
+Both variants compiled. With the flag off, the raw Image matched the
+previous RF-policy raw Image byte-for-byte. The opt-in boot image was
+packed from hash-verified stock boot but not loaded on the phone.
+Private build: `artifacts/.xnu27-wifi-fw-log.jTFmsA/wifi-fw-log-snapshot-probe.img`, SHA-256 `4df8861cad4f8f36d357115c1c3096d4766f454d4584d3d8e4cc627209c0fefe`.
+
+### Wi-Fi firmware log snapshot on hardware
+
+[Capture, 2026-12-03](captures/lapis_wifi_fw_log_snapshot_scan_2026-12-03.txt).
+Both EMI headers matched the stock layout, with valid read and write
+indices. The primary producer stayed at `0x19a24`, MCU at `0x7700`,
+with no observed change across the bounded scan wait. Calibration
+restore succeeded; scan TX completed, but there was no `SCAN_DONE`
+or beacon. This probe did not enable debug output; zero change is
+not evidence that the firmware did not process the command.
+Android completed boot, and the original `boot_a` was restored
+and hash-verified. Next run: add the stock `EnableDbgLog=1` request
+(CID `0x70`) as the isolated change, then repeat the snapshots.
+
+### Wi-Fi late EnableDbgLog on hardware
+
+[Capture, 2026-12-03](captures/lapis_wifi_fw_log_enabled_scan_2026-12-03.txt).
+The opt-in `LAPIS_WIFI_SCAN_FW_LOG_ENABLE_PROBE` adds the stock
+284-byte string command (CID 0x70) after RF policy and before BSS
+activation, using one extra TX descriptor. The scan payload and
+ten-second wait are unchanged, and the flag-off build matched the
+previous snapshot Image byte-for-byte. Test boot image SHA-256:
+`64c9d67faa8f9d8c1b57fcb0257845a843be610624d9f93dee386d355b739d22`.
+
+On lapis, the DMA descriptor completed (`0xc15c0000`, DIDX 1),
+which does not establish that firmware accepted or applied the
+setting. Primary producer `0x10833` and MCU producer `0x7700`
+did not move around either CID 0x70 or the scan. Scan TX completed
+without SCAN_DONE or beacons. Android completed boot and original
+boot_a was restored and hash-verified.
+
+Next comparison: use stock's early ordering (CID 0x70 before 0x8a)
+and confirm the firmware-side log handshake instead of interpreting
+descriptor completion as command acceptance. Keep scan parameters
+unchanged until the log path is observable.
+
+### Wi-Fi early EnableDbgLog on hardware
+
+[Capture, 2026-12-03](captures/lapis_wifi_fw_log_early_scan_2026-12-03.txt).
+The opt-in early build moves CID 0x70 just ahead of capability query
+0x8a and retains the same directed scan payload. The build with the
+early flag off matched the previous late-enable Image exactly. The
+early test boot image SHA-256 is
+`7a1281e48fb0b5e53725a138d64aae4ba5587211cbd9122b7ed5688d3f79ba60`.
+
+On hardware, CID 0x70 TX completed and the following capability
+reply matched. AP readiness marker was present; this marker is
+written by the host, not a firmware ACK. The primary producer,
+MCU producer, and IRQ counter stayed at `0x19bdb`, `0x7700`, and
+`0xba` respectively across those commands and the scan window.
+Scan TX still completed without SCAN_DONE or beacons. Android
+completed boot and the original boot_a was restored and hash-verified.
+
+Next: use working stock Android as a positive control for the exact
+Wi-Fi log region. Check whether producer/IRQ activity is observable
+during a controlled Wi-Fi startup and correlate it with conninfra
+log initialization and firmware start before changing the shim again.
+
+### Stock Android Wi-Fi log positive control
+
+[Capture, 2026-12-03](captures/lapis_wifi_stock_fw_log_control_2026-12-03.txt).
+On OS4.0.11.0.XPPMIXM, one Wi-Fi off/on cycle over USB recorded
+460,275 bytes in the stock driver's primary EMI-ring-to-cache
+messages over the 8.19 seconds after enable. The first 105,133-byte
+read was logged about 0.81 seconds after the enable mark. These are
+observed copied-byte samples, not an exact producer index or per-scan
+trace. The phone reconnected 2.16 seconds after enable. The boot ID
+and original boot_a SHA-256 were unchanged.
+
+Source distinction: stock conninfra updates the IRQ counter at header
++0x30 from the host's scheduling/interrupt path; its being flat in
+the shim is not independent evidence that firmware was silent.
+The host also publishes EMIFWLOG at +0x38. The stock primary-ring
+readouts are the positive evidence of data production. The MCU
+cache reported full during the transition, so no MCU-byte count
+can be inferred. The shim had no observed primary write-index
+advance; stock logging is active, but this comparison does not
+isolate the cause or prove a particular scan generates logs.
+
+Next compare host-side log initialization/lifecycle and notification
+handling against stock, then validate actual producer movement.
+Do not change scan fields or interpret the host-ready marker as
+firmware command acceptance.
+
+### Wi-Fi firmware-log lifecycle comparison
+
+Stock conninfra maps the full Wi-Fi allocation, fills the backing
+area, clears the common header and each ring subheader, sets host
+resume state, and writes descriptors and guard bytes. Only after the
+host cache/reader setup does it publish EMIFWLOG. In the stock
+WLAN module, `fw_log_wifi_inf_init` calls `connsys_log_init` and
+registers the event callback. The soc7_0 FW-log ops have a handler
+but no per-start init callback in the reference source. A simple
+Android Wi-Fi toggle need not recreate the ring allocation.
+
+The driver handles CCIF software-interrupt bit 0 as a firmware-log
+notification. The stock WLAN module contains the CCIF receive-status
+path and the calls into conninfra; conninfra then schedules the log
+worker and can drain ring data to cache. The shim was only reading
+the shared EMI area and does not run that host worker. This does not
+prove an unacknowledged notification explains the flat producer.
+
+The opt-in lifecycle probe records AP state, IRQ count, ready marker,
+guard validity and producer index immediately before WM release and
+alongside the existing active snapshots. It performs no new writes
+to EMI, does not access or acknowledge CCIF, and leaves scan fields
+unchanged. Both variants compiled; flag-off Image matched the early
+EnableDbgLog raw Image byte-for-byte. Packed local image (not yet
+booted): `artifacts/.xnu27-wifi-log-lifecycle.vskWDN/wifi-fw-log-lifecycle-probe.img`, SHA-256 `3e58ed5bd39ae0225650179719cbb45ec8d5c754898174ea7521fcd1a856ce1d`.
+
+Next use the snapshots to tell inherited/stale ring state from a
+valid descriptor and changed producer. If the layout is intact but
+the producer stays flat, verify the CCIF address translation on this
+build and sample notification status before considering an ACK test.
+
+### Wi-Fi firmware-log lifecycle hardware result
+
+[Capture, 2026-12-03](captures/lapis_wifi_fw_log_lifecycle_scan_2026-12-03.txt).
+Before releasing WM, inherited AP state was 1, EMIFWLOG was present,
+and both descriptors and 32-byte guards matched stock. Primary
+producer was 0xccc2. After WM startup and PHY restore, but before
+EnableDbgLog, it was 0x11557, a modulo advance of 0x4895 bytes
+(18,581). The primary reader pointer was still 0xccc2, the MCU
+producer stayed 0x7700, and the host IRQ counter stayed 0x1d6.
+Primary producer did not advance further during CID 0x70, the
+matched capability reply, or the subsequent scan wait. Scan TX
+completed but no SCAN_DONE or beacons were recorded. Android
+rebooted, Wi-Fi reconnected, and stock boot_a was hash-verified.
+
+The primary ring can receive fresh startup logs in the shim.
+Do not reset/reinitialize the ring merely to make logging work.
+Next capture a bounded copy of the newly produced startup records
+and sample the verified CCIF receive-status/notification path
+without acknowledging bits, before trying another scan tweak.
+
+### Wi-Fi startup log export (first hardware run)
+
+The staged-copy probe reproduced the pre-WM producer 0x1ab49 and
+post-startup 0x1f3de: the same 18,581-byte advance as before, and
+no later move during the scan. Ramoops retained the export markers,
+but the staged-copy export reported zero bytes, so there is no
+startup payload to decode from this run. SCAN_DONE was absent.
+Android completed boot and stock boot_a was restored and verified.
+Raw test console remains in the private startup-bytes build folder.
+
+Rebuilt the probe to emit directly from the primary ring after the
+unchanged scan wait, with a 24 KiB cap and a producer/consumer
+recheck. For a valid startup-only capture, compare the dump's
+reader against the recorded pre-WM producer and require the END
+marker and matching byte count before decoding; reject UNSTABLE.
+The direct image was built and pack-verified but not booted.
+Private test image:
+`artifacts/.xnu27-wifi-startup-direct.zGuLwJ/wifi-fw-log-startup-direct-probe.img`.
+SHA-256 `57ffed6a3cf51738bd06b6d19fd771f7d40568bb1cbaf90a3c891bbed5bb7bf7`.
+
+### Wi-Fi direct startup log capture
+
+On lapis, pre-WM producer and dump consumer both equaled 0x7ef6.
+The final producer was 0xc78b; export ended cleanly with all 18,581
+new bytes (0x4895) and no observed new bytes during scan. The private
+startup-fwlog.bin and startup-fwlog-summary.txt are in the direct
+startup build folder. Blob SHA-256:
+`3c07b71525c95bba98b8493e0f2c96e340c8d1e3816d7fc07e59b78e54a70b53`.
+
+The stock-format parser decoded 260 consecutive, readable
+0x55000062 text frames with no gaps. The tail reports calibration
+complete with backup data, antenna selection and WFSYS SCIF
+context initialization, then ends at `scif_state_transit master 0->1`.
+No explicit error/assert/timeout string was found in this captured
+window. This is a last visible log marker, not evidence that SCIF
+hung: the later capability query replied and scan TX completed, but
+SCAN_DONE was absent. Android completed boot and original boot_a
+was restored and hash-verified.
+
+Next compare the same stock firmware startup sequence beyond
+SCIF master 0->1 and correlate it with host notification and scan
+completion, retaining only relevant sanitized local log excerpts.
+
+### Stock firmware log after SCIF
+
+[Sanitized comparison](captures/lapis_wifi_stock_scif_compare_2026-12-03.txt).
+The vendor logger already holds the Wi-Fi log device and was recording
+to its own local file. A direct read returned zero, so the stock
+comparison used a bounded copy of that existing Wi-Fi-only file;
+the raw file stays in the private build folder. No logger service
+or log mode was changed.
+
+Both stock startup excerpts show the same SCIF master 0->1
+transition as the shim, then continue to TXM settings and
+`wsysCfgChipCap6GCap` capability configuration and routine
+MAC/PHY statistics. One then shows decoded NVRAM TLVs. Stock
+recorded scan completion ~1.69 s after Wi-Fi enable in the
+controlled run. The raw logger excerpts are not independently
+time-aligned to that exact scan. Android reconnected and its boot
+ID and stock boot_a checksum stayed the same.
+
+SCIF master 0->1 is normal startup, not a firmware error. Next
+align the post-capability host commands against the known-good
+trace: the shim sends Basic Config but does not replay the
+later stock 0x70 customer feature batches or the 0x5a RRM command.
+Treat these as candidates to isolate, not a proven cause.
+
+### Two stock scan features isolated for A/B
+
+On Android OS4.0.11.0.XPPMIXM, the installed WLAN module hash matched
+the reference capture. A temporary trace restricted to the two
+feature-send call sites inside wlanFeatureToFw captured ten complete
+284-byte CID 0x70 payloads (40 items), not general device traffic.
+Trace hooks were removed; the background-scan setting was restored,
+Wi-Fi reconnected, and boot ID and original boot_a were unchanged.
+The raw feature packets stay in private artifacts, SHA-256
+`372fb7ce1f65c63952d5e49d7fe7079e1b3abc4db3ffa2117b3f980bec49708e`.
+
+Both `AdapScan` and `DbdcMode` were explicitly sent as `0x0`.
+The opt-in probe reuses exactly those two stock item records in one
+well-formed set command before BSS activation. It deliberately does
+not replay the full customer-settings batches, including unrelated
+security options. The scan request and radio power policy are
+unchanged; the BSS/scan TX slots advance once to accommodate the
+extra packet. The flag-off raw Image matched the prior direct log
+probe exactly. Probe built and pack-verified but not booted:
+
+- `artifacts/.xnu27-wifi-scan-cfg-ab.0R7g87/wifi-two-stock-features-probe.img`
+- Image SHA-256: `951aa51b80a1cb51c14a3625614f34dbd2f156875ccf9045c1588dd00b3bf4a1`
+- Two-item payload SHA-256: `a46e561c78fa8b7a0ea39b423dd88eb94469a8e12a1ca3d9989e9eae0016f851`
+
+### Two stock scan features on hardware
+
+[Capture](captures/lapis_wifi_two_stock_features_2026-12-03.txt).
+The extra stock two-item CID 0x70 packet completed on TX15
+(`C15C0000`, DIDX 2). This is transport completion, not a
+firmware ACK. BSS and the same scan TX completed. No SCAN_DONE
+or beacons arrived; the primary producer did not move after
+the pre-EnableDbgLog snapshot. The log window contained 20,897
+bytes before these settings; 259 of the previous capture's 260
+records were also present, and the last marker remained SCIF
+master 0->1. The extra early text cannot be attributed to the
+later settings. Android completed boot and the original boot_a
+hash was verified after restoration.
+
+Do not repeat this two-feature change alone. Next compare the
+stock host/firmware response path with the shim after scan TX,
+looking for pending notification bits or RX completion without
+changing the request or sweeping more feature settings.
+
+### Android scan completion receive path
+
+[Stock trace](captures/lapis_wifi_stock_rx_path_2026-12-03.txt).
+A normal Android scan produced CID 3 followed by raw event ID 0x0d
+after 2.215510 s. Event length was 488, RXD word 0 was 0x38000200
+(512 bytes including 24 bytes of RX header), scan payload sequence
+was 3, state 7, version 4, and the event reported ten beacons.
+The immediately preceding non-data receive dispatch had software
+port 1. The soc7_0 mapping associates this event port with hardware
+RX ring 2; the raw event then reached scnEventScanDone. The
+handler's argument is the event payload, so sequence is decoded
+from the raw event probe, not that handler's byte +12.
+Temporary trace hooks were removed.
+
+The shim already watches hardware RX2 and its type/length parser
+rules agree with this raw event (with its own scan sequence).
+The last two-feature run did not report a received descriptor
+after the scan was submitted. To localize the difference, the
+opt-in RX state probe snapshots WFDMA interrupt status/enable,
+CIDX/DIDX, next descriptor word and processed counters on all
+four rings before scan submission and after the wait. It reads
+these registers only, does not ACK interrupts, and does not
+change the request. The flag-off Image matched the last probe
+byte-for-byte. The new image was pack-verified but not booted:
+`artifacts/.xnu27-wifi-rx-state.w1Hsmb/wifi-scan-rx-state-probe.img`
+SHA-256 `21b39e3ebec4b75f87e9a79991ad7754e77ee4cef7255ffb2db9d00eb3919a84`.
+
+### Scan RX state on hardware
+
+[Read-only RX snapshots](captures/lapis_wifi_scan_rx_state_2026-12-03.txt).
+Between scan submission and the end of the 10-second polling window,
+all four rings kept their CPU/device indices and next descriptor
+word unchanged. Hardware RX2 stayed CIDX 4, DIDX 5, next slot 5
+with word1 0x09300000 (DDONE clear). Processed count was zero on
+all monitored rings. INT_STA 0x08000004 and INT_ENA 0x20000000
+were already present before scan TX and did not change; do not
+ascribe the preexisting status bits to this scan. Scan TX completed
+but there was no DMA-visible SCAN_DONE or beacon. Android
+completed boot and the original boot_a hash was restored/verified.
+
+This rules out simply discarding a delivered response in the shim
+parser on this run, not whether firmware emitted a response that
+was blocked before DMA. Next compare the confirmed early control
+reply path against the scan command path. In particular stock
+soc7_0 config enables both MCU2HOST and TRX masks, while the shim
+capture showed only the MCU2HOST enable bit. Compare the stock
+status ACK and host ownership lifecycle before changing anything;
+merely enabling an interrupt is not proven to fix DMA delivery.
+
+### Stock scan interrupt acknowledgment and ownership
+
+[Stock scan IRQ trace](captures/lapis_wifi_stock_irq_ownership_2026-12-03.txt).
+One successful stock scan requested driver ownership (LPCTL write
+2) after the command was queued. Android acknowledged command TX
+completion by writing 0x08000000 to WFDMA INT_STA, acknowledged
+RX2 with 0x00000004 shortly before the raw SCAN_DONE handler,
+and returned ownership to firmware only afterward (LPCTL write
+1). Keeping host ownership through the scan is therefore not,
+by itself, a mismatch in this trace. The prior shim had both
+completion bits already latched before scan and did not clear
+them. Temporary trace probes were removed.
+
+The opt-in ACK comparison applies one stock-style W1C operation
+immediately before scan: only already-pending bits 2 and 27.
+It reads INT_STA again to check whether they cleared and retains
+the before/after RX snapshots. It does not change interrupt masks,
+ownership, the scan payload, or other statuses. The flag-off raw
+Image matched the previous RX-state baseline byte-for-byte. The
+new probe was built but not flashed or run:
+`artifacts/.xnu27-wifi-stale-irq-ack.MewVGW/wifi-stale-irq-ack-probe.img`
+SHA-256 `e46b6ef81767b7db4aacadd65ab0782c6edc586462fbb4f37cf909763dc7aed6`.
+
+### Stale interrupt acknowledgment on hardware
+
+[ACK and RX capture](captures/lapis_wifi_stale_irq_ack_2026-12-03.txt).
+W1C 0x08000004 visibly cleared INT_STA to zero immediately before
+the scan. During the unchanged 10-second wait, only the TX
+completion bit 0x08000000 reasserted. RX2 did not reassert, and
+all four RX index/descriptor snapshots were unchanged with zero
+processed. No SCAN_DONE or beacons appeared. Stale IRQ status
+does not explain the missing response in this probe. Android
+completed boot and original boot_a was restored and hash-verified.
+
+Next isolate whether the normal control path still responds after
+the scan by sending the previously verified read-only capability
+query as a separately indexed and sequence-matched control after
+the scan window. A reply would distinguish a scan-specific
+failure from a generally stalled control path; no reply would
+warrant further investigation of firmware/DMA state before
+tweaking scan configuration.
+
+### Capability control after scan on hardware
+
+[Control capture](captures/lapis_wifi_postscan_cap_2026-12-03.txt).
+The opt-in control did not change the original scan. It reissued
+the same read-only 0x8a query after the scan's ten-second window,
+using the retired capability buffer, a new TX slot and sequence
+0x2d. Baseline Image was byte-identical with the flag off.
+Probe image SHA-256:
+`ddf3e5ca25243131f7cb1476a59e6fe464da8bc06961197e169d43e99dda84d4`.
+
+The initial capability query matched on the same boot. The scan
+produced no SCAN_DONE. The later capability control completed TX
+(0xc0400000; DIDX 5) but no capability event was observed during
+its three-second window: event ID, length and elements stayed
+zero, and no late SCAN_DONE arrived. Thus the response problem
+is not limited to scan events by the end of this sequence.
+The result does not establish that the scan caused the loss.
+Android completed boot and original boot_a was restored and
+hash-verified.
+
+Next bracket the loss using the already-matched query as a
+read-only checkpoint between configuration stages (Basic Config,
+domain, NVRAM, RF policy, BSS) and before the scan, rather than
+changing scan fields. Prefer collecting multiple ordered
+checkpoints in one boot while keeping each reply uniquely
+sequence-matched.
+
+### Capability stage checkpoints on hardware
+
+[Checkpoint capture](captures/lapis_wifi_cap_checkpoints_2026-12-03.txt).
+The opt-in build inserted individually sequenced 0x8a checks:
+early repeat before Basic Config and after Basic Config, domain,
+NVRAM, RF policy, two stock features, and BSS activation. The
+flag-off baseline matched the prior post-scan Image. Probe boot
+image SHA-256:
+`608b8a05daf4dc27bad43d07af584a74b29bcfec3040ed41d33a381786090ff8`.
+
+All seven pre-scan checks matched with 25 TLVs each (sequence
+0x06, 0x08, 0x0b, 0x23, 0x2e, 0x30, 0x32). The scan TX completed
+without SCAN_DONE. The sole RX descriptor processed during the
+window was already pending before the scan and carried ID 0x07,
+not scan event 0x0d. The post-scan 0x8a at sequence 0x34
+completed TX but did not receive a reply. Stock boot_a was
+restored and hash-verified.
+
+Loss is bracketed between the successful post-BSS query and the
+failed post-scan query. The remaining variables include the scan
+command and elapsed wait. Next run a matched no-scan control:
+keep post-BSS checkpoint and the same ten-second interval but
+omit the scan request, then issue the same capability query.
+Do not attribute the loss to SCAN_REQ_V2 until that timing
+control distinguishes the two.
+
+### Ten-second no-scan control on hardware
+
+[Idle control capture](captures/lapis_wifi_idle_cap_control_2026-12-03.txt).
+The flag-off Image matched the sequential checkpoint baseline.
+Image SHA-256:
+`759596a999ef9618e7736fdbb161c1a84fb0481d7ad321c73c0e91b74678935c`.
+
+All seven preceding capability checks still matched. After BSS
+activation and the same stale-IRQ acknowledgment, the shim omitted
+SCAN_REQ_V2 and polled the RX rings for ten seconds. RX2 continued
+to deliver traffic (28 descriptors drained in the interval).
+The final 0x8a used the same on-wire sequence 0x34 as the failed
+post-scan control; because the scan descriptor was omitted it
+occupied the preceding physical TX slot. It returned a matching
+0xec event with 25 TLVs. The original boot_a was restored and
+hash-verified.
+
+The paired result strongly links the loss of replies to the scan
+path, rather than elapsed time or the pre-scan configuration
+alone. It does not prove a firmware crash or pinpoint a field.
+Next compare a full stock accepted scan payload against the shim
+byte-for-byte, redacting SSIDs/addresses and separating naturally
+variable fields from semantic differences. Keep the measured
+control available before changing one field group.
+
+### Matched stock scan payload and channel-list comparison
+
+[Masked comparison](captures/lapis_wifi_stock_scan_payload_compare_2026-12-03.txt).
+Captured 200 selected bytes of the 1192-byte scan structure
+at the stock driver's scan-specific send call. SSID text,
+MAC/BSSID storage, IE content, and unused padding were excluded
+in the probe, not simply hidden after saving. Both directed
+stock requests had sequence-matched SCAN_DONE. The first used
+flags 0x13; the second used flags 0x02, like the shim. Apart
+from dynamic sequence, every compared byte in the second stock
+request matched the shim's semantic model except the explicit
+channel count and pairs. Both stock requests used 21 pairs;
+the shim used three. No conclusion is made about masked bytes.
+Temporary probes were removed, scan-availability setting was
+restored, Android did not reboot, and Wi-Fi reconnected.
+
+An opt-in probe changes only the channel list/count to the 21
+pairs observed in the successful 0x02 request, retaining the
+synthetic SSID, country/domain and power policy, and capability
+checkpoints. Flag-off Image matched the prior scan-checkpoint
+baseline byte-for-byte. Packed but not flashed:
+`artifacts/.xnu27-wifi-stock-channels.4oCWKz/wifi-stock-channels-probe.img`
+SHA-256 `879bc3b5d90f6b4c1e8abc04ac840fb8b593e76ac7bf1d15b7fb1a7e9717cb3e`.
+
+### Stock channel-list probe on hardware
+
+[Capture](captures/lapis_wifi_stock_channels_probe_2026-12-03.txt).
+All seven pre-scan capability checks matched. The stock 21-channel
+list was present (count 0x15) and CID 0x03 TX completed. RX2
+returned an event with ID 0x07, not a scan-completion event;
+no 0x0d or beacons were recorded. The later CID 0x8a query also
+completed TX but did not receive a matched reply. The 21-channel
+list alone did not fix the failure. The original boot_a was
+restored and hash-verified.
+
+Do not repeat the channel-list test as a fix. For the next stock
+comparison, classify masked address fields (zero, broadcast, or
+specific) on-device without retaining actual addresses, and compare
+the full command descriptor plus BSS/scan prerequisites. This
+preserves privacy while checking assumptions in fields that the
+previous masked comparison could not rule out.
+
+### Stock scan TX header, address roles and BSS prerequisites
+
+[Sanitized trace](captures/lapis_wifi_stock_scan_header_bss_2026-12-03.txt).
+Both accepted directed requests had zero ordinary BSSID. For
+the flags=0x02 request, random-MAC storage was also zero, the
+same as the current shim; the flags=0x13 request had a specific
+random MAC, consistent with random-MAC/random-sequence flags.
+Actual addresses were classified in the phone's trace output
+pipeline, never exported or saved in the computer capture.
+SSID strings and network identities were not captured.
+
+All 16 command-header words matched the shim after masking the
+dynamic high-byte command sequence in DW9. This comparison is
+at the stock TX descriptor builder, not an assertion about
+every downstream write. The stock trace still shows two
+pre-scan actions missing in the shim: the RRM capability
+command CID 0x5a, and activation/deactivation of BSS 4 before
+the first AIS scan. Its immediate AIS activation had the same
+non-address fields as the shim (BSS 0, active 1, network 0,
+own index 0, WTBL 5, link 0). None of the differences is a
+proven prerequisite yet.
+
+Next capture and isolate the exact stock 0x5a payload before
+considering replay; do not combine it with the BSS 4 lifecycle
+in the first comparison. No flash or reboot in this capture:
+temporary hooks were removed, Android boot ID was unchanged,
+background scan setting was restored, and Wi-Fi reconnected.
+
+### Stock AIS RRM command isolated
+
+[Capture](captures/lapis_wifi_stock_rrm_2026-12-03.txt). The installed
+WLAN module hash matched the reference. A probe at the verified
+`aisFsmInit` send call captured CID 0x5a, 44 bytes, for AIS BSS 0.
+Version and enable were both 1. No unrelated command payloads
+were read. Wi-Fi reconnected, background-scan preference was
+restored, the trace hook was removed, and Android did not reboot.
+
+The opt-in test sends the exact captured capability command after
+Basic Config and before domain setup, as on the stock path. It
+does not add a BSS 4 lifecycle or change the scan/21-channel
+payload. It verifies TX and leaves the existing capability
+checkpoints in place. The flag-off build matched the stock-channel
+probe byte-for-byte. New image built and pack-verified, not flashed:
+`artifacts/.xnu27-wifi-rrm-ab.Fm9bXQ/wifi-stock-rrm-probe.img`
+SHA-256 `de984c5b3b4602ad78ce3389df26d1dca33912ba5e953f0d199ab198394e3775`.
+
+### Stock RRM test on hardware
+
+[Capture](captures/lapis_wifi_stock_rrm_probe_2026-12-03.txt).
+CID 0x5a completed TX (0xc06c0000, DIDX 1). All seven pre-scan
+capability queries matched, including after BSS activation.
+The 21-channel scan completed TX but produced no SCAN_DONE or
+beacons; the post-scan capability query also had no matched
+reply. Stock RRM by itself did not fix the failure. Original
+boot_a was restored and hash-verified.
+
+Next isolate the observed temporary BSS 4 activation/deactivation
+prior to AIS BSS 0. Compare its command fields and address
+semantics on stock; keep the scan payload and other prerequisites
+fixed so both changes are not attributed to one result.
+
+### Temporary stock BSS 4 lifecycle isolated
+
+[Address-class trace](captures/lapis_wifi_stock_bss4_lifecycle_2026-12-03.txt).
+During Android startup two BSS 4 activation/deactivation pairs
+preceded the first AIS BSS 0 activation. All four BSS 4 packets
+used network type 1, own index 4, WTBL index 4 and link byte 0.
+Activation used a locally administered unicast address distinct
+from AIS; deactivation used zero. The first observed AIS
+activation was global-unicast class; a later one was local.
+Address comparison ran inside Android; no MAC bytes were exported
+or retained. Wi-Fi reconnected, the background scan preference
+was restored and temporary trace hooks were removed. Android did
+not reboot.
+
+The opt-in probe adds exactly two temporary BSS 4 on/off pairs
+before AIS, using a synthetic distinct local address on activation
+and zero on deactivation. AIS BSS 0 and the scan request are
+unchanged. RRM and the other diagnostic checkpoints remain in the
+baseline; flag-off Image matched the prior RRM build byte-for-byte.
+Image built and pack-verified but not flashed:
+`artifacts/.xnu27-wifi-bss4-ab.gJO6Ef/wifi-stock-bss4-probe.img`
+SHA-256 `74980fd77a0e48930609115fed32df0a2aca15f0fe6992c41b77c591fb514ccf`.
+
+### Temporary BSS 4 lifecycle on hardware
+
+[Capture](captures/lapis_wifi_stock_bss4_probe_2026-12-03.txt).
+Both on/off pairs completed TX. All seven pre-scan capability
+queries matched, including after AIS BSS 0 activation. The
+unchanged 21-channel scan completed TX; RX2 advanced by one
+entry for event 0x07, not SCAN_DONE. No beacons or matched
+post-scan capability reply were observed. The temporary BSS 4
+pairs were not sufficient to fix scan. Android returned by
+warm reset and the original boot_a was restored and verified.
+
+Next compare how stock selects the AIS BSS 0 address and how the
+shim interprets the firmware capability reply, retaining only
+address classifications and equality checks. Do not treat the
+different address class as a proven cause or change scan fields
+without stronger evidence.
+
+### AIS address selection comparison (no flash)
+
+The locally saved OEM WLAN module matched the running Android
+module by SHA-256. Its capability dispatch table maps tag 7 to
+`nicCfgChipCapMacAddr`; the handler reads bytes 0–5 of the TLV
+body and considers nonzero unicast valid. The shim uses the same
+tag and offset. The earlier shim tag mask `0x7D777FF1` includes
+tag 7, but a matched event does not guarantee a usable address.
+
+The OEM driver can subsequently replace the embedded address
+with a valid host-supplied address (configured override or host
+NVRAM path), or generate one if neither source is valid. The
+previous hardware test explicitly logged the shim's fallback to
+its synthetic local address; the existing log cannot distinguish
+all-zero, multicast, or a missing usable candidate in the final
+pre-scan reply. The first stock AIS activation was globally
+administered; a later activation was locally administered. No
+source-selection message was found in the available Android
+kernel log, so the active stock source remains unverified.
+
+Next record each matched tag 7 candidate's presence, body length,
+and validity class only. Then compare the OEM selected source
+with the live stock AIS activation without exporting MAC bytes.
+Do not change the scan request or flash based on address class
+alone.
+
+Checkpoint convention: make a local Git commit after each completed
+experiment, with only relevant source and sanitized results. Keep
+boot images, raw traces, identifiers and calibration data out of Git.

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build the lapis XNU boot shim (default) or the register-dump probe as a raw
 # arm64 Image (no payload).
-#   tools/lapis_shim/build.sh OUTDIR dual [PROBE]   (PROBE: tvib, tdsi: behind Volume down)
+#   tools/lapis_shim/build.sh OUTDIR dual [PROBE]   (e.g. twifi behind Volume Down)
 #   tools/lapis_shim/build.sh OUTDIR [shim|dual|regdump|pstest|tchip|tufs|tnvt|tspi|tkeys|tpmic|tgauge|tchg|tvib|tdsi|tbl|tamp|taud|ttone|tcpu|tgpu|tcsf|tusb]
 # Pack the shim with a SWEETXNU payload into a boot_b copy with
 #   tools/lapis_boot_pack.py STOCK OUT.img --image OUTDIR/Image --append PAYLOAD
