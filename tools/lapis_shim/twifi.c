@@ -1166,7 +1166,16 @@ _Static_assert(sizeof(wifi_dbdc_policy) == 36 &&
 #else
 #define WFDMA_BSS4_COMMANDS 0u
 #endif
-#define WFDMA_BSS_ON_TX (WFDMA_FEATURE_TX + 1u + WFDMA_CHECK_SLOT + WFDMA_BSS4_COMMANDS)
+#ifdef LAPIS_WIFI_STOCK_STA_PS_PROBE
+#if !defined(LAPIS_WIFI_STOCK_BSS4_PROBE) || !defined(LAPIS_WIFI_SLEEPY_SCAN_DIAG)
+#error "Mode-2 power profile A/B requires the BSS4 and sleepy diagnosis baseline"
+#endif
+#define WFDMA_STA_PS_SLOT 1u
+#else
+#define WFDMA_STA_PS_SLOT 0u
+#endif
+#define WFDMA_BSS4_FIRST_TX (WFDMA_FEATURE_TX + 1u + WFDMA_CHECK_SLOT)
+#define WFDMA_BSS_ON_TX (WFDMA_BSS4_FIRST_TX + WFDMA_BSS4_COMMANDS + WFDMA_STA_PS_SLOT)
 #elif defined(LAPIS_WIFI_SCAN_FW_LOG_ENABLE_PROBE) && !defined(LAPIS_WIFI_SCAN_FW_LOG_EARLY_PROBE)
 #define WFDMA_BSS_ON_TX (WFDMA_RF_POLICY_END_TX + 1u)
 #else
@@ -2086,7 +2095,7 @@ static int probe_wfdma_bss4(const uint8_t *ais_mac, unsigned *next_event)
 	if (same)
 		local_mac[5] ^= 1u;
 
-	const unsigned first = WFDMA_BSS_ON_TX - WFDMA_BSS4_COMMANDS;
+	const unsigned first = WFDMA_BSS4_FIRST_TX;
 	uint32_t buffer = wfdma_aux_buffer();
 	volatile uint8_t *data = (volatile uint8_t *)(uintptr_t)(buffer + 64u);
 	_Static_assert(WFDMA_BSS_PAYLOAD == 12u && WFDMA_BSS4_COMMANDS == 4u,
@@ -2121,6 +2130,37 @@ static int probe_wfdma_bss4(const uint8_t *ais_mac, unsigned *next_event)
 }
 #endif
 
+#ifdef LAPIS_WIFI_STOCK_STA_PS_PROBE
+/* From the interactive stock trace: BSS 0, profile 2, two reserved zeros.
+ * This is station power saving; transmit power limits remain unchanged. */
+static int probe_wfdma_stock_sta_ps(unsigned *next_event)
+{
+	static const uint8_t profile[] = { 0, 2, 0, 0 };
+	const unsigned index = WFDMA_BSS_ON_TX - 1u;
+	const unsigned slot = index % WFDMA_TEST_COUNT;
+	const unsigned didx = (slot + 1u) % WFDMA_TEST_COUNT;
+	_Static_assert(WFDMA_BSS4_FIRST_TX + WFDMA_BSS4_COMMANDS + 1u == WFDMA_BSS_ON_TX,
+	    "exactly one profile descriptor between temporary BSS 4 and AIS");
+	if (!wait_status_ms(WFDMA_TX15 + 12, UINT32_MAX, slot, 100))
+		return 0;
+
+	uint32_t buffer = wfdma_aux_buffer();
+	volatile uint8_t *cmd = (volatile uint8_t *)(uintptr_t)buffer;
+	for (unsigned i = 0; i < 64; i++)
+		cmd[i] = 0;
+	for (unsigned i = 0; i < sizeof(profile); i++)
+		cmd[64 + i] = profile[i];
+	con_hex2("LAPIS WIFI stock STA PS", "CID 0x05 mode=", profile[1], " sequence=", index + 1u);
+	volatile uint32_t *tx = wfdma_submit_set(buffer, index, 0x05, sizeof(profile));
+	if (!wait_status_ms((uintptr_t)&tx[1], WFDMA_DESC_DONE, WFDMA_DESC_DONE, 1000) ||
+	    !wait_status_ms(WFDMA_TX15 + 12, UINT32_MAX, didx, 100))
+		return 0;
+	con_hex2("LAPIS WIFI stock STA PS", "TX=", tx[1], " DIDX=", read_status(WFDMA_TX15 + 12));
+	replenish_wfdma_rx(2, next_event);
+	return 1;
+}
+#endif
+
 #ifdef LAPIS_WIFI_HOST_AIS_MAC_PROBE
 #if !defined(LAPIS_WIFI_SCAN_NVRAM_PROBE) || !defined(LAPIS_WIFI_CAP_MAC_CLASS_PROBE)
 #error "Host AIS MAC A/B requires verified NVRAM and the diagnostic baseline"
@@ -2141,7 +2181,7 @@ static void probe_wfdma_scan(unsigned next_event, uint64_t frequency)
 	}
 	/* DDONE can become visible before the device index advances. */
 #ifdef LAPIS_WIFI_STOCK_BSS4_PROBE
-	const unsigned first_bss_tx = WFDMA_BSS_ON_TX - WFDMA_BSS4_COMMANDS;
+	const unsigned first_bss_tx = WFDMA_BSS4_FIRST_TX;
 #else
 	const unsigned first_bss_tx = WFDMA_BSS_ON_TX;
 #endif
@@ -2186,6 +2226,13 @@ static void probe_wfdma_scan(unsigned next_event, uint64_t frequency)
 #ifdef LAPIS_WIFI_STOCK_BSS4_PROBE
 	if (!probe_wfdma_bss4(mac, &next_rx[2])) {
 		con_str("LAPIS WIFI stock BSS4", "TX incomplete; returning to Android");
+		dual_reboot();
+		return;
+	}
+#endif
+#ifdef LAPIS_WIFI_STOCK_STA_PS_PROBE
+	if (!probe_wfdma_stock_sta_ps(&next_rx[2])) {
+		con_str("LAPIS WIFI stock STA PS", "TX incomplete; returning to Android");
 		dual_reboot();
 		return;
 	}
@@ -3236,6 +3283,8 @@ void shim_main(uint64_t dtb, uint64_t el_mask)
 	con_str("LAPIS WIFI", "WLAN WFDMA BSS only probe");
 #elif defined(LAPIS_WIFI_IDLE_CAP_CONTROL)
 	con_str("LAPIS WIFI", "WLAN WFDMA ten-second no-scan capability control");
+#elif defined(LAPIS_WIFI_STOCK_STA_PS_PROBE)
+	con_str("LAPIS WIFI", "WLAN WFDMA scan with stock mode-2 profile");
 #elif defined(LAPIS_WIFI_SLEEPY_SCAN_DIAG)
 	con_str("LAPIS WIFI", "WLAN WFDMA scan with sleepy status diagnostics");
 #elif defined(LAPIS_WIFI_HOST_AIS_MAC_PROBE)

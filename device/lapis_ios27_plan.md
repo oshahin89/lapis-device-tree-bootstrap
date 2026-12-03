@@ -2994,3 +2994,22 @@ boot ID did not change. The next isolated test can reproduce
 only the four-byte CID 0x05 for BSS 0 (mode 2), after the
 temporary BSS 4 commands and before AIS activation. Leave
 CID 0x58, ownership, scan and regulatory settings unchanged.
+
+### Isolated stock station power-save profile prepared (not flashed)
+
+The opt-in `LAPIS_WIFI_STOCK_STA_PS_PROBE` adds exactly one
+CID 0x05 with the four verified bytes (BSS 0, mode 2, two
+zeros), after the two temporary BSS 4 pairs and before first
+AIS activation. It waits for the TX completion bit and device
+index before reuse, or returns to Android. Completion is not
+a firmware acceptance event. Inserted slot shifts subsequent
+transport sequences by one; the scan body is unchanged.
+No suspend/resume notifications, RF limit, ownership or AIS
+address changes were added. Existing sleepy readbacks are kept.
+
+Flag-off Image matched the hardware-tested sleepy diagnostic
+build byte-for-byte; both builds passed, all private inputs
+matched, and the image was pack-verified with stock Android
+fallback. Hardware run is pending:
+`artifacts/.xnu27-wifi-stock-sta-ps.Il7Wyi/wifi-stock-sta-ps-probe.img`
+SHA-256 `d0c9a4ecc1feea68bd35b7db7e97ba82d13119606d980440115c206502859c7e`.
