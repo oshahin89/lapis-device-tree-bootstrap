@@ -1354,6 +1354,15 @@ static void read_wfdma_scan_done(uintptr_t buffer, uint32_t length)
 }
 #endif
 
+#if defined(LAPIS_WIFI_WM_LIVENESS_IDLE_CONTROL) && !defined(LAPIS_WIFI_WM_LIVENESS_PROBE)
+#error "The matched idle control requires WM liveness sampling"
+#endif
+#ifdef LAPIS_WIFI_WM_LIVENESS_PROBE
+#if !defined(LAPIS_WIFI_WM_TIMELINE_PROBE) || !defined(LAPIS_WIFI_SLEEPY_SCAN_DIAG) || !defined(LAPIS_WIFI_SCAN_CCIF_ACK_ONCE_PROBE) || !defined(LAPIS_WIFI_STOCK_BSS0_NOTIFY_PROBE) || defined(LAPIS_WIFI_IDLE_CAP_CONTROL)
+#error "WM liveness pair uses the tested comparison baseline"
+#endif
+#endif
+
 #ifdef LAPIS_WIFI_SLEEPY_SCAN_DIAG
 #if !defined(LAPIS_WIFI_HOST_OWN_PROBE) || !defined(LAPIS_WIFI_HOST_AIS_MAC_PROBE) || !defined(LAPIS_WIFI_SCAN_POLL_RESET_PROBE)
 #error "Sleepy scan diagnosis requires the verified host AIS and ownership baseline"
@@ -1441,6 +1450,11 @@ static void wfdma_sleepy_owner_snapshot(const char *phase, unsigned seconds)
 #ifdef LAPIS_WIFI_SCAN_CCIF_LOG_DIAG
 	wfdma_scan_ccif_snapshot(seconds);
 #endif
+#ifdef LAPIS_WIFI_WM_LIVENESS_PROBE
+	con_hex2("LAPIS WIFI WM liveness", "elapsed_s=", seconds, " PC=", read_status(WFSYS_PC_LOG));
+	con_hex2("LAPIS WIFI WM liveness", "MON=", read_status(WFSYS_MON_OUTPUT),
+	    " ROM=", read_status(WFSYS_ROM_INDEX));
+#endif
 }
 #endif
 
@@ -1504,7 +1518,15 @@ static volatile uint32_t *wfdma_submit_set(uint32_t buffer, unsigned command_ind
 	cmd[0] = 0x01000000u | length;
 	cmd[1] = 0x00010000u;
 	cmd[8] = length - 32;
+#ifdef LAPIS_WIFI_WM_LIVENESS_IDLE_CONTROL
+	/* Compact the physical TX slot after omitting CID 0x03 but retain
+	 * the resume command's wire sequence for the matched comparison. */
+	const unsigned seq = command_index + 1u +
+	    (command == 0x58 && command_index == WFDMA_SCAN_TX);
+	cmd[9] = (seq << 24) | 0x0001a000u | command;
+#else
 	cmd[9] = ((command_index + 1) << 24) | 0x0001a000u | command;
+#endif
 	unsigned slot = command_index % WFDMA_TEST_COUNT;
 	volatile uint32_t *tx = (volatile uint32_t *)(uintptr_t)(WFDMA_TEST_TX + slot * 16);
 	tx[0] = buffer;
@@ -1975,7 +1997,12 @@ static int probe_wfdma_bss0_notify(unsigned index, unsigned suspend, unsigned *n
 	cmd[65] = suspend ? 1u : 0u;
 	unsigned elapsed_ms = timer_hz ? (unsigned)((ticks() - scan_start) * 1000u / timer_hz) : 0;
 	volatile uint32_t *tx = wfdma_submit_set(buffer, index, 0x58, payload);
+#ifdef LAPIS_WIFI_WM_LIVENESS_IDLE_CONTROL
+	const unsigned seq = index + 1u + (!suspend && index == WFDMA_SCAN_TX);
+	con_hex2("LAPIS WIFI stock BSS0 notify", "suspended=", suspend, " sequence=", seq);
+#else
 	con_hex2("LAPIS WIFI stock BSS0 notify", "suspended=", suspend, " sequence=", index + 1u);
+#endif
 	if (!suspend)
 		con_hex("LAPIS WIFI stock BSS0 notify resume elapsed ms", elapsed_ms);
 	if (!wait_status_ms((uintptr_t)&tx[1], WFDMA_DESC_DONE, WFDMA_DESC_DONE, 100) ||
@@ -2009,8 +2036,23 @@ static uint32_t wfdma_scan_request(uint32_t buffer, unsigned command_index, uint
 		wfdma_sleepy_phase = 1;
 	}
 #endif
+#ifdef LAPIS_WIFI_WM_LIVENESS_IDLE_CONTROL
+	volatile uint32_t *tx = command == 3 ? 0 :
+	    wfdma_submit_set(buffer, command_index, command, payload_size);
+	if (!tx)
+		con_str("LAPIS WIFI WM liveness", "Control: no CID 0x03 descriptor submitted");
+#else
 	volatile uint32_t *tx = wfdma_submit_set(buffer, command_index, command, payload_size);
+#endif
 	uint64_t start = ticks();
+#ifdef LAPIS_WIFI_WM_LIVENESS_PROBE
+	unsigned pc_count = 0, pc_valid = 0, pc_changes = 0;
+	uint32_t pc_previous = 0;
+	uint64_t pc_next = 0;
+	uint64_t pc_interval = frequency / 500u; /* 20 ms in a ten-second window */
+	if (!pc_interval)
+		pc_interval = 1;
+#endif
 #ifdef LAPIS_WIFI_STOCK_BSS0_NOTIFY_PROBE
 	int resume_complete = command != 3;
 	const uint64_t timer_hz = frequency / 10u; /* full scan call supplies ten seconds */
@@ -2024,16 +2066,45 @@ static uint32_t wfdma_scan_request(uint32_t buffer, unsigned command_index, uint
 	do {
 		for (unsigned ring = 0; ring < 4; ring++)
 			wfdma_scan_rx_count[ring] += replenish_wfdma_rx(ring, &next_rx[ring]);
+#ifdef LAPIS_WIFI_WM_LIVENESS_IDLE_CONTROL
+		status = tx ? tx[1] : 0;
+#else
 		status = tx[1];
+#endif
+#ifdef LAPIS_WIFI_WM_LIVENESS_PROBE
+		const uint64_t elapsed = ticks() - start;
+		if (command == 3 && pc_count < 500u && elapsed >= pc_next) {
+			uint32_t pc = read_status(WFSYS_PC_LOG);
+			pc_count++;
+			if (pc && wlan_status_valid(pc)) {
+				if (pc_previous && pc_previous != pc)
+					pc_changes++;
+				pc_previous = pc;
+				pc_valid++;
+			} else {
+				pc_previous = 0;
+			}
+			pc_next = elapsed + pc_interval;
+		}
+#endif
 #ifdef LAPIS_WIFI_STOCK_BSS0_NOTIFY_PROBE
 		if (!resume_complete && ticks() - start >= resume_after) {
+#ifdef LAPIS_WIFI_WM_LIVENESS_IDLE_CONTROL
+			const unsigned resume_index = command_index + (tx != 0);
+			if (tx && !(status & WFDMA_DESC_DONE) &&
+#else
 			if (!(status & WFDMA_DESC_DONE) &&
+#endif
 			    !wait_status_ms((uintptr_t)&tx[1], WFDMA_DESC_DONE, WFDMA_DESC_DONE, 100)) {
 				con_str("LAPIS WIFI stock BSS0 notify", "Scan TX did not retire before resume");
 				dual_reboot();
 				return 0;
 			}
+#ifdef LAPIS_WIFI_WM_LIVENESS_IDLE_CONTROL
+			if (!probe_wfdma_bss0_notify(resume_index, 0, &next_rx[2], start, timer_hz)) {
+#else
 			if (!probe_wfdma_bss0_notify(command_index + 1u, 0, &next_rx[2], start, timer_hz)) {
+#endif
 				con_str("LAPIS WIFI stock BSS0 notify", "Resume TX incomplete; returning to Android");
 				dual_reboot();
 				return 0;
@@ -2042,7 +2113,11 @@ static uint32_t wfdma_scan_request(uint32_t buffer, unsigned command_index, uint
 		}
 		if (resume_complete)
 #endif
+#ifdef LAPIS_WIFI_WM_LIVENESS_PROBE
+		if ((status & WFDMA_DESC_DONE) && command != 3)
+#else
 		if ((status & WFDMA_DESC_DONE) && (command != 3 || wfdma_scan_event_seen))
+#endif
 			break;
 #ifdef LAPIS_WIFI_SLEEPY_SCAN_DIAG
 		if (command == 3 && sample < 10u && ticks() - start >= interval * sample) {
@@ -2051,6 +2126,13 @@ static uint32_t wfdma_scan_request(uint32_t buffer, unsigned command_index, uint
 		}
 #endif
 	} while (ticks() - start < frequency);
+#ifdef LAPIS_WIFI_WM_LIVENESS_PROBE
+	if (command == 3) {
+		con_hex2("LAPIS WIFI WM liveness", "pc samples=", pc_count, " nonzero valid=", pc_valid);
+		con_hex2("LAPIS WIFI WM liveness", "pc changes=", pc_changes,
+		    " RX2 drained=", wfdma_scan_rx_count[2]);
+	}
+#endif
 #ifdef LAPIS_WIFI_SLEEPY_SCAN_DIAG
 	if (command == 3) {
 		wfdma_sleepy_phase = 2;
@@ -2107,12 +2189,21 @@ static int probe_wfdma_enable_fwlog(unsigned *next_event)
 #ifdef LAPIS_WIFI_POST_SCAN_CAP_PROBE
 static void probe_wfdma_post_scan_cap(unsigned next_rx[4], uint64_t frequency)
 {
+#ifdef LAPIS_WIFI_WM_LIVENESS_IDLE_CONTROL
+	const unsigned index = WFDMA_SCAN_TX + WFDMA_BSS0_NOTIFY_SLOT;
+	const unsigned slot = index % WFDMA_TEST_COUNT;
+	const unsigned seq = index + 2u;
+#else
 	const unsigned index = WFDMA_SCAN_TX + 1u + WFDMA_BSS0_NOTIFY_SLOT;
 	const unsigned slot = index % WFDMA_TEST_COUNT;
 	const unsigned seq = index + 1u;
+#endif
 	_Static_assert(WFDMA_SCAN_TX + 2u + WFDMA_BSS0_NOTIFY_SLOT < 256u,
 	    "post-scan capability sequence fits");
-	if (!(wfdma_scan_tx & WFDMA_DESC_DONE) ||
+	if (
+#ifndef LAPIS_WIFI_WM_LIVENESS_IDLE_CONTROL
+	    !(wfdma_scan_tx & WFDMA_DESC_DONE) ||
+#endif
 	    !wait_status_ms(WFDMA_TX15 + 12, UINT32_MAX, slot, 100)) {
 		con_str("LAPIS WIFI postscan", "Skipped: scan TX did not retire");
 		return;
@@ -2506,8 +2597,12 @@ static void probe_wfdma_scan(unsigned next_event, uint64_t frequency)
 	wfdma_set_first_scan_addr(scan);
 	con_hex("LAPIS WIFI scan flags with synthetic local address", scan[6]);
 #endif
+#ifdef LAPIS_WIFI_WM_LIVENESS_IDLE_CONTROL
+	con_str("LAPIS WIFI scan", "Measuring the matched window without SCAN_REQ_V2");
+#else
 	wfdma_scan_sent = 1;
 	con_str("LAPIS WIFI scan", "Submitting SCAN_REQ_V2");
+#endif
 #if defined(LAPIS_WIFI_SCAN_POLL_RESET_PROBE)
 	/*
 	 * Poll the bounded scan wait, record the TX status and SCAN_DONE,
@@ -2528,11 +2623,13 @@ static void probe_wfdma_scan(unsigned next_event, uint64_t frequency)
 #ifdef LAPIS_WIFI_SCAN_FW_LOG_STARTUP_BYTES_PROBE
 	wifi_startup_emit();
 #endif
+#ifndef LAPIS_WIFI_WM_LIVENESS_IDLE_CONTROL
 	con_hex("LAPIS WIFI scan SCAN_REQ_V2 TX", wfdma_scan_tx);
 	con_str("LAPIS WIFI scan", wfdma_scan_event_seen ?
 	    "SCAN_DONE received" : "SCAN_DONE not seen");
 	con_hex2("LAPIS WIFI scan", "SCAN_DONE=", wfdma_scan_event,
 	    " beacons=", wfdma_scan_beacons);
+#endif
 #ifdef LAPIS_WIFI_POST_SCAN_CAP_PROBE
 	probe_wfdma_post_scan_cap(next_rx, frequency);
 #endif
@@ -3438,6 +3535,10 @@ void shim_main(uint64_t dtb, uint64_t el_mask)
 	con_str("LAPIS WIFI", "WLAN WFDMA BSS only probe");
 #elif defined(LAPIS_WIFI_IDLE_CAP_CONTROL)
 	con_str("LAPIS WIFI", "WLAN WFDMA ten-second no-scan capability control");
+#elif defined(LAPIS_WIFI_WM_LIVENESS_IDLE_CONTROL)
+	con_str("LAPIS WIFI", "WLAN WFDMA WM liveness idle comparison");
+#elif defined(LAPIS_WIFI_WM_LIVENESS_PROBE)
+	con_str("LAPIS WIFI", "WLAN WFDMA WM liveness scan comparison");
 #elif defined(LAPIS_WIFI_SCAN_CCIF_ACK_ONCE_PROBE)
 	con_str("LAPIS WIFI", "WLAN WFDMA scan with one CCIF log acknowledgment");
 #elif defined(LAPIS_WIFI_SCAN_CCIF_LOG_DIAG)

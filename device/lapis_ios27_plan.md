@@ -3331,3 +3331,24 @@ and Android completed boot. Do not repeat ACKs as a scan fix
 or add cursor writes based on this result. Next compare actual
 WM liveness around scan dispatch with the no-scan control,
 using existing verified readbacks and an unchanged scan body.
+
+### Matched WM liveness scan and idle probes prepared (not flashed)
+
+The paired WM diagnostic adds periodic reads of the existing WM PC
+register (up to 500 observations, approximately every 20 ms) and
+PC/monitor/ROM snapshots alongside the existing telemetry. Both
+wait ten seconds, retain the same pre-scan setup and one verified
+CCIF ACK, schedule the same BSS 0 resume after 29 ms, and end with
+the same on-wire capability query. The idle build omits the CID
+0x03 descriptor and compacts the physical TX slots after it while
+preserving resume and post-window wire sequence numbers. A fixed
+PC sample is not by itself proof of a firmware hang.
+
+Both variants built and were pack-verified with stock Android
+fallback. The non-instrumented build matched the previous
+hardware-tested image byte-for-byte; private inputs match.
+Hardware result is pending. Start with the idle control, then run
+the scan variant after restoring stock between them.
+
+- `artifacts/.xnu27-wifi-wm-liveness.dOu8gO/wifi-wm-liveness-idle.img`: SHA-256 `b7c927e643627710b0042927df693829271c95ae841270d13159ba65d067f0a3`.
+- `artifacts/.xnu27-wifi-wm-liveness.dOu8gO/wifi-wm-liveness-scan.img`: SHA-256 `08ca9ce098ba6f26c367bfe17b80480f70e026fb8895c6c18a1074e03ac035a2`.
