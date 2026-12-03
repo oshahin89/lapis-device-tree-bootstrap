@@ -3457,3 +3457,22 @@ and complete idle results.
 
 - `artifacts/.xnu27-wifi-usb-entry.JavDeY/wifi-usb-entry-idle.img`: SHA-256 `86bc8e88a8d105ca0c80a31bf1e2a86167e996218741f3138ba9c2b137d38a97`.
 - `artifacts/.xnu27-wifi-usb-entry.JavDeY/wifi-usb-entry-scan.img`: SHA-256 `049e1516dcba265cd45e1e0132d291f05579547bc26779d4c7baa34dd9c09ae4`.
+
+### USB-witnessed WM idle control on hardware
+
+[Capture](captures/lapis_wifi_usb_entry_idle_2026-12-03.txt).
+The host saw the exact entry witness for about 11.6 seconds.
+The phone recorded configuration without forced VBUS, restored
+USB controller state, then entered the Wi-Fi idle path.
+
+All seven setup queries matched. No CID 0x03 was submitted.
+Over ten seconds the WM PC changed 14 times in 500 valid
+samples and RX2 drained 29 entries. The post-window
+capability reply matched with 25 elements. These counts
+match the earlier unwitnessed idle control. Stock boot_a
+was restored and hash-verified, Android completed boot,
+and Wi-Fi was enabled.
+
+This is the baseline for the prepared USB-witnessed scan
+variant; do not infer scan activity or scan completion
+from the USB witness alone.
