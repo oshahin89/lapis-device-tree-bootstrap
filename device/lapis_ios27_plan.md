@@ -3222,3 +3222,28 @@ the stock firmware-log notification/CCIF status and IRQ handling
 and gather read-only evidence before considering any cursor
 write or notification ACK. No flash, reboot, Wi-Fi toggle
 or logger setting change in this comparison.
+
+### Stock CCIF log notification path measured
+
+[Capture](captures/lapis_wifi_stock_ccif_log_notify_2026-12-03.txt).
+The pinned stock driver reads chip status 0x7c03d010 and
+passes the observed bitmask to its ACK write at 0x7c03d014.
+The software interrupt handler calls the firmware logger when
+bit 0 is set. During one successful stock scan, the trace saw
+three bit-0 ACKs and three matching handler/worker IRQ entries,
+with 188,405 primary log bytes committed to cache in the scan
+window. It also saw bit-0 notifications in idle and after
+completion. This is a log-ready notification, not scan
+completion or proof that a particular command ran.
+
+The stock map covers the chip address with the 0x7c000000
+window at static offset zero. The runtime FDT Wi-Fi remap
+index 1 selects the AP aperture at 0x18000000, yielding
+0x1803d010 as the direct status candidate. This is a static
+translation, not a verified live read from the shim. The shim
+has not sampled this status; its existing IRQ counter is a
+host-owned metadata field, not the CCIF register. A next
+diagnostic should read the verified aperture/status only,
+with no ACK or cursor write, and correlate bit 0 with primary
+producer movement around scan. Stock remained connected; no
+flash, reboot, or persistent setting change was made.
