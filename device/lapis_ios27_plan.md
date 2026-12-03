@@ -2871,3 +2871,24 @@ Next instrument its single state byte and sample the existing
 ownership status register around scan submit/wait, without changing
 power, scan or ownership behavior. Both stock runs left Wi-Fi up,
 kept the Android boot ID and removed the temporary trace hooks.
+
+### Sleepy event and owner readback diagnosis prepared (not flashed)
+
+`LAPIS_WIFI_SLEEPY_SCAN_DIAG` logs only the validated RX2 event
+0x07 state byte and an LPCTL readback when the descriptor is
+consumed. Phase 0 is before CID 0x03 submission, 1 is during the
+scan wait, and 2 is after it. Consumption phase is not the DMA
+arrival time; use existing RX snapshots to identify a pending
+descriptor. Up to eight events are printed, with a total count.
+
+The same read-only ownership register is sampled before the
+doorbell, immediately afterward, once per second during the
+bounded wait, and at exit. Raw LPCTL and valid/unreadable
+ownership classification are logged. No owner requests, RF
+settings, AIS address or scan payload changes were added.
+Host tests validated zero/nonzero state, packet type, event
+ID and length bounds. Flag-off Image was byte-identical to the
+tested host AIS build; the new image was pack-verified with the
+stock Android fallback. Hardware measurement is pending:
+`artifacts/.xnu27-wifi-sleepy-diag.DydcTm/wifi-sleepy-diag-probe.img`
+SHA-256 `55076777f073fa7a2e8e6e4c654dd43a4df21d7dee257bd93d441e4a6ad56e67`.

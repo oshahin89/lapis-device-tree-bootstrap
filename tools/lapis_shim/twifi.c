@@ -1337,6 +1337,36 @@ static void read_wfdma_scan_done(uintptr_t buffer, uint32_t length)
 }
 #endif
 
+#ifdef LAPIS_WIFI_SLEEPY_SCAN_DIAG
+#if !defined(LAPIS_WIFI_HOST_OWN_PROBE) || !defined(LAPIS_WIFI_HOST_AIS_MAC_PROBE) || !defined(LAPIS_WIFI_SCAN_POLL_RESET_PROBE)
+#error "Sleepy scan diagnosis requires the verified host AIS and ownership baseline"
+#endif
+/* Report only the verified stock SleepyNotify state byte, not the RX body. */
+static int wfdma_sleepy_state(uintptr_t buffer, uint32_t length)
+{
+	if (length < WFDMA_RX_HEADER + WFDMA_CAP_EVENT_HEADER + 1u ||
+	    length > WFDMA_RX_BUFFER || ((read_status(buffer) >> 16) & 0x380f) != 0x3800)
+		return -1;
+	uintptr_t event = buffer + WFDMA_RX_HEADER;
+	uint32_t event_length = read_status(event) & 0xffffu;
+	if (event_length < WFDMA_CAP_EVENT_HEADER + 1u || event_length > length - WFDMA_RX_HEADER ||
+	    (read_status(event + 4) & 0xffu) != 0x07u)
+		return -1;
+	return *(const volatile uint8_t *)(event + WFDMA_CAP_EVENT_HEADER);
+}
+
+/* phase: 0 prior to CID 0x03 doorbell, 1 during wait, 2 after wait. */
+static unsigned wfdma_sleepy_phase, wfdma_sleepy_seen;
+static void wfdma_sleepy_owner_snapshot(const char *phase, unsigned seconds)
+{
+	uint32_t raw = read_status(WFSYS_BAND0_LPCTL);
+	con_str("LAPIS WIFI sleep diag", phase);
+	con_hex2("LAPIS WIFI sleep diag", "elapsed_s=", seconds, " LPCTL=", raw);
+	con_str("LAPIS WIFI sleep diag", !wlan_status_valid(raw) ? "owner: unreadable" :
+	    (raw & WFSYS_FW_OWN_STATE) ? "owner: firmware" : "owner: host");
+}
+#endif
+
 static unsigned replenish_wfdma_rx(unsigned ring, unsigned *next)
 {
 	unsigned count;
@@ -1360,6 +1390,15 @@ static unsigned replenish_wfdma_rx(unsigned ring, unsigned *next)
 		}
 #endif
 		if (ring == 2) {
+#ifdef LAPIS_WIFI_SLEEPY_SCAN_DIAG
+			int sleepy = wfdma_sleepy_state(buffer, (status >> 16) & 0x3fffu);
+			if (sleepy >= 0 && ++wfdma_sleepy_seen <= 8u) {
+				uint32_t raw = read_status(WFSYS_BAND0_LPCTL);
+				con_hex2("LAPIS WIFI sleep diag", "event 0x07 state=", (unsigned)sleepy,
+				    " phase=", wfdma_sleepy_phase);
+				con_hex("LAPIS WIFI sleep diag event LPCTL", raw);
+			}
+#endif
 			if (wfdma_cap_sent && !wfdma_cap_matched)
 				read_wfdma_capability(buffer, (status >> 16) & 0x3fffu);
 #ifdef LAPIS_WIFI_SCAN_PROBE
@@ -1850,8 +1889,20 @@ static uint32_t wfdma_scan_request(uint32_t buffer, unsigned command_index, uint
 	if (command == 3)
 		wfdma_ack_stale_scan_irqs();
 #endif
+#ifdef LAPIS_WIFI_SLEEPY_SCAN_DIAG
+	unsigned sample = 1;
+	const uint64_t interval = frequency / 10u; /* caller supplies a ten-second wait */
+	if (command == 3) {
+		wfdma_sleepy_owner_snapshot("before CID 0x03", 0);
+		wfdma_sleepy_phase = 1;
+	}
+#endif
 	volatile uint32_t *tx = wfdma_submit_set(buffer, command_index, command, payload_size);
 	uint64_t start = ticks();
+#ifdef LAPIS_WIFI_SLEEPY_SCAN_DIAG
+	if (command == 3)
+		wfdma_sleepy_owner_snapshot("after CID 0x03 doorbell", 0);
+#endif
 	uint32_t status;
 	do {
 		for (unsigned ring = 0; ring < 4; ring++)
@@ -1859,7 +1910,20 @@ static uint32_t wfdma_scan_request(uint32_t buffer, unsigned command_index, uint
 		status = tx[1];
 		if ((status & WFDMA_DESC_DONE) && (command != 3 || wfdma_scan_event_seen))
 			break;
+#ifdef LAPIS_WIFI_SLEEPY_SCAN_DIAG
+		if (command == 3 && sample < 10u && ticks() - start >= interval * sample) {
+			wfdma_sleepy_owner_snapshot("during scan wait", sample);
+			sample++;
+		}
+#endif
 	} while (ticks() - start < frequency);
+#ifdef LAPIS_WIFI_SLEEPY_SCAN_DIAG
+	if (command == 3) {
+		wfdma_sleepy_phase = 2;
+		wfdma_sleepy_owner_snapshot("after scan wait", interval ?
+		    (unsigned)((ticks() - start) / interval) : 0);
+	}
+#endif
 #ifdef LAPIS_WIFI_SCAN_RX_STATE_PROBE
 	if (command == 3)
 		wfdma_scan_rx_state("after scan wait", next_rx);
@@ -2269,6 +2333,9 @@ static void probe_wfdma_scan(unsigned next_event, uint64_t frequency)
 	    " beacons=", wfdma_scan_beacons);
 #ifdef LAPIS_WIFI_POST_SCAN_CAP_PROBE
 	probe_wfdma_post_scan_cap(next_rx, frequency);
+#endif
+#ifdef LAPIS_WIFI_SLEEPY_SCAN_DIAG
+	con_hex("LAPIS WIFI sleep diag event total", wfdma_sleepy_seen);
 #endif
 	con_str("LAPIS WIFI scan", "warm reset to Android");
 	__asm__ volatile("dsb sy" ::: "memory");
@@ -3169,6 +3236,8 @@ void shim_main(uint64_t dtb, uint64_t el_mask)
 	con_str("LAPIS WIFI", "WLAN WFDMA BSS only probe");
 #elif defined(LAPIS_WIFI_IDLE_CAP_CONTROL)
 	con_str("LAPIS WIFI", "WLAN WFDMA ten-second no-scan capability control");
+#elif defined(LAPIS_WIFI_SLEEPY_SCAN_DIAG)
+	con_str("LAPIS WIFI", "WLAN WFDMA scan with sleepy status diagnostics");
 #elif defined(LAPIS_WIFI_HOST_AIS_MAC_PROBE)
 	con_str("LAPIS WIFI", "WLAN WFDMA scan with verified host AIS address");
 #elif defined(LAPIS_WIFI_CAP_MAC_CLASS_PROBE)
