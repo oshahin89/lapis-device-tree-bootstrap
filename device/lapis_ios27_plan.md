@@ -3520,3 +3520,23 @@ before advancing to a dispatch checkpoint.
 
 - `artifacts/.xnu27-wifi-prescan-stop.nSBVJB/wifi-prescan-stop.img`
 - SHA-256 `66c797dfe6bc6f25f78cd8506fa21ecdcfdae4de443bfe71ce24be3b1be073e1`
+
+### USB-witnessed pre-scan reset checkpoint on hardware
+
+[Capture](captures/lapis_wifi_prescan_stop_2026-12-03.txt).
+The host saw the entry witness for about 11.6 seconds.
+Phone pstore confirmed USB configuration, USB rollback
+and all seven startup capability checkpoints, including
+the reply after BSS activation. The pre-submit stale IRQ
+acknowledgment cleared the sampled status, and the single
+CCIF ACK again changed status from 1 to 0.
+
+The log reached the common CID 0x03 submit boundary and
+explicitly recorded that it was not submitted, then preserved
+the warm-reset marker. Stock boot_a was restored and
+hash-verified; Android completed boot and Wi-Fi was enabled.
+The pre-submit path succeeded in this run, but the result
+does not show where the earlier full scan failed. The next
+isolated comparison can submit exactly once and request the
+same reset immediately, without any Wi-Fi status or RX reads
+after the doorbell. Do not resume the full wait yet.
