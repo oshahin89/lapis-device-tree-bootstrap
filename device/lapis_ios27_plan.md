@@ -3013,3 +3013,21 @@ matched, and the image was pack-verified with stock Android
 fallback. Hardware run is pending:
 `artifacts/.xnu27-wifi-stock-sta-ps.Il7Wyi/wifi-stock-sta-ps-probe.img`
 SHA-256 `d0c9a4ecc1feea68bd35b7db7e97ba82d13119606d980440115c206502859c7e`.
+
+### Isolated stock station power-save profile on hardware
+
+[Capture](captures/lapis_wifi_stock_sta_ps_probe_2026-12-03.txt).
+CID 0x05 mode 2 was submitted at sequence 0x36, and the TX
+descriptor completed with DIDX 6. AIS activation and all seven
+capability checkpoints matched the expected behavior. Host
+ownership was observed at all 12 scan snapshots. The scan TX
+completed as before, with no SCAN_DONE, beacon, or matched
+post-scan capability reply. Mode 2 alone was not sufficient.
+Original boot_a was restored and verified; Android completed boot.
+
+Do not repeat mode 2 as a fix. Next isolate whether the stock
+BSS 0 CID 0x58 pair matters, including how the second command
+can be queued shortly after scan submission. Distinguish it from
+BSS 1 and unrelated address-offload commands. Avoid replaying
+network details, changing RF settings, or combining unrelated
+unverified state changes.
