@@ -2766,3 +2766,26 @@ reported on the phone. A missing usable embedded address in the
 shim is established; whether it contributes to scan failure
 remains unproven. Do not change the scan parameters as part of
 the address-source comparison.
+
+### OEM AIS address source verified on hardware
+
+[Capture](captures/lapis_wifi_oem_address_source_2026-12-03.txt).
+The installed driver matched the disassembled module by SHA-256.
+In one successful Wi-Fi off/on cycle its capability handler received
+an all-zero embedded address, the GLUE retrieval routine selected
+the host NVRAM candidate (not the configured-override branch), and
+the update routine accepted the host-supplied address. First AIS
+BSS 0 activation used the same globally administered unicast
+address as the selected adapter address. The second activation used
+a different local unicast address. Comparison occurred entirely
+on the phone; only classes and equality flags were exported.
+Trace hooks were removed, the background-scan preference was
+restored, wlan0 came back up, and Android did not reboot.
+
+This establishes that the zero tag 7 is normal in stock too. The
+actual difference is the host-provided address used for initial
+AIS activation versus the shim's synthetic fallback. This does
+not yet explain the scan failure. Next identify the exact host
+NVRAM address field by a local equality check, not by assuming
+the address offset in calibration frames, then isolate the AIS
+address as the sole variable in a future test, keeping it private.
