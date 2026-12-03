@@ -2,6 +2,11 @@
  * Addresses come from the Lapis FDT and offsets from Linux's MTU3 driver. */
 #include <stdint.h>
 #include "console.h"
+#ifdef LAPIS_USB_ENTRY_MARKER
+#if !defined(LAPIS_DUAL_PROBE) || defined(LAPIS_USB_LOADER) || defined(LAPIS_USB_GETVAR)
+#error "The USB entry marker is a standalone dual probe without a command channel"
+#endif
+#endif
 #ifdef LAPIS_USB_LOADER
 #include "ufsinit.h"
 #endif
@@ -230,6 +235,8 @@ void shim_main(uint64_t dtb, uint64_t entry_el)
 	con_str("LAPIS USB", "LK handoff preflight");
 #ifdef LAPIS_USB_LOADER
 	con_str("LAPIS USB", "USB2 fastboot loader (stage + run)");
+#elif defined(LAPIS_USB_ENTRY_MARKER)
+	con_str("LAPIS USB", "entry witness rehearsal (no Wi-Fi)");
 #elif defined(LAPIS_USB_GETVAR)
 	con_str("LAPIS USB", "USB2 read-only fastboot getvar probe");
 #else
@@ -260,6 +267,11 @@ void shim_main(uint64_t dtb, uint64_t entry_el)
 	}
 #endif
 	con_str("LAPIS USB", "preflight complete");
+#if defined(LAPIS_USB_ENTRY_MARKER) && !defined(LAPIS_QEMU)
+	con_str("LAPIS USB", "entry rehearsal complete; returning to Android");
+	con_tee = 0;
+	dual_chain_android(dtb);
+#endif
 #ifndef LAPIS_DUAL_PROBE
 	con_str("END", "Power+Vol-down to recover");
 	for (;;)

@@ -3383,3 +3383,35 @@ capture. Neither entry to the probe nor scan dispatch can be
 confirmed; there are no comparable WM samples from this attempt.
 The idle reference remains valid. Verify test entry and a capture
 channel that survives a manual reboot before repeating the scan.
+
+### Independent USB entry witness prepared (no phone write)
+
+A standalone Volume Down rehearsal uses the proven USB2 EP0
+path to enumerate as `1209:0001` with product `Lapis Entry`.
+It has no bulk endpoints, command channel or device serial
+descriptor, runs no Wi-Fi code, and serves EP0 for at most
+12 seconds. After restoring the USB controller it chains
+into the embedded stock Android Image. The test ID is
+shared and for this private experiment only.
+
+Start `python3 tools/lapis_usb_entry_watch.py --port <physical-port>`
+before reboot; get the port from wired ADB's `get-devpath`.
+Wait for `ready` and redirect stdout to a private file on
+the host. The watcher records state changes and only counts
+the exact test ID plus product on that port. Its evidence
+survives a phone restart independently of pstore. A missing
+marker is not proof that the shim never entered: USB itself
+might fail to enumerate. This witness does not capture
+Wi-Fi telemetry or prove scan dispatch.
+
+QEMU verified probe selection and pstore text, not USB
+hardware. Host fixtures verified transient marker retention
+and rejection of the old shared-ID product. Live stock
+Android was not mistaken for the marker. The previous
+ordinary USB and loader images are byte-identical with the
+new flag off. The private image is pack-verified with the
+original Android fallback. Run this rehearsal by itself
+before integrating the witness in a matched Wi-Fi test.
+
+- `artifacts/.xnu27-usb-entry.YiUoMx/usb-entry-rehearsal.img`
+- SHA-256 `9c04a6b41c32a90363031b6c08dd9e31b367f62cd513f0cd54e881241e994bd7`

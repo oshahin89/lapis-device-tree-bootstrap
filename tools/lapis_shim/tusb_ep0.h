@@ -27,7 +27,9 @@
 #define USB_HS_ENABLE	(1u << 5)
 #define USB_ADDRESS	(0x7fu << 24)
 
+#ifndef LAPIS_USB_ENTRY_MARKER
 #include "tusb_bulk.h"
+#endif
 #ifdef LAPIS_USB_LOADER
 #include "tusb_loader.h"
 #endif
@@ -74,11 +76,20 @@ static void ep0_reply(const uint8_t *bytes, unsigned len, uint32_t csr)
 
 static void probe_ep0(uint64_t frequency)
 {
-	/* One vendor-specific interface with one bulk endpoint per direction. */
+	/* Entry marker is EP0-only; the other variants also advertise bulk. */
 	static const uint8_t device[] = {
-		18, 1, 0, 2, 0, 0, 0, 64, 9, 0x12, 1, 0, 0, 1, 1, 2, 3, 1
+		18, 1, 0, 2, 0, 0, 0, 64, 9, 0x12, 1, 0, 0, 1, 1, 2,
+#ifdef LAPIS_USB_ENTRY_MARKER
+		0, 1
+#else
+		3, 1
+#endif
 	};
 	static const uint8_t config[] = {
+#ifdef LAPIS_USB_ENTRY_MARKER
+		9, 2, 18, 0, 1, 1, 0, 0x80, 50,
+		9, 4, 0, 0, 0, 0xff, 0, 0, 0,
+#else
 		9, 2, 32, 0, 1, 1, 0, 0x80, 50,
 #if defined(LAPIS_USB_GETVAR) || defined(LAPIS_USB_LOADER)
 		9, 4, 0, 0, 2, 0xff, 0x42, 0x03, 4, /* Fastboot interface */
@@ -87,11 +98,18 @@ static void probe_ep0(uint64_t frequency)
 #endif
 		7, 5, 0x01, 2, 0, 2, 0,
 		7, 5, 0x81, 2, 0, 2, 0
+#endif
 	};
 	static const uint8_t lang[] = {4, 3, 0x09, 0x04};
 	static const uint8_t manufacturer[] = {
 		12, 3, 'L', 0, 'a', 0, 'p', 0, 'i', 0, 's', 0
 	};
+#ifdef LAPIS_USB_ENTRY_MARKER
+	static const uint8_t product[] = {
+		24, 3, 'L', 0, 'a', 0, 'p', 0, 'i', 0, 's', 0, ' ', 0,
+		'E', 0, 'n', 0, 't', 0, 'r', 0, 'y', 0
+	};
+#else
 	static const uint8_t product[] = {
 		34, 3, 'L', 0, 'a', 0, 'p', 0, 'i', 0, 's', 0, ' ', 0,
 		'U', 0, 'S', 0, 'B', 0, ' ', 0, 'l', 0, 'o', 0, 'a', 0,
@@ -104,6 +122,7 @@ static void probe_ep0(uint64_t frequency)
 	static const uint8_t iface[] = {
 		18, 3, 'f', 0, 'a', 0, 's', 0, 't', 0, 'b', 0, 'o', 0, 'o', 0, 't', 0
 	};
+#endif
 	static const uint8_t status[] = {0, 0};
 	unsigned resets = 0, setups = 0, configured = 0;
 	int tx_pending = 0, tx_irq = 0, end_pending = 0, configuration_pending = 0, forced = 0;
@@ -157,7 +176,12 @@ static void probe_ep0(uint64_t frequency)
 		}
 		if (configuration_pending && !(csr & EP0_END)) {
 			configured = 1;
+#ifndef LAPIS_USB_ENTRY_MARKER
 			break;
+#else
+			/* Keep serving EP0 through the bounded window for host sampling. */
+			configuration_pending = 0;
+#endif
 		}
 		if (csr & EP0_SETUP) {
 			tx_pending = tx_irq = end_pending = configuration_pending = 0;
@@ -192,10 +216,12 @@ static void probe_ep0(uint64_t frequency)
 						reply = manufacturer;
 					} else if (which == 2) {
 						reply = product;
+#ifndef LAPIS_USB_ENTRY_MARKER
 					} else if (which == 3) {
 						reply = serial;
 					} else if (which == 4) {
 						reply = iface;
+#endif
 					}
 					if (reply)
 						size = reply[0];
@@ -253,6 +279,7 @@ static void probe_ep0(uint64_t frequency)
 		}
 	}
 	ep0_trace_add(&trace, "final CSR/events", read_status(EP0_CSR), read_status(EP_EVENTS));
+#ifndef LAPIS_USB_ENTRY_MARKER
 	if (configured) {
 #ifdef LAPIS_USB_LOADER
 		usb_loader(frequency, usb_prepare_boot);
@@ -260,6 +287,7 @@ static void probe_ep0(uint64_t frequency)
 		probe_bulk(frequency);
 #endif
 	}
+#endif
 	write_control(USB2_POWER, saved_power & ~USB_SOFT_CONN);
 	write_control(USB_MISC, saved_misc);
 	for (unsigned i = 0; i < trace.used; i++)
