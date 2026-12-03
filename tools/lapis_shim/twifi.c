@@ -2236,6 +2236,23 @@ _Static_assert(sizeof(wifi_nvram_data) >= WFDMA_HOST_AIS_MAC_OFFSET + 6u,
     "Wi-Fi NVRAM must contain a six-byte host address");
 #endif
 
+#ifdef LAPIS_WIFI_STOCK_FIRST_SCAN_ADDR_PROBE
+#if !defined(LAPIS_WIFI_SCAN_DIRECTED_PROBE) || !defined(LAPIS_WIFI_STOCK_CHANNEL_LIST_PROBE)
+#error "Stock first-scan address experiment requires the directed stock channel-list path"
+#endif
+static void wfdma_set_first_scan_addr(volatile uint8_t *scan)
+{
+	/* Independent synthetic LAA. Do not copy a device or network address.
+	 * Match the paired flag bits set by stock scnSendScanReqV2. */
+	static const uint8_t scan_addr[6] = { 0x02, 0x4c, 0x41, 0x50, 0x49, 0x55 };
+	_Static_assert(0x45eu + sizeof(scan_addr) <= WFDMA_SCAN_PAYLOAD,
+	    "scan MAC field must fit the 1192-byte request");
+	for (unsigned i = 0; i < sizeof(scan_addr); i++)
+		scan[0x45eu + i] = scan_addr[i];
+	scan[6] |= 0x11u;
+}
+#endif
+
 static void probe_wfdma_scan(unsigned next_event, uint64_t frequency)
 {
 	static const uint8_t passive_mac[6] = { 0x02, 0x4c, 0x41, 0x50, 0x49, 0x53 };
@@ -2422,6 +2439,10 @@ static void probe_wfdma_scan(unsigned next_event, uint64_t frequency)
 	scan[828] = WFDMA_SCAN_DWELL;
 #endif
 	scan[1164] = 1; /* ENUM_SCN_NORMAL */
+#ifdef LAPIS_WIFI_STOCK_FIRST_SCAN_ADDR_PROBE
+	wfdma_set_first_scan_addr(scan);
+	con_hex("LAPIS WIFI scan flags with synthetic local address", scan[6]);
+#endif
 	wfdma_scan_sent = 1;
 	con_str("LAPIS WIFI scan", "Submitting SCAN_REQ_V2");
 #if defined(LAPIS_WIFI_SCAN_POLL_RESET_PROBE)
@@ -3354,6 +3375,8 @@ void shim_main(uint64_t dtb, uint64_t el_mask)
 	con_str("LAPIS WIFI", "WLAN WFDMA BSS only probe");
 #elif defined(LAPIS_WIFI_IDLE_CAP_CONTROL)
 	con_str("LAPIS WIFI", "WLAN WFDMA ten-second no-scan capability control");
+#elif defined(LAPIS_WIFI_STOCK_FIRST_SCAN_ADDR_PROBE)
+	con_str("LAPIS WIFI", "WLAN WFDMA first scan address and flags comparison");
 #elif defined(LAPIS_WIFI_STOCK_BSS0_NOTIFY_PROBE)
 	con_str("LAPIS WIFI", "WLAN WFDMA scan with isolated BSS 0 suspend and resume");
 #elif defined(LAPIS_WIFI_STOCK_STA_PS_PROBE)

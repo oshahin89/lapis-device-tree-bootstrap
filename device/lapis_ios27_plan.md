@@ -3123,3 +3123,22 @@ A future isolated test can use the paired flags/address with
 a synthetic local unicast address, preserving the verified
 channel list, SSID length, calibration and RF settings. This
 tests the first-scan path, not a conclusion that 0x02 is invalid.
+
+### Stock first-scan flags/address comparison prepared (not flashed)
+
+`LAPIS_WIFI_STOCK_FIRST_SCAN_ADDR_PROBE` mirrors the coupled flag
+and address variant measured on Android's first successful scan.
+It changes byte 6 from 0x02 to 0x13 and populates the six-byte
+field at 0x45e with an independent synthetic local unicast address.
+It does not reuse a phone, access point or existing network address.
+The 21-channel list, synthetic SSID, BSS activation, channel domain,
+transmit power and staged diagnostics are unchanged. Only the
+resulting flags are logged, not the address.
+
+The host byte-level test confirmed exactly the intended seven
+payload bytes changed; flag-off Image matched the hardware-tested
+BSS 0 notify build byte-for-byte, and private inputs matched.
+The image was pack-verified with stock Android fallback:
+`artifacts/.xnu27-wifi-first-scan-addr.7Mr3Gx/wifi-first-scan-addr-probe.img`
+SHA-256 `af685c464706fcc4482977974a2a42129780d87e09ea25b95847242010f5b465`.
+Hardware result pending; no flash or reboot during preparation.
