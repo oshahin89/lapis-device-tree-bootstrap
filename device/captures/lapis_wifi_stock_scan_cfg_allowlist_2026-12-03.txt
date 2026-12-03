@@ -1,0 +1,18 @@
+# Allowlisted stock 0x70 feature items only; no raw packets or unrelated settings.
+# 10 wlanFeatureToFw packets, 40 entries. Shim refers to the tested two-item batch.
+stock_batch=1 item=1 AdapScan=0x0 shim=same
+stock_batch=5 item=2 StaVHT=0x1 shim=not_sent_in_0x70
+stock_batch=6 item=2 Nss=0x1 shim=not_sent_in_0x70
+stock_batch=6 item=3 DbdcMode=0x0 shim=same
+stock_batch=6 item=4 LdpcTx=0x1 shim=not_sent_in_0x70
+stock_batch=7 item=1 LdpcRx=0x1 shim=not_sent_in_0x70
+stock_batch=7 item=2 StbcTx=0x0 shim=not_sent_in_0x70
+stock_batch=7 item=3 StbcRx=0x1 shim=not_sent_in_0x70
+stock_batch=7 item=4 StaHE=0x1 shim=not_sent_in_0x70
+stock_batch=8 item=4 StaBw=0x2 shim=not_sent_in_0x70
+stock_batch=9 item=1 Sta5gBw=0x2 shim=not_sent_in_0x70
+stock_batch=9 item=3 Sta6gBw=0x2 shim=not_sent_in_0x70
+stock_batch=10 item=2 Sta2gHtSmpsCap=0xf shim=not_sent_in_0x70
+stock_batch=10 item=3 Sta5gHtSmpsCap=0xf shim=not_sent_in_0x70
+stock_batch=10 item=4 Sta6gHtSmpsCap=0xf shim=not_sent_in_0x70
+allowlisted_direct_scan_keys_covered=AdapScan,DbdcMode

@@ -3097,3 +3097,29 @@ unmatched setting. Next inspect the stock pre-scan CID 0x70
 config groups for scan/channel-manager-related settings, using
 only verified non-sensitive keys/values and preserving regulatory
 and power-policy settings. Do not replay entire batches.
+
+### Allowlisted stock feature comparison
+
+[Capture](captures/lapis_wifi_stock_scan_cfg_allowlist_2026-12-03.txt).
+Reused the existing hash-verified private capture of ten
+`wlanFeatureToFw` normal CID 0x70 batches, with strict length
+checks and an explicit numeric-key allowlist. No new phone
+cycle, data export or flash was needed. `AdapScan` and
+`DbdcMode`, the direct scan settings identified in these
+batches, match the tested shim (both 0x0). The allowlisted
+stock-only sends concern station bandwidth, PHY capabilities,
+spatial streams and SMPS. Absence from the shim's 0x70 packet
+does not establish a different effective firmware default.
+Do not replay the entire feature batch or unrelated RF or
+security settings.
+
+A more direct difference remains in the first stock scan
+request: 0x13 rather than the shim's 0x02. Inspection of the
+pinned OEM `scnSendScanReqV2` shows that a valid scan-provided
+address is copied to payload offset 0x45e and sets bits 0 and 4
+in the flag byte at offset 6. The existing stock captures
+already show a populated field for 0x13 and zero for 0x02.
+A future isolated test can use the paired flags/address with
+a synthetic local unicast address, preserving the verified
+channel list, SSID length, calibration and RF settings. This
+tests the first-scan path, not a conclusion that 0x02 is invalid.
