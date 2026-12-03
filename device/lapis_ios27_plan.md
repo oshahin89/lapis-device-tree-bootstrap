@@ -3053,3 +3053,26 @@ The new image was pack-verified with stock Android fallback:
 `artifacts/.xnu27-wifi-bss0-notify.yGQRdd/wifi-bss0-notify-probe.img`
 SHA-256 `080ba84f4825e76db610b181a6a204d2daa1f8075e577a0a0c5125887e5f0d09`.
 Hardware result is pending; no flash or reboot in preparation.
+
+### Isolated BSS 0 suspend/resume notifications on hardware
+
+[Capture](captures/lapis_wifi_bss0_notify_probe_2026-12-03.txt).
+Suspend sequence 0x37 and resume sequence 0x3b both completed
+TX (C0840000) and advanced DIDX as expected. Resume was
+submitted 29 ms after scan submission. All seven pre-scan
+capability checkpoints matched. Host ownership held at the
+12 sampled times. The same single pre-scan sleepy notification
+was decoded, and unlike the mode-2 baseline no second one was
+processed during the wait. This is an observed difference, not
+proof of an internal state change.
+
+The scan TX completed, but there was no SCAN_DONE, no beacon and
+no matched post-scan capability reply. The BSS 0 pair alone
+did not unblock the scan. The original boot_a was restored and
+verified, and Android completed boot.
+
+Do not replay unrelated BSS 1 or network offload data without
+evidence. Next compare the first and second stock CID 0x02
+Basic Config payloads and the shim's existing Basic Config,
+using field-level differences rather than adding a duplicate
+or a full startup batch blindly.
