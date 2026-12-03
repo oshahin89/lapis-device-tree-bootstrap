@@ -1402,6 +1402,35 @@ static void wfdma_scan_ccif_snapshot(unsigned seconds)
 }
 #endif
 
+#ifdef LAPIS_WIFI_SCAN_CCIF_ACK_ONCE_PROBE
+#if !defined(LAPIS_WIFI_SCAN_CCIF_LOG_DIAG)
+#error "CCIF log acknowledgment must use the checked read-only diagnostic baseline"
+#endif
+/* One isolated write matching the observed stock bit-0 ACK.
+ * Other statuses, including mixed bits, intentionally do not qualify. */
+static void wfdma_ack_ccif_log_once(void)
+{
+	static unsigned acknowledged;
+	const uintptr_t status_addr = WLAN_CCIF_AP_BASE + WLAN_CCIF_STATUS_OFFSET;
+	const uintptr_t ack_addr = status_addr + 4u;
+	_Static_assert(WLAN_CCIF_STATUS_OFFSET + 8u <= WLAN_CCIF_AP_SIZE,
+	    "CCIF ACK must be inside the verified Wi-Fi aperture");
+	if (!wlan_ccif_aperture_valid || acknowledged)
+		return;
+	const uint32_t status = read_status(status_addr);
+	if (status != 1u) {
+		con_hex("LAPIS WIFI CCIF log ACK skipped status", status);
+		return;
+	}
+
+	acknowledged = 1;
+	write_control(ack_addr, 1u);
+	__asm__ volatile("dsb sy" ::: "memory");
+	const uint32_t after = read_status(status_addr);
+	con_hex2("LAPIS WIFI CCIF log ACK", "before=", status, " after=", after);
+}
+#endif
+
 static void wfdma_sleepy_owner_snapshot(const char *phase, unsigned seconds)
 {
 	uint32_t raw = read_status(WFSYS_BAND0_LPCTL);
@@ -1974,6 +2003,9 @@ static uint32_t wfdma_scan_request(uint32_t buffer, unsigned command_index, uint
 	const uint64_t interval = frequency / 10u; /* caller supplies a ten-second wait */
 	if (command == 3) {
 		wfdma_sleepy_owner_snapshot("before CID 0x03", 0);
+#ifdef LAPIS_WIFI_SCAN_CCIF_ACK_ONCE_PROBE
+		wfdma_ack_ccif_log_once();
+#endif
 		wfdma_sleepy_phase = 1;
 	}
 #endif
@@ -3406,6 +3438,8 @@ void shim_main(uint64_t dtb, uint64_t el_mask)
 	con_str("LAPIS WIFI", "WLAN WFDMA BSS only probe");
 #elif defined(LAPIS_WIFI_IDLE_CAP_CONTROL)
 	con_str("LAPIS WIFI", "WLAN WFDMA ten-second no-scan capability control");
+#elif defined(LAPIS_WIFI_SCAN_CCIF_ACK_ONCE_PROBE)
+	con_str("LAPIS WIFI", "WLAN WFDMA scan with one CCIF log acknowledgment");
 #elif defined(LAPIS_WIFI_SCAN_CCIF_LOG_DIAG)
 #if !defined(LAPIS_WIFI_STOCK_FIRST_SCAN_ADDR_PROBE) || !defined(LAPIS_WIFI_SLEEPY_SCAN_DIAG) || !defined(LAPIS_WIFI_DMA_PROBE)
 #error "CCIF status comparison requires the tested first-scan diagnosis baseline"

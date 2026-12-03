@@ -3291,3 +3291,24 @@ Next isolate a bounded acknowledgment of the verified log
 bit alone against this read-only baseline, confirming whether
 it clears and whether the producer advances afterward. Do not
 touch the EMI reader or acknowledge other bits in the same test.
+
+### Single CCIF log acknowledgment prepared (not flashed)
+
+`LAPIS_WIFI_SCAN_CCIF_ACK_ONCE_PROBE` is a one-variable change
+from the tested read-only CCIF build. After the pre-scan sample,
+it checks the live Wi-Fi aperture again and qualifies only
+status exactly 0x1, the observed stock bit-0 log notification.
+It writes 0x1 to the adjacent mapped ACK register once, then
+reads back status. It skips zero, mixed/other bits and invalid
+readbacks. It never retries or advances the log cursor. The
+scan, ownership and log producer measurements remain unchanged.
+
+The host policy test mocked the register operations and verified
+no reads/writes on an invalid aperture, no ACK for invalid or
+mixed status, and a single write only to the expected ACK address.
+Flag-off Image matched the prior hardware-tested read-only build
+byte-for-byte. Private inputs were unchanged and the opt-in
+image was pack-verified with original Android fallback:
+`artifacts/.xnu27-wifi-ccif-ack-once.ZnUeRD/wifi-ccif-ack-once-probe.img`
+SHA-256 `6ab6c10be6eda39597fe8b1b41f3e0b5dd9cd537a4c5ef5bd75810a196143e93`.
+Preparation did not write to the phone; hardware result pending.
