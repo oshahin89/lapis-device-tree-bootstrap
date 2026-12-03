@@ -2850,3 +2850,24 @@ These logs did not record that byte. Next trace the stock event
 value and its placement relative to ownership and scan submission;
 do not assume the pending event means the firmware was asleep or
 change power behavior before collecting that evidence.
+
+### Stock sleepy notification timing measured
+
+[Capture](captures/lapis_wifi_stock_sleepy_scan_2026-12-03.txt).
+Two ordinary Android scans completed 2,233 ms and 2,272 ms after
+their CID 0x03 submissions. Both traces saw nonzero (1) notifications
+before submission and after SCAN_DONE, but none between those
+boundaries. Each notification triggered the HIF firmware-ownership
+signal. In the run with ownership functions traced, the driver
+requested ownership at submission and made no firmware-ownership
+request until after completion; afterward the next notification,
+signal and firmware-ownership request were consecutive. Ownership
+function entries are requests, not new MMIO readbacks.
+
+Thus 0x07 is also normal stock traffic outside an active scan.
+The shim's pending 0x07 still has no decoded value or correlated
+ownership state; its mere presence does not prove sleep or failure.
+Next instrument its single state byte and sample the existing
+ownership status register around scan submit/wait, without changing
+power, scan or ownership behavior. Both stock runs left Wi-Fi up,
+kept the Android boot ID and removed the temporary trace hooks.

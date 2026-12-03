@@ -1,0 +1,84 @@
+# Stock scan and sleepy-event trace: relative time, event bytes and ownership requests only.
+
+# Run 1
+stock_module_verified=1
+t_ms=1179 sleepy_notify=1
+t_ms=1179 fw_ownership_signal
+t_ms=1871 sleepy_notify=1
+t_ms=1871 fw_ownership_signal
+t_ms=2037 scan_requested
+t_ms=2098 scan_cmd=0x03
+t_ms=4331 scan_done seq=5
+t_ms=5175 sleepy_notify=1
+t_ms=5176 fw_ownership_signal
+t_ms=5252 sleepy_notify=1
+t_ms=5252 fw_ownership_signal
+t_ms=6408 sleepy_notify=1
+t_ms=6408 fw_ownership_signal
+t_ms=7921 sleepy_notify=1
+t_ms=7921 fw_ownership_signal
+t_ms=8689 sleepy_notify=1
+t_ms=8689 fw_ownership_signal
+scan_cmd_count=1 scan_done_count=1 sleepy_notify_count=7 fw_ownership_signal_count=7
+android_boot_unchanged=1 wlan0_up=1
+trace_removed=1
+
+# Run 2
+stock_module_verified=1
+t_ms=211 sleepy_notify=1
+t_ms=211 fw_ownership_signal
+t_ms=211 own_request=firmware
+t_ms=610 own_request=driver
+t_ms=640 sleepy_notify=1
+t_ms=640 fw_ownership_signal
+t_ms=640 own_request=firmware
+t_ms=919 own_request=driver
+t_ms=947 sleepy_notify=1
+t_ms=947 fw_ownership_signal
+t_ms=948 own_request=firmware
+t_ms=1122 own_request=driver
+t_ms=1151 sleepy_notify=1
+t_ms=1151 fw_ownership_signal
+t_ms=1151 own_request=firmware
+t_ms=1211 own_request=driver
+t_ms=1243 sleepy_notify=1
+t_ms=1243 fw_ownership_signal
+t_ms=1243 own_request=firmware
+t_ms=1532 own_request=driver
+t_ms=1562 sleepy_notify=1
+t_ms=1562 fw_ownership_signal
+t_ms=1562 own_request=firmware
+t_ms=1623 own_request=driver
+t_ms=1970 sleepy_notify=1
+t_ms=1970 fw_ownership_signal
+t_ms=1970 own_request=firmware
+t_ms=2050 scan_requested
+t_ms=2081 scan_cmd=0x03
+t_ms=2081 own_request=driver
+t_ms=4353 scan_done seq=6
+t_ms=4673 sleepy_notify=1
+t_ms=4673 fw_ownership_signal
+t_ms=4674 own_request=firmware
+t_ms=5016 own_request=driver
+t_ms=5050 sleepy_notify=1
+t_ms=5050 fw_ownership_signal
+t_ms=5050 own_request=firmware
+t_ms=5720 own_request=driver
+t_ms=5943 sleepy_notify=1
+t_ms=5943 fw_ownership_signal
+t_ms=5943 own_request=firmware
+t_ms=5976 own_request=driver
+t_ms=6218 sleepy_notify=1
+t_ms=6218 fw_ownership_signal
+t_ms=6218 own_request=firmware
+t_ms=6962 own_request=driver
+t_ms=7198 sleepy_notify=1
+t_ms=7198 fw_ownership_signal
+t_ms=7199 own_request=firmware
+t_ms=7260 own_request=driver
+t_ms=7291 sleepy_notify=1
+t_ms=7291 fw_ownership_signal
+t_ms=7292 own_request=firmware
+scan_cmd_count=1 scan_done_count=1 sleepy_notify_count=13 fw_ownership_signal_count=13
+android_boot_unchanged=1 wlan0_up=1
+trace_removed=1
