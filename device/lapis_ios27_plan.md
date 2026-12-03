@@ -2892,3 +2892,25 @@ tested host AIS build; the new image was pack-verified with the
 stock Android fallback. Hardware measurement is pending:
 `artifacts/.xnu27-wifi-sleepy-diag.DydcTm/wifi-sleepy-diag-probe.img`
 SHA-256 `55076777f073fa7a2e8e6e4c654dd43a4df21d7dee257bd93d441e4a6ad56e67`.
+
+### Sleepy event and ownership measurement on hardware
+
+[Capture](captures/lapis_wifi_sleepy_diag_probe_2026-12-03.txt).
+Both decoded 0x07 events had state 1; one was consumed before
+scan submission and the other during the wait. LPCTL was 0
+(host ownership) at both events and at all 12 scan samples
+(before and immediately after the doorbell, seconds 1–9 and
+at the 10-second exit). This rules out an observed handoff
+to firmware during the test; it does not rule out an unsampled
+transition or an internal firmware sleep state. Phase labels
+are consumption, not proof of arrival timing; an already-set
+RX IRQ before TX does not prove the next descriptor was done.
+
+Scan TX completed, but no SCAN_DONE, beacons, or matched
+post-scan capability reply arrived. Stock boot_a was restored
+and hash-verified, Android completed boot and Wi-Fi reconnected.
+Next compare the stock firmware-facing command timeline through
+the first successful scan with the shim sequence, including
+commands that change scan or channel-manager state. Preserve
+regulatory parameters and avoid adding an ownership handoff
+based solely on 0x07.
