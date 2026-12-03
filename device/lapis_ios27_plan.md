@@ -2947,3 +2947,29 @@ firmware time sync from chip config. Next identify the actual
 pre-scan 0x58 is a resume or suspend notification. Do not replay
 whole batches, network-address payloads or alter RF/power limits
 based only on command IDs and ordering.
+
+### Stock power-profile and suspend/resume fields verified
+
+[Capture](captures/lapis_wifi_stock_policy_fields_2026-12-03.txt).
+The pinned stock module constructed a four-byte CID 0x05 power
+profile for BSS 0: mode 2 and both reserved bytes zero.
+The command entered WFDMA before AIS activation. This is normal
+station power-save policy, not RF transmit-power settings.
+
+The 68-byte CID 0x58 notification's first bytes are BSS index,
+the suspend boolean forwarded by the stock caller, DTIM flag and
+WoW flag. This boot of the Wi-Fi stack had two suspend notifications
+(1, BSS 0 then BSS 1) before AIS activation and CID 0x03. Two
+resume notifications (0, BSS 0 then BSS 1) followed the scan
+submission by 36 and 39 ms at the WFDMA write entry. The DTIM
+and WoW fields were zero in all four notifications. SCAN_DONE
+followed scan submission by 1,093 ms. These are observed
+ordering and values, not a requirement to suspend for scanning.
+
+Only the four selected fields, normal command metadata and scan
+completion were exported. The trace hooks were removed, Wi-Fi
+reconnected, the preference was restored and Android did not reboot.
+Next compare the same stock timing while the display remains
+interactive, to distinguish a display-driven transition from
+a scan prerequisite before deciding whether to isolate 0x05.
+Do not replay both policies as one change.
