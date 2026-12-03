@@ -1,0 +1,9 @@
+# Matched WM liveness scan attempt on lapis, 2026-12-03.
+# Sanitized host observations; there is no verified scan measurement.
+Test boot_a installed and verified.
+Initial Android ADB wait timed out. Fastboot was not detected.
+User reported a black screen and manually restarted.
+Android ADB returned after the manual restart.
+Original boot_a restored and hash-verified.
+Expected scan marker was not present in the inspected pstore capture.
+Android boot_completed=1; Wi-Fi enabled and connected.

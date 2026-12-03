@@ -3368,3 +3368,18 @@ Stock boot_a was restored and hash-verified, and Android
 completed boot. Wi-Fi was enabled; association was not verified.
 This is a working idle reference, not evidence that scanning works.
 The next isolated comparison is the prepared scan variant.
+
+### WM liveness scan attempt: no verified measurement
+
+[Attempt record](captures/lapis_wifi_wm_liveness_scan_attempt_2026-12-03.txt).
+The scan build installed and verified, but the handset showed a
+black screen after reboot and Android ADB did not return on the
+initial wait. After a manual restart, Android ADB returned.
+Stock boot_a was restored and hash-verified; Android completed
+boot and Wi-Fi was connected.
+
+The expected scan marker was not found in the inspected pstore
+capture. Neither entry to the probe nor scan dispatch can be
+confirmed; there are no comparable WM samples from this attempt.
+The idle reference remains valid. Verify test entry and a capture
+channel that survives a manual reboot before repeating the scan.
