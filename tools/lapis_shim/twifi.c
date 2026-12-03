@@ -1224,6 +1224,28 @@ static uint32_t wfdma_bytes_le32(const volatile uint8_t *bytes)
 	    ((uint32_t)bytes[2] << 16) | ((uint32_t)bytes[3] << 24);
 }
 
+#ifdef LAPIS_WIFI_CAP_MAC_CLASS_PROBE
+#if !defined(LAPIS_WIFI_SCAN_PROBE) || !defined(LAPIS_WIFI_CAP_CHECKPOINT_PROBE)
+#error "MAC classification requires the staged scan capability probe"
+#endif
+/* Diagnostic only. Never print, format, or hash any address bytes. */
+static const char *wfdma_mac_class(const volatile uint8_t *addr, uint32_t len)
+{
+	if (!addr)
+		return "missing";
+	if (len < 6)
+		return "short";
+	uint8_t any = 0;
+	for (unsigned i = 0; i < 6; i++)
+		any |= addr[i];
+	if (!any)
+		return "all-zero";
+	if (addr[0] & 1u)
+		return "multicast";
+	return (addr[0] & 2u) ? "local-unicast" : "global-unicast";
+}
+#endif
+
 static void read_wfdma_capability(uintptr_t buffer, uint32_t length)
 {
 	if (length < WFDMA_RX_HEADER + WFDMA_CAP_EVENT_HEADER + WFDMA_CAP_LIST_HEADER ||
@@ -1254,6 +1276,10 @@ static void read_wfdma_capability(uintptr_t buffer, uint32_t length)
 #ifdef LAPIS_WIFI_SCAN_PROBE
 	const volatile uint8_t *mac = 0;
 #endif
+#ifdef LAPIS_WIFI_CAP_MAC_CLASS_PROBE
+	const volatile uint8_t *last_tag7 = 0;
+	uint32_t tag7_len = 0, tag7_count = 0;
+#endif
 	if (!elements || elements > remaining / WFDMA_CAP_TLV_HEADER)
 		return;
 	for (unsigned i = 0; i < elements; i++) {
@@ -1269,6 +1295,13 @@ static void read_wfdma_capability(uintptr_t buffer, uint32_t length)
 		if (tag == 7 && body >= sizeof(wfdma_scan_mac))
 			mac = element + WFDMA_CAP_TLV_HEADER;
 #endif
+#ifdef LAPIS_WIFI_CAP_MAC_CLASS_PROBE
+		if (tag == 7) {
+			last_tag7 = element + WFDMA_CAP_TLV_HEADER;
+			tag7_len = body;
+			tag7_count++;
+		}
+#endif
 		remaining -= WFDMA_CAP_TLV_HEADER + body;
 		element += WFDMA_CAP_TLV_HEADER + body;
 	}
@@ -1279,6 +1312,11 @@ static void read_wfdma_capability(uintptr_t buffer, uint32_t length)
 	if (mac)
 		for (unsigned i = 0; i < sizeof(wfdma_scan_mac); i++)
 			wfdma_scan_mac[i] = mac[i];
+#endif
+#ifdef LAPIS_WIFI_CAP_MAC_CLASS_PROBE
+	con_hex2("LAPIS WIFI MAC diagnostic", "reply seq=", expected, " tag7 count=", tag7_count);
+	con_hex2("LAPIS WIFI MAC diagnostic", "last tag7 body len=", tag7_len, 0, 0);
+	con_str("LAPIS WIFI MAC diagnostic", wfdma_mac_class(last_tag7, tag7_len));
 #endif
 }
 
@@ -2050,6 +2088,11 @@ static void probe_wfdma_scan(unsigned next_event, uint64_t frequency)
 #endif
 	}
 
+#ifdef LAPIS_WIFI_CAP_MAC_CLASS_PROBE
+	con_str("LAPIS WIFI MAC diagnostic",
+	    mac == passive_mac ? "AIS source: fallback" : "AIS source: capability cache");
+	con_str("LAPIS WIFI MAC diagnostic", wfdma_mac_class(wfdma_scan_mac, sizeof(wfdma_scan_mac)));
+#endif
 	unsigned next_rx[4] = { 0, 0, next_event, 0 };
 #ifdef LAPIS_WIFI_STOCK_BSS4_PROBE
 	if (!probe_wfdma_bss4(mac, &next_rx[2])) {
@@ -3101,6 +3144,8 @@ void shim_main(uint64_t dtb, uint64_t el_mask)
 	con_str("LAPIS WIFI", "WLAN WFDMA BSS only probe");
 #elif defined(LAPIS_WIFI_IDLE_CAP_CONTROL)
 	con_str("LAPIS WIFI", "WLAN WFDMA ten-second no-scan capability control");
+#elif defined(LAPIS_WIFI_CAP_MAC_CLASS_PROBE)
+	con_str("LAPIS WIFI", "WLAN WFDMA scan with capability MAC classification");
 #elif defined(LAPIS_WIFI_STOCK_BSS4_PROBE)
 	con_str("LAPIS WIFI", "WLAN WFDMA scan with stock temporary BSS 4");
 #elif defined(LAPIS_WIFI_STOCK_RRM_PROBE)

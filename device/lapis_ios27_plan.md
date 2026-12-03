@@ -2721,3 +2721,25 @@ alone.
 Checkpoint convention: make a local Git commit after each completed
 experiment, with only relevant source and sanitized results. Keep
 boot images, raw traces, identifiers and calibration data out of Git.
+
+### Capability MAC classification probe prepared (not flashed)
+
+The opt-in `LAPIS_WIFI_CAP_MAC_CLASS_PROBE` logs each validated
+capability reply's sequence, tag 7 count, last tag 7 body length,
+and one of missing, short, all-zero, multicast, local-unicast or
+global-unicast. At AIS activation it also identifies whether the
+existing logic chose the cached capability address or synthetic
+fallback. If duplicates ever occur, a short last tag is reported
+separately from the effective cache classification. The added
+logs never output addresses or hashes. No changes to MAC selection,
+BSS lifecycle, scan parameters, or RF configuration.
+
+All classifier cases passed on the host. The flag-off Image
+matched the tested BSS 4 build byte-for-byte. The new image was
+pack-verified, including the embedded stock Android fallback:
+`artifacts/.xnu27-wifi-mac-class.px2V9e/wifi-cap-mac-class-probe.img`
+SHA-256 `204bdf905e7258b5362ebd7044724d04355e9b07608f0038446e5d990bb5fbde`.
+The exact baseline defines are in the same artifact directory,
+`baseline-flags.txt`. Hardware results are pending. Keep the
+raw firmware console private; retain only the classified lines
+and the existing scan outcome in the tracked capture.
