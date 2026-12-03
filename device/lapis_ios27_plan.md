@@ -3312,3 +3312,22 @@ image was pack-verified with original Android fallback:
 `artifacts/.xnu27-wifi-ccif-ack-once.ZnUeRD/wifi-ccif-ack-once-probe.img`
 SHA-256 `6ab6c10be6eda39597fe8b1b41f3e0b5dd9cd537a4c5ef5bd75810a196143e93`.
 Preparation did not write to the phone; hardware result pending.
+
+### Single CCIF log acknowledgment on hardware
+
+[Capture](captures/lapis_wifi_ccif_ack_once_probe_2026-12-03.txt).
+The single write changed CCIF status from 0x1 to 0x0. The
+log-ready bit was clear in all eleven subsequent samples through
+ten seconds, verifying the mapped ACK acts on the measured
+status. There was no primary producer movement: all twelve
+before/after samples read 0x95e4. This does not support a
+pending CCIF bit as the blocker for the scan in this test.
+No reader pointer change was part of the experiment.
+
+All seven pre-scan capability checks matched, and scan TX
+completed. No SCAN_DONE, beacon or matched post-scan reply
+was seen. Original stock boot_a was restored and hash-verified,
+and Android completed boot. Do not repeat ACKs as a scan fix
+or add cursor writes based on this result. Next compare actual
+WM liveness around scan dispatch with the no-scan control,
+using existing verified readbacks and an unchanged scan body.
