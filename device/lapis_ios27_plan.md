@@ -3076,3 +3076,24 @@ evidence. Next compare the first and second stock CID 0x02
 Basic Config payloads and the shim's existing Basic Config,
 using field-level differences rather than adding a duplicate
 or a full startup batch blindly.
+
+### Stock Basic Config payload comparison
+
+[Capture](captures/lapis_wifi_stock_basic_compare_2026-12-03.txt).
+The first normal CID 0x02 was built by `wlanUpdateBasicConfig`
+during adapter start. The second came from `wlanoidSetCSUMOffload`,
+not the alternate start branch of the first function. Both
+passed through WFDMA with 76-byte totals. Their entire 12-byte
+payloads matched each other and the shim: LE32 words
+0x00000000, 0x00070007, 0x00000000. The middle word consists
+of two equal checksum-offload bitmasks. Stock scan completed;
+Wi-Fi reconnected, the preference was restored, hooks removed,
+and the Android boot was unchanged.
+
+This rules out a Basic Config payload mismatch in the observed
+startup, not a theoretical dependency on reissuing it later.
+A duplicate with the same data is lower priority than an
+unmatched setting. Next inspect the stock pre-scan CID 0x70
+config groups for scan/channel-manager-related settings, using
+only verified non-sensitive keys/values and preserving regulatory
+and power-policy settings. Do not replay entire batches.
