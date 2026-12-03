@@ -2830,3 +2830,23 @@ SHA-256 `6dbe11fc0ef59836658ff7a6ee24ae7d74de09217e50a0a5cd37f7db60344c92`.
 Exact baseline defines are in that directory's `baseline-flags.txt`.
 Keep the image private: it contains the device's existing calibration
 data. Hardware result is pending; no flash or reboot for preparation.
+
+### Host NVRAM AIS activation address A/B on hardware
+
+[Capture](captures/lapis_wifi_host_ais_probe_2026-12-03.txt).
+AIS BSS 0 activated with the verified globally administered host
+address. All seven pre-scan queries matched. TX completed for the
+unchanged scan request, but no SCAN_DONE, beacon or matched
+post-scan capability reply arrived. Using the stock address for
+the first activation was not sufficient to fix the failure.
+Android returned by warm reset and stock boot_a was restored and
+hash-verified.
+
+The OEM event dispatch table identifies the recurring RX2 event
+0x07 as `nicEventSleepyNotify` (0x0d is `nicEventScanDone`).
+The stock 0x07 handler consumes the byte at event offset 12 and
+signals the HIF firmware-ownership path when it is nonzero.
+These logs did not record that byte. Next trace the stock event
+value and its placement relative to ownership and scan submission;
+do not assume the pending event means the firmware was asleep or
+change power behavior before collecting that evidence.

@@ -1,0 +1,49 @@
+# Host AIS address A/B. Only diagnostic classes and scan summary; no address or firmware payload.
+LAPIS WIFI MAC diagnostic reply seq=00000005  tag7 count= 00000001
+LAPIS WIFI MAC diagnostic last tag7 body len=00000008
+LAPIS WIFI MAC diagnostic all-zero
+LAPIS WIFI checkpoint repeat before Basic Config
+LAPIS WIFI MAC diagnostic reply seq=00000006  tag7 count= 00000001
+LAPIS WIFI MAC diagnostic last tag7 body len=00000008
+LAPIS WIFI MAC diagnostic all-zero
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after Basic Config
+LAPIS WIFI MAC diagnostic reply seq=00000008  tag7 count= 00000001
+LAPIS WIFI MAC diagnostic last tag7 body len=00000008
+LAPIS WIFI MAC diagnostic all-zero
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after domain
+LAPIS WIFI MAC diagnostic reply seq=0000000C  tag7 count= 00000001
+LAPIS WIFI MAC diagnostic last tag7 body len=00000008
+LAPIS WIFI MAC diagnostic all-zero
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after NVRAM
+LAPIS WIFI MAC diagnostic reply seq=00000024  tag7 count= 00000001
+LAPIS WIFI MAC diagnostic last tag7 body len=00000008
+LAPIS WIFI MAC diagnostic all-zero
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after RF policy
+LAPIS WIFI MAC diagnostic reply seq=0000002F  tag7 count= 00000001
+LAPIS WIFI MAC diagnostic last tag7 body len=00000008
+LAPIS WIFI MAC diagnostic all-zero
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after two stock features
+LAPIS WIFI MAC diagnostic reply seq=00000031  tag7 count= 00000001
+LAPIS WIFI MAC diagnostic last tag7 body len=00000008
+LAPIS WIFI MAC diagnostic all-zero
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI MAC diagnostic AIS activation source: verified host NVRAM field
+LAPIS WIFI MAC diagnostic global-unicast
+LAPIS WIFI scan BSS activation TX complete
+LAPIS WIFI checkpoint after BSS activation
+LAPIS WIFI MAC diagnostic reply seq=00000037  tag7 count= 00000001
+LAPIS WIFI MAC diagnostic last tag7 body len=00000008
+LAPIS WIFI MAC diagnostic all-zero
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI scan RX ring=00000002  id= 00000007
+LAPIS WIFI scan RX len=00000010  seq= 00000001
+LAPIS WIFI scan SCAN_REQ_V2 TX 00000000C4E80000
+LAPIS WIFI scan SCAN_DONE not seen
+LAPIS WIFI scan SCAN_DONE=00000000  beacons= 00000000
+LAPIS WIFI postscan matched=00000000  elements= 00000000
+LAPIS WIFI scan warm reset to Android
