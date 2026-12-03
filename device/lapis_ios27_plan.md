@@ -3031,3 +3031,25 @@ can be queued shortly after scan submission. Distinguish it from
 BSS 1 and unrelated address-offload commands. Avoid replaying
 network details, changing RF settings, or combining unrelated
 unverified state changes.
+
+### Isolated BSS 0 suspend/resume notifications prepared (not flashed)
+
+`LAPIS_WIFI_STOCK_BSS0_NOTIFY_PROBE` adds two normal CID 0x58
+commands to the tested mode-2 baseline: suspend for BSS 0 before
+first AIS activation, then resume for BSS 0 targeted at 29 ms
+after the unchanged CID 0x03 doorbell. The stock wrapper clears
+all 68 payload bytes before populating BSS, suspend, DTIM and WoW;
+on this path only suspend differs between the two packets.
+Actual resume submission time is reported, since TX retirement
+may delay it. Both notifications require descriptor retirement
+and DIDX advancement, not an assumption of firmware acceptance.
+If the expected ring slots cannot retire, the probe returns
+to Android. The capability query moves past the reserved resume
+slot. No BSS 1, address-offload, regulatory or RF changes.
+
+Both builds passed and the flag-off Image matched the tested
+mode-2 build byte-for-byte. Private inputs were unchanged.
+The new image was pack-verified with stock Android fallback:
+`artifacts/.xnu27-wifi-bss0-notify.yGQRdd/wifi-bss0-notify-probe.img`
+SHA-256 `080ba84f4825e76db610b181a6a204d2daa1f8075e577a0a0c5125887e5f0d09`.
+Hardware result is pending; no flash or reboot in preparation.

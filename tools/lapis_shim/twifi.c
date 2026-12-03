@@ -1082,6 +1082,14 @@ _Static_assert(WFDMA_CAP_SEQ < WFDMA_TEST_COUNT, "capability query index must fi
 #else
 #define WFDMA_CHECK_SLOT 0u
 #endif
+#ifdef LAPIS_WIFI_STOCK_BSS0_NOTIFY_PROBE
+#if !defined(LAPIS_WIFI_STOCK_STA_PS_PROBE) || !defined(LAPIS_WIFI_POST_SCAN_CAP_PROBE) || defined(LAPIS_WIFI_IDLE_CAP_CONTROL) || defined(LAPIS_WIFI_SCAN_BSS_PROBE)
+#error "BSS 0 notify comparison requires the tested mode-2 scan path"
+#endif
+#define WFDMA_BSS0_NOTIFY_SLOT 1u
+#else
+#define WFDMA_BSS0_NOTIFY_SLOT 0u
+#endif
 #define WFDMA_BASIC_TX (WFDMA_CAP_SEQ + WFDMA_CHECK_SLOT)
 #define WFDMA_BASIC_DIDX (WFDMA_BASIC_TX + 1u)
 
@@ -1175,7 +1183,7 @@ _Static_assert(sizeof(wifi_dbdc_policy) == 36 &&
 #define WFDMA_STA_PS_SLOT 0u
 #endif
 #define WFDMA_BSS4_FIRST_TX (WFDMA_FEATURE_TX + 1u + WFDMA_CHECK_SLOT)
-#define WFDMA_BSS_ON_TX (WFDMA_BSS4_FIRST_TX + WFDMA_BSS4_COMMANDS + WFDMA_STA_PS_SLOT)
+#define WFDMA_BSS_ON_TX (WFDMA_BSS4_FIRST_TX + WFDMA_BSS4_COMMANDS + WFDMA_STA_PS_SLOT + WFDMA_BSS0_NOTIFY_SLOT)
 #elif defined(LAPIS_WIFI_SCAN_FW_LOG_ENABLE_PROBE) && !defined(LAPIS_WIFI_SCAN_FW_LOG_EARLY_PROBE)
 #define WFDMA_BSS_ON_TX (WFDMA_RF_POLICY_END_TX + 1u)
 #else
@@ -1201,7 +1209,7 @@ _Static_assert(sizeof(wifi_dbdc_policy) == 36 &&
 #define WFDMA_SCAN_BMC_WTBL 4u
 #endif
 #define WFDMA_SCAN_TX (WFDMA_BSS_ON_TX + 1u + WFDMA_CHECK_SLOT)
-#define WFDMA_BSS_OFF_TX (WFDMA_SCAN_TX + 1u)
+#define WFDMA_BSS_OFF_TX (WFDMA_SCAN_TX + 1u + WFDMA_BSS0_NOTIFY_SLOT)
 
 _Static_assert(WFDMA_BSS_ON_COMMAND + 64 + WFDMA_BSS_PAYLOAD <= WFDMA_SCAN_COMMAND &&
     WFDMA_SCAN_COMMAND + 64 + WFDMA_SCAN_PAYLOAD <= WFDMA_BSS_OFF_COMMAND &&
@@ -1887,6 +1895,38 @@ static void wfdma_scan_rx_state(const char *phase, const unsigned next_rx[4])
 }
 #endif
 
+#ifdef LAPIS_WIFI_STOCK_BSS0_NOTIFY_PROBE
+/* Stock CID 0x58 is 68 bytes. The pinned wrapper zeroes the packet
+ * and sets BSS, suspend, DTIM and WoW; all except suspend are zero here. */
+static int probe_wfdma_bss0_notify(unsigned index, unsigned suspend, unsigned *next_event,
+    uint64_t scan_start, uint64_t timer_hz)
+{
+	const unsigned slot = index % WFDMA_TEST_COUNT;
+	const unsigned didx = (slot + 1u) % WFDMA_TEST_COUNT;
+	const unsigned payload = 68u;
+	_Static_assert(WFDMA_NVRAM_PAYLOAD >= 68u, "notification fits the retired auxiliary buffer");
+	if (!wait_status_ms(WFDMA_TX15 + 12, UINT32_MAX, slot, 100))
+		return 0;
+
+	uint32_t buffer = wfdma_aux_buffer();
+	volatile uint8_t *cmd = (volatile uint8_t *)(uintptr_t)buffer;
+	for (unsigned i = 0; i < 64u + payload; i++)
+		cmd[i] = 0;
+	cmd[65] = suspend ? 1u : 0u;
+	unsigned elapsed_ms = timer_hz ? (unsigned)((ticks() - scan_start) * 1000u / timer_hz) : 0;
+	volatile uint32_t *tx = wfdma_submit_set(buffer, index, 0x58, payload);
+	con_hex2("LAPIS WIFI stock BSS0 notify", "suspended=", suspend, " sequence=", index + 1u);
+	if (!suspend)
+		con_hex("LAPIS WIFI stock BSS0 notify resume elapsed ms", elapsed_ms);
+	if (!wait_status_ms((uintptr_t)&tx[1], WFDMA_DESC_DONE, WFDMA_DESC_DONE, 100) ||
+	    !wait_status_ms(WFDMA_TX15 + 12, UINT32_MAX, didx, 100))
+		return 0;
+	con_hex2("LAPIS WIFI stock BSS0 notify", "TX=", tx[1], " DIDX=", read_status(WFDMA_TX15 + 12));
+	replenish_wfdma_rx(2, next_event);
+	return 1;
+}
+#endif
+
 static uint32_t wfdma_scan_request(uint32_t buffer, unsigned command_index, uint8_t command,
     uint32_t payload_size, unsigned next_rx[4], uint64_t frequency)
 {
@@ -1908,6 +1948,11 @@ static uint32_t wfdma_scan_request(uint32_t buffer, unsigned command_index, uint
 #endif
 	volatile uint32_t *tx = wfdma_submit_set(buffer, command_index, command, payload_size);
 	uint64_t start = ticks();
+#ifdef LAPIS_WIFI_STOCK_BSS0_NOTIFY_PROBE
+	int resume_complete = command != 3;
+	const uint64_t timer_hz = frequency / 10u; /* full scan call supplies ten seconds */
+	const uint64_t resume_after = timer_hz * 29u / 1000u;
+#endif
 #ifdef LAPIS_WIFI_SLEEPY_SCAN_DIAG
 	if (command == 3)
 		wfdma_sleepy_owner_snapshot("after CID 0x03 doorbell", 0);
@@ -1917,6 +1962,23 @@ static uint32_t wfdma_scan_request(uint32_t buffer, unsigned command_index, uint
 		for (unsigned ring = 0; ring < 4; ring++)
 			wfdma_scan_rx_count[ring] += replenish_wfdma_rx(ring, &next_rx[ring]);
 		status = tx[1];
+#ifdef LAPIS_WIFI_STOCK_BSS0_NOTIFY_PROBE
+		if (!resume_complete && ticks() - start >= resume_after) {
+			if (!(status & WFDMA_DESC_DONE) &&
+			    !wait_status_ms((uintptr_t)&tx[1], WFDMA_DESC_DONE, WFDMA_DESC_DONE, 100)) {
+				con_str("LAPIS WIFI stock BSS0 notify", "Scan TX did not retire before resume");
+				dual_reboot();
+				return 0;
+			}
+			if (!probe_wfdma_bss0_notify(command_index + 1u, 0, &next_rx[2], start, timer_hz)) {
+				con_str("LAPIS WIFI stock BSS0 notify", "Resume TX incomplete; returning to Android");
+				dual_reboot();
+				return 0;
+			}
+			resume_complete = 1;
+		}
+		if (resume_complete)
+#endif
 		if ((status & WFDMA_DESC_DONE) && (command != 3 || wfdma_scan_event_seen))
 			break;
 #ifdef LAPIS_WIFI_SLEEPY_SCAN_DIAG
@@ -1982,10 +2044,11 @@ static int probe_wfdma_enable_fwlog(unsigned *next_event)
 #ifdef LAPIS_WIFI_POST_SCAN_CAP_PROBE
 static void probe_wfdma_post_scan_cap(unsigned next_rx[4], uint64_t frequency)
 {
-	const unsigned index = WFDMA_SCAN_TX + 1u;
+	const unsigned index = WFDMA_SCAN_TX + 1u + WFDMA_BSS0_NOTIFY_SLOT;
 	const unsigned slot = index % WFDMA_TEST_COUNT;
 	const unsigned seq = index + 1u;
-	_Static_assert(WFDMA_SCAN_TX + 2u < 256u, "post-scan capability sequence fits");
+	_Static_assert(WFDMA_SCAN_TX + 2u + WFDMA_BSS0_NOTIFY_SLOT < 256u,
+	    "post-scan capability sequence fits");
 	if (!(wfdma_scan_tx & WFDMA_DESC_DONE) ||
 	    !wait_status_ms(WFDMA_TX15 + 12, UINT32_MAX, slot, 100)) {
 		con_str("LAPIS WIFI postscan", "Skipped: scan TX did not retire");
@@ -2136,11 +2199,12 @@ static int probe_wfdma_bss4(const uint8_t *ais_mac, unsigned *next_event)
 static int probe_wfdma_stock_sta_ps(unsigned *next_event)
 {
 	static const uint8_t profile[] = { 0, 2, 0, 0 };
-	const unsigned index = WFDMA_BSS_ON_TX - 1u;
+	const unsigned index = WFDMA_BSS4_FIRST_TX + WFDMA_BSS4_COMMANDS;
 	const unsigned slot = index % WFDMA_TEST_COUNT;
 	const unsigned didx = (slot + 1u) % WFDMA_TEST_COUNT;
-	_Static_assert(WFDMA_BSS4_FIRST_TX + WFDMA_BSS4_COMMANDS + 1u == WFDMA_BSS_ON_TX,
-	    "exactly one profile descriptor between temporary BSS 4 and AIS");
+	_Static_assert(WFDMA_BSS4_FIRST_TX + WFDMA_BSS4_COMMANDS + 1u +
+	    WFDMA_BSS0_NOTIFY_SLOT == WFDMA_BSS_ON_TX,
+	    "power profile precedes optional notification and AIS");
 	if (!wait_status_ms(WFDMA_TX15 + 12, UINT32_MAX, slot, 100))
 		return 0;
 
@@ -2233,6 +2297,13 @@ static void probe_wfdma_scan(unsigned next_event, uint64_t frequency)
 #ifdef LAPIS_WIFI_STOCK_STA_PS_PROBE
 	if (!probe_wfdma_stock_sta_ps(&next_rx[2])) {
 		con_str("LAPIS WIFI stock STA PS", "TX incomplete; returning to Android");
+		dual_reboot();
+		return;
+	}
+#endif
+#ifdef LAPIS_WIFI_STOCK_BSS0_NOTIFY_PROBE
+	if (!probe_wfdma_bss0_notify(WFDMA_BSS_ON_TX - 1u, 1, &next_rx[2], 0, 0)) {
+		con_str("LAPIS WIFI stock BSS0 notify", "Suspend TX incomplete; returning to Android");
 		dual_reboot();
 		return;
 	}
@@ -3283,6 +3354,8 @@ void shim_main(uint64_t dtb, uint64_t el_mask)
 	con_str("LAPIS WIFI", "WLAN WFDMA BSS only probe");
 #elif defined(LAPIS_WIFI_IDLE_CAP_CONTROL)
 	con_str("LAPIS WIFI", "WLAN WFDMA ten-second no-scan capability control");
+#elif defined(LAPIS_WIFI_STOCK_BSS0_NOTIFY_PROBE)
+	con_str("LAPIS WIFI", "WLAN WFDMA scan with isolated BSS 0 suspend and resume");
 #elif defined(LAPIS_WIFI_STOCK_STA_PS_PROBE)
 	con_str("LAPIS WIFI", "WLAN WFDMA scan with stock mode-2 profile");
 #elif defined(LAPIS_WIFI_SLEEPY_SCAN_DIAG)
