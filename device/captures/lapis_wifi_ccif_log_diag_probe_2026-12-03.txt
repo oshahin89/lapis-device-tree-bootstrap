@@ -1,0 +1,68 @@
+# Guarded read-only CCIF status and producer: metadata only, no firmware text.
+LAPIS WIFI checkpoint repeat before Basic Config
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after Basic Config
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after domain
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after NVRAM
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after RF policy
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after two stock features
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after BSS activation
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI sleep diag before CID 0x03
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI CCIF log diag log bit 0 set
+LAPIS WIFI CCIF log diag primary producer 0000000000006292
+LAPIS WIFI sleep diag after CID 0x03 doorbell
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI CCIF log diag log bit 0 set
+LAPIS WIFI CCIF log diag primary producer 0000000000006292
+LAPIS WIFI sleep diag during scan wait
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI CCIF log diag log bit 0 set
+LAPIS WIFI CCIF log diag primary producer 0000000000006292
+LAPIS WIFI sleep diag during scan wait
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI CCIF log diag log bit 0 set
+LAPIS WIFI CCIF log diag primary producer 0000000000006292
+LAPIS WIFI sleep diag during scan wait
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI CCIF log diag log bit 0 set
+LAPIS WIFI CCIF log diag primary producer 0000000000006292
+LAPIS WIFI sleep diag during scan wait
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI CCIF log diag log bit 0 set
+LAPIS WIFI CCIF log diag primary producer 0000000000006292
+LAPIS WIFI sleep diag during scan wait
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI CCIF log diag log bit 0 set
+LAPIS WIFI CCIF log diag primary producer 0000000000006292
+LAPIS WIFI sleep diag during scan wait
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI CCIF log diag log bit 0 set
+LAPIS WIFI CCIF log diag primary producer 0000000000006292
+LAPIS WIFI sleep diag during scan wait
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI CCIF log diag log bit 0 set
+LAPIS WIFI CCIF log diag primary producer 0000000000006292
+LAPIS WIFI sleep diag during scan wait
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI CCIF log diag log bit 0 set
+LAPIS WIFI CCIF log diag primary producer 0000000000006292
+LAPIS WIFI sleep diag during scan wait
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI CCIF log diag log bit 0 set
+LAPIS WIFI CCIF log diag primary producer 0000000000006292
+LAPIS WIFI sleep diag after scan wait
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI CCIF log diag log bit 0 set
+LAPIS WIFI CCIF log diag primary producer 0000000000006292
+LAPIS WIFI scan SCAN_REQ_V2 TX 00000000C4E80000
+LAPIS WIFI scan SCAN_DONE not seen
+LAPIS WIFI scan SCAN_DONE=00000000  beacons= 00000000
+LAPIS WIFI postscan matched=00000000  elements= 00000000
+LAPIS WIFI scan warm reset to Android

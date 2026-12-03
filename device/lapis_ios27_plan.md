@@ -3269,3 +3269,25 @@ and the opt-in image was pack-verified with stock fallback:
 `artifacts/.xnu27-wifi-ccif-log-diag.71QmOH/wifi-ccif-log-diag-probe.img`
 SHA-256 `63c3853b35d3207fec654f712b03caf8238dcf9d204dcc5d48f1031443d74873`.
 No live read or flash was performed during preparation.
+
+### Read-only CCIF log status on hardware
+
+[Capture](captures/lapis_wifi_ccif_log_diag_probe_2026-12-03.txt).
+The live FDT aperture guard passed. The status readback at the
+mapped CCIF address was 0x1 before scan TX, just after the
+doorbell, at seconds 1–9, and after the 10-second wait. The
+primary EMI producer was 0x6292 in all 12 paired snapshots.
+Thus the log-ready bit was already set before the scan and
+was set at every observed point, without observed producer
+advance. Stock normally acknowledges this notification. These
+samples do not prove that the pending bit blocks scan processing.
+
+All seven capability checkpoints matched; the scan TX
+descriptor completed, but SCAN_DONE, beacons and a matched
+post-scan capability reply were absent. Original stock boot_a
+was restored and verified; Android completed boot.
+
+Next isolate a bounded acknowledgment of the verified log
+bit alone against this read-only baseline, confirming whether
+it clears and whether the producer advances afterward. Do not
+touch the EMI reader or acknowledge other bits in the same test.
