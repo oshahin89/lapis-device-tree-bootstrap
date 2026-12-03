@@ -3352,3 +3352,19 @@ the scan variant after restoring stock between them.
 
 - `artifacts/.xnu27-wifi-wm-liveness.dOu8gO/wifi-wm-liveness-idle.img`: SHA-256 `b7c927e643627710b0042927df693829271c95ae841270d13159ba65d067f0a3`.
 - `artifacts/.xnu27-wifi-wm-liveness.dOu8gO/wifi-wm-liveness-scan.img`: SHA-256 `08ca9ce098ba6f26c367bfe17b80480f70e026fb8895c6c18a1074e03ac035a2`.
+
+### WM liveness idle control on hardware
+
+[Capture](captures/lapis_wifi_wm_liveness_idle_2026-12-03.txt).
+All seven pre-window capability checks matched. No CID 0x03
+descriptor was submitted. Over ten seconds, all 500 WM PC
+samples were valid and 14 differed from the previous valid
+sample, despite the one-second snapshots consistently reading
+0x00901424. RX2 drained 29 entries. The post-window CID 0x8a
+at sequence 0x3c returned the matched capability response
+with 25 elements. No scan event is expected in the idle control.
+
+Stock boot_a was restored and hash-verified, and Android
+completed boot. Wi-Fi was enabled; association was not verified.
+This is a working idle reference, not evidence that scanning works.
+The next isolated comparison is the prepared scan variant.
