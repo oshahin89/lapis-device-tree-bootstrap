@@ -3162,3 +3162,31 @@ command transport at the receive/dispatch boundary, looking
 for existing indications of command consumption and response
 routing. Keep the next evidence-gathering pass read-only and
 do not flash another payload without an isolated hypothesis.
+
+### Firmware-side scan marker correlated with stock success
+
+[Capture](captures/lapis_wifi_scan_dispatch_comparison_2026-12-03.txt).
+Without restarting or changing Android or its existing logger, a
+normal scan entered WFDMA at 41 ms after the request marker and
+SCAN_DONE was received at 2,214 ms. The same stock Wi-Fi logger
+file and inode were held across both bounded windows. Its
+two-second idle window contained no SCN Probe Req marker. The
+seven-second scan-plus-tail window contained one. Only counts
+were exported; this brackets the marker to the collection window,
+not to a particular instant or raw command serial. Stock Wi-Fi
+remained up and the temporary trace was removed.
+
+The existing three stable and complete shim primary-ring captures
+(mode 2, BSS 0 notify, and first-scan address) each contain the
+SCIF transition but none contains the SCN Probe Req marker or
+the sampled later TXM/NVRAM markers. Coupled with DMA TX done
+and no matched SCAN_DONE, the last confirmed shim milestone is
+command transfer, not scan execution. The missing firmware marker
+does not by itself prove non-execution: Android's logger stream
+and the shim's primary capture have different collection scope,
+and the shim already stops showing some later initialization.
+
+Next compare the stock logger's sources and consumption policy
+against the shim's primary/MCU EMI metadata before adding another
+payload test. Look for a scan-dispatch observable that the same
+source produces on both sides; keep raw firmware messages private.
