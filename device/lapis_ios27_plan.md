@@ -2789,3 +2789,23 @@ not yet explain the scan failure. Next identify the exact host
 NVRAM address field by a local equality check, not by assuming
 the address offset in calibration frames, then isolate the AIS
 address as the sole variable in a future test, keeping it private.
+
+### Host NVRAM address field verified on hardware
+
+[Capture](captures/lapis_wifi_oem_nvram_address_field_2026-12-03.txt).
+The driver again chose the host NVRAM candidate after an all-zero
+embedded capability response. The observed first AIS address matched
+the selected adapter address. A sliding six-byte equality check on
+the phone found exactly one match in the 6,146-byte stock WIFI
+NVRAM record, at zero-based byte offset 4 (bytes 4–9 inclusive).
+This verifies the field in the raw stock record on this device, not
+an assumed offset in every transmitted calibration frame. The second
+AIS activation used a different locally administered address as before.
+
+Only classes, counts, offset and equality flags were exported.
+Temporary probes were removed, the prior background scan preference
+was restored, wlan0 returned up and the Android boot ID was unchanged.
+No flash, new probe image or calibration modifications were made.
+The next A/B should change only the first AIS BSS 0 activation
+address, using the verified field without embedding or logging it
+in tracked files, while retaining the same scan and RF settings.

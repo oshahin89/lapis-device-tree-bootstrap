@@ -1,0 +1,11 @@
+# OEM AIS address-to-NVRAM equality check. No address or calibration bytes exported.
+stock_module_verified=1
+embedded_capability_class=zero
+host_candidate=host_nvram
+source_selected=host_supplied
+ais_activation=1 class=global-unicast selected_class=global-unicast matches_selected=yes
+nvram_size=6146 match_count=1
+nvram_offset_decimal=4 field_length=6
+ais_activation=2 class=local-unicast selected_class=global-unicast matches_selected=no
+android_boot_unchanged=1 wlan0_up=1
+trace_removed=1 preferences_restored=1
