@@ -3476,3 +3476,21 @@ and Wi-Fi was enabled.
 This is the baseline for the prepared USB-witnessed scan
 variant; do not infer scan activity or scan completion
 from the USB witness alone.
+
+### USB-witnessed WM scan attempt: entry confirmed, no measurement
+
+[Attempt record](captures/lapis_wifi_usb_entry_scan_attempt_2026-12-03.txt).
+The host detected `Lapis Entry` for about 11.6 seconds.
+This proves the EP0 witness ran but not that the USB gate
+passed, WFDMA started or CID 0x03 was submitted. A different
+USB identity followed without ADB or fastboot, and the
+owner saw a black screen. After Power-only recovery, ADB
+returned; stock boot_a was restored and hash-verified,
+Android completed boot, and Wi-Fi was connected.
+
+There was no matching phone pstore marker after recovery.
+No WM samples or scan result can be compared to the
+witnessed idle baseline. Do not rerun the same full image
+unchanged. Narrow the path with bounded, separately observable
+checkpoints and a controlled Android return before the scan
+doorbell; only then extend the observed interval to dispatch.
