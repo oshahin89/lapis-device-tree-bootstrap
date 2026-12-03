@@ -18,6 +18,13 @@
 #include "dual.h"
 #endif
 
+#if defined(LAPIS_WIFI_BEFORE_SCAN_RESET_PROBE) && (!defined(LAPIS_WIFI_USB_ENTRY_GATE) || \
+    !defined(LAPIS_WIFI_WM_LIVENESS_PROBE) || !defined(LAPIS_WIFI_SCAN_POLL_RESET_PROBE) || \
+    !defined(LAPIS_WIFI_SCAN_PROBE) || !defined(LAPIS_WIFI_POWER_PROBE) || \
+    defined(LAPIS_WIFI_WM_LIVENESS_IDLE_CONTROL))
+#error "The pre-scan reset probe requires the USB-witnessed WM scan baseline"
+#endif
+
 #ifndef LAPIS_QEMU
 #define SPM_CONN_PWR_CON		0x1c001e04UL
 #define INFRA_PROTECT_READY_0	0x10001c4cUL
@@ -1513,6 +1520,16 @@ static unsigned replenish_wfdma_rx(unsigned ring, unsigned *next)
 static volatile uint32_t *wfdma_submit_set(uint32_t buffer, unsigned command_index,
     uint8_t command, uint32_t payload_size)
 {
+#ifdef LAPIS_WIFI_BEFORE_SCAN_RESET_PROBE
+	/* Reach the exact common submit helper but never write a CID 0x03
+	 * TX descriptor or its doorbell in this build. */
+	if (command == 0x03) {
+		con_str("LAPIS WIFI pre-scan", "CID 0x03 submit boundary reached; not submitted");
+		con_str("LAPIS WIFI pre-scan", "warm reset to Android");
+		__asm__ volatile("dsb sy" ::: "memory");
+		dual_reboot();
+	}
+#endif
 	uint32_t length = 64 + payload_size;
 	volatile uint32_t *cmd = (volatile uint32_t *)(uintptr_t)buffer;
 	cmd[0] = 0x01000000u | length;
@@ -2599,6 +2616,8 @@ static void probe_wfdma_scan(unsigned next_event, uint64_t frequency)
 #endif
 #ifdef LAPIS_WIFI_WM_LIVENESS_IDLE_CONTROL
 	con_str("LAPIS WIFI scan", "Measuring the matched window without SCAN_REQ_V2");
+#elif defined(LAPIS_WIFI_BEFORE_SCAN_RESET_PROBE)
+	con_str("LAPIS WIFI scan", "Preparing the CID 0x03 stop-before-submit checkpoint");
 #else
 	wfdma_scan_sent = 1;
 	con_str("LAPIS WIFI scan", "Submitting SCAN_REQ_V2");
@@ -3537,6 +3556,8 @@ void shim_main(uint64_t dtb, uint64_t el_mask)
 	con_str("LAPIS WIFI", "WLAN WFDMA ten-second no-scan capability control");
 #elif defined(LAPIS_WIFI_WM_LIVENESS_IDLE_CONTROL)
 	con_str("LAPIS WIFI", "WLAN WFDMA WM liveness idle comparison");
+#elif defined(LAPIS_WIFI_BEFORE_SCAN_RESET_PROBE)
+	con_str("LAPIS WIFI", "WLAN WFDMA pre-scan reset checkpoint");
 #elif defined(LAPIS_WIFI_WM_LIVENESS_PROBE)
 	con_str("LAPIS WIFI", "WLAN WFDMA WM liveness scan comparison");
 #elif defined(LAPIS_WIFI_SCAN_CCIF_ACK_ONCE_PROBE)

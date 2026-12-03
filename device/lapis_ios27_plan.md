@@ -3494,3 +3494,29 @@ witnessed idle baseline. Do not rerun the same full image
 unchanged. Narrow the path with bounded, separately observable
 checkpoints and a controlled Android return before the scan
 doorbell; only then extend the observed interval to dispatch.
+
+### USB-witnessed pre-scan reset checkpoint prepared (not flashed)
+
+The opt-in checkpoint uses the witnessed scan build through BSS
+activation, request-body preparation and the existing pre-submit
+RX/IRQ/CCIF diagnostics. At the common WFDMA submission helper,
+only CID 0x03 is intercepted, before its command header,
+descriptor or TX doorbell is written. It records two explicit
+pre-scan lines, issues a barrier, and warm-resets to the stock
+Android fallback. Other commands are unaffected by the guard.
+It does not start the ten-second wait, send a scan command, or
+measure the scan response. A failure before the checkpoint can
+still prevent a controlled warm reset.
+
+The guard-off raw Image matched the previous witnessed scan
+image byte-for-byte. A host mock of the common helper verified
+that CID 0x03 reached reset without touching its packet, ring
+or doorbell, and that CID 0x11 followed the ordinary submit path.
+QEMU verified the test banner and simulated USB gate only.
+The private phone image is pack-verified with the original
+Android fallback at 0x1c00000. Confirm both the independent
+USB marker and the exact pre-scan marker in Android pstore
+before advancing to a dispatch checkpoint.
+
+- `artifacts/.xnu27-wifi-prescan-stop.nSBVJB/wifi-prescan-stop.img`
+- SHA-256 `66c797dfe6bc6f25f78cd8506fa21ecdcfdae4de443bfe71ce24be3b1be073e1`
