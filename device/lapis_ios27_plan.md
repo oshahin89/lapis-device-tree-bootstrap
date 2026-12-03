@@ -3142,3 +3142,23 @@ The image was pack-verified with stock Android fallback:
 `artifacts/.xnu27-wifi-first-scan-addr.7Mr3Gx/wifi-first-scan-addr-probe.img`
 SHA-256 `af685c464706fcc4482977974a2a42129780d87e09ea25b95847242010f5b465`.
 Hardware result pending; no flash or reboot during preparation.
+
+### Stock first-scan flags/address comparison on hardware
+
+[Capture](captures/lapis_wifi_first_scan_addr_probe_2026-12-03.txt).
+The probe submitted the 21-channel scan with flags 0x13 and
+synthetic local address. All seven pre-scan capability replies
+matched. The BSS 0 resume remained at 29 ms; all 12 ownership
+readbacks showed host ownership. The scan TX descriptor
+completed but there was no SCAN_DONE, no beacon, and no
+matched post-scan capability reply. The 0x13/address variant
+alone did not unblock scanning. Stock boot_a was restored
+and hash-verified, and Android completed boot.
+
+Do not cycle through more scan payload guesses. The successful
+TX descriptor establishes DMA progress but not execution by the
+firmware scan engine. Next compare known-good stock and shim
+command transport at the receive/dispatch boundary, looking
+for existing indications of command consumption and response
+routing. Keep the next evidence-gathering pass read-only and
+do not flash another payload without an isolated hypothesis.
