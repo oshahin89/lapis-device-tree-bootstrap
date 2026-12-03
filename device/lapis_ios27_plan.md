@@ -3247,3 +3247,25 @@ diagnostic should read the verified aperture/status only,
 with no ACK or cursor write, and correlate bit 0 with primary
 producer movement around scan. Stock remained connected; no
 flash, reboot, or persistent setting change was made.
+
+### Read-only CCIF log status diagnostic prepared (not flashed)
+
+`LAPIS_WIFI_SCAN_CCIF_LOG_DIAG` checks the live Wi-Fi FDT
+aperture and remap index before reading the statically mapped
+0x1803d010 status candidate. If the mapping differs, only the
+new diagnostic is skipped. The existing scan ownership
+snapshots also sample CCIF status/bit 0 and the primary log
+producer before the scan doorbell, just after it, during the
+wait and at exit. Invalid readback sentinels are not classified
+as an asserted bit. These reads are adjacent, not atomic. No
+CCIF ACK, log-reader advance, register write, RF or scan-payload
+change was added.
+
+The FDT guard passed for the captured runtime tree and rejected
+wrong remap index and truncated aperture while retaining baseline
+DMA validation. Flag-off Image matched the hardware-tested
+first-scan address build byte-for-byte, private inputs matched,
+and the opt-in image was pack-verified with stock fallback:
+`artifacts/.xnu27-wifi-ccif-log-diag.71QmOH/wifi-ccif-log-diag-probe.img`
+SHA-256 `63c3853b35d3207fec654f712b03caf8238dcf9d204dcc5d48f1031443d74873`.
+No live read or flash was performed during preparation.

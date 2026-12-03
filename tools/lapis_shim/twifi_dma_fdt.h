@@ -9,6 +9,13 @@
 #define CONNSYS_EMI_SIZE 0x00d00000u
 #endif
 
+#ifdef LAPIS_WIFI_SCAN_CCIF_LOG_DIAG
+#define WLAN_CCIF_AP_BASE 0x18000000u
+#define WLAN_CCIF_AP_SIZE 0x00700000u
+#define WLAN_CCIF_STATUS_OFFSET 0x0003d010u
+static int wlan_ccif_aperture_valid;
+#endif
+
 static uint32_t fdt_word(const uint32_t *word)
 {
 	return __builtin_bswap32(*word);
@@ -28,6 +35,10 @@ static int fdt_name_is(const char *name, size_t available, const char *expected)
 /* Validate the exact Lapis reservation and the WLAN consumer's phandle. */
 static int wlan_dma_pool_matches(uintptr_t dtb)
 {
+#ifdef LAPIS_WIFI_SCAN_CCIF_LOG_DIAG
+	wlan_ccif_aperture_valid = 0;
+	int wifi_ap_range = 0, wifi_ap_index = 0;
+#endif
 	if (!dtb || (dtb & 3))
 		return 0;
 	const uint32_t *header = (const uint32_t *)dtb;
@@ -90,6 +101,14 @@ static int wlan_dma_pool_matches(uintptr_t dtb)
 			size_t available = strings_size - offset;
 			if (depth == 2 && wifi && length == 4 && fdt_name_is(name, available, "memory-region"))
 				consumer = fdt_word(next);
+#ifdef LAPIS_WIFI_SCAN_CCIF_LOG_DIAG
+			if (depth == 2 && wifi && fdt_name_is(name, available, "remap-idx"))
+				wifi_ap_index = length == 4 && fdt_word(next) == 1;
+			if (depth == 2 && wifi && fdt_name_is(name, available, "reg"))
+				wifi_ap_range = length == 32 && !fdt_word(next + 4) &&
+				    fdt_word(next + 5) == WLAN_CCIF_AP_BASE && !fdt_word(next + 6) &&
+				    fdt_word(next + 7) == WLAN_CCIF_AP_SIZE;
+#endif
 			if (depth == 3 && pool) {
 				if (length == 4 && fdt_name_is(name, available, "phandle"))
 					phandle = fdt_word(next);
@@ -113,6 +132,9 @@ static int wlan_dma_pool_matches(uintptr_t dtb)
 #ifdef LAPIS_WIFI_PHY_CAL_PROBE
 			if (!conn_range || !conn_no_map)
 				return 0;
+#endif
+#ifdef LAPIS_WIFI_SCAN_CCIF_LOG_DIAG
+			wlan_ccif_aperture_valid = depth == 0 && wifi_ap_range && wifi_ap_index;
 #endif
 			return depth == 0 && consumer && consumer == phandle && no_map && range;
 		} else if (token != 4) { /* FDT_NOP */

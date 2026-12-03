@@ -1374,6 +1374,34 @@ static int wfdma_sleepy_state(uintptr_t buffer, uint32_t length)
 
 /* phase: 0 prior to CID 0x03 doorbell, 1 during wait, 2 after wait. */
 static unsigned wfdma_sleepy_phase, wfdma_sleepy_seen;
+#ifdef LAPIS_WIFI_SCAN_CCIF_LOG_DIAG
+/* Compare status with the primary producer. No CCIF ACK or reader write. */
+static void wfdma_scan_ccif_snapshot(unsigned seconds)
+{
+	_Static_assert(WLAN_CCIF_STATUS_OFFSET + 4u <= WLAN_CCIF_AP_SIZE,
+	    "CCIF status must be inside the verified Wi-Fi aperture");
+	if (!wlan_ccif_aperture_valid) {
+		if (!seconds)
+			con_str("LAPIS WIFI CCIF log diag", "Skipped: Wi-Fi FDT aperture mismatch");
+		return;
+	}
+
+	uint32_t status = read_status(WLAN_CCIF_AP_BASE + WLAN_CCIF_STATUS_OFFSET);
+	con_hex2("LAPIS WIFI CCIF log diag", "elapsed_s=", seconds, " status=", status);
+	con_str("LAPIS WIFI CCIF log diag", !wlan_status_valid(status) ? "status unreadable" :
+	    (status & 1u) ? "log bit 0 set" : "log bit 0 clear");
+	const uintptr_t log = CONNSYS_EMI_BASE + 0xb00000u;
+	if (read_status(log) == 0x40u && read_status(log + 4u) == 0x20000u) {
+		uint32_t producer = read_status(log + 0x44u);
+		if (producer < 0x20000u) {
+			con_hex("LAPIS WIFI CCIF log diag primary producer", producer);
+			return;
+		}
+	}
+	con_str("LAPIS WIFI CCIF log diag", "primary producer unreadable");
+}
+#endif
+
 static void wfdma_sleepy_owner_snapshot(const char *phase, unsigned seconds)
 {
 	uint32_t raw = read_status(WFSYS_BAND0_LPCTL);
@@ -1381,6 +1409,9 @@ static void wfdma_sleepy_owner_snapshot(const char *phase, unsigned seconds)
 	con_hex2("LAPIS WIFI sleep diag", "elapsed_s=", seconds, " LPCTL=", raw);
 	con_str("LAPIS WIFI sleep diag", !wlan_status_valid(raw) ? "owner: unreadable" :
 	    (raw & WFSYS_FW_OWN_STATE) ? "owner: firmware" : "owner: host");
+#ifdef LAPIS_WIFI_SCAN_CCIF_LOG_DIAG
+	wfdma_scan_ccif_snapshot(seconds);
+#endif
 }
 #endif
 
@@ -3375,6 +3406,11 @@ void shim_main(uint64_t dtb, uint64_t el_mask)
 	con_str("LAPIS WIFI", "WLAN WFDMA BSS only probe");
 #elif defined(LAPIS_WIFI_IDLE_CAP_CONTROL)
 	con_str("LAPIS WIFI", "WLAN WFDMA ten-second no-scan capability control");
+#elif defined(LAPIS_WIFI_SCAN_CCIF_LOG_DIAG)
+#if !defined(LAPIS_WIFI_STOCK_FIRST_SCAN_ADDR_PROBE) || !defined(LAPIS_WIFI_SLEEPY_SCAN_DIAG) || !defined(LAPIS_WIFI_DMA_PROBE)
+#error "CCIF status comparison requires the tested first-scan diagnosis baseline"
+#endif
+	con_str("LAPIS WIFI", "WLAN WFDMA scan with read-only CCIF log status diagnostics");
 #elif defined(LAPIS_WIFI_STOCK_FIRST_SCAN_ADDR_PROBE)
 	con_str("LAPIS WIFI", "WLAN WFDMA first scan address and flags comparison");
 #elif defined(LAPIS_WIFI_STOCK_BSS0_NOTIFY_PROBE)
