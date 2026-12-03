@@ -2973,3 +2973,24 @@ Next compare the same stock timing while the display remains
 interactive, to distinguish a display-driven transition from
 a scan prerequisite before deciding whether to isolate 0x05.
 Do not replay both policies as one change.
+
+### Stock power-policy timing with Android kept interactive
+
+[Capture](captures/lapis_wifi_stock_interactive_policy_2026-12-03.txt).
+Android was held Awake on USB and the power service confirmed
+both Awake and stay-on at five points spanning Wi-Fi enable
+and scan completion. The initial mode-2 CID 0x05 still targeted
+BSS 0. Both CID 0x58 suspend notifications occurred before
+CID 0x03 (30 and 24 ms before it for BSS 0 and 1 at WFDMA
+entry), and both resumes followed 29 ms after submission.
+SCAN_DONE arrived 1,109 ms after submission. As before,
+DTIM and WoW were zero. No system wakefulness transition was
+needed to see the pair; the observations still do not show
+that the pair is required to scan or why the WLAN layer sends it.
+
+Trace hooks were removed and both the background scan and USB
+stay-awake settings were restored. Wi-Fi reconnected and the
+boot ID did not change. The next isolated test can reproduce
+only the four-byte CID 0x05 for BSS 0 (mode 2), after the
+temporary BSS 4 commands and before AIS activation. Leave
+CID 0x58, ownership, scan and regulatory settings unchanged.

@@ -1,0 +1,23 @@
+# Stock power fields and scan timing while Android is held Awake on USB.
+stock_module_verified=1
+interactive_checks=5
+t_ms=390 tx cid=0x11 seq=74 total=76
+t_ms=390 tx cid=0x11 seq=75 total=76
+t_ms=390 tx cid=0x11 seq=76 total=76
+t_ms=390 tx cid=0x11 seq=77 total=76
+t_ms=489 power_profile bss=0 psmode=2 reserved0=0 reserved1=0
+t_ms=495 tx cid=0x5 seq=78 total=68
+t_ms=720 suspend_notice bss=0 suspended=1 dtim=0 wow=0
+t_ms=720 tx cid=0x58 seq=96 total=132
+t_ms=726 suspend_notice bss=1 suspended=1 dtim=0 wow=0
+t_ms=726 tx cid=0x58 seq=99 total=132
+t_ms=750 tx cid=0x11 seq=100 total=76
+t_ms=750 tx cid=0x3 seq=101 total=1256
+t_ms=779 suspend_notice bss=0 suspended=0 dtim=0 wow=0
+t_ms=779 tx cid=0x58 seq=110 total=132
+t_ms=779 suspend_notice bss=1 suspended=0 dtim=0 wow=0
+t_ms=779 tx cid=0x58 seq=113 total=132
+t_ms=1859 scan_done seq=1
+power_count=1 notice_count=4 scan_done_seen=1 malformed=0
+android_boot_unchanged=1 wlan0_up=1
+trace_removed=1 preferences_restored=1
