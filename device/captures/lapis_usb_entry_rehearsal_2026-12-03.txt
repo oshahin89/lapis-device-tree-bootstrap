@@ -1,0 +1,17 @@
+# USB entry witness rehearsal on Lapis; sanitized phone and host observations.
+# Host timestamps are relative to starting the watcher, not reboot or entry.
+Original boot_a restored and verified
+LAPIS USB entry witness rehearsal (no Wi-Fi)
+LAPIS USB EP0 bus resets=00000002  setup packets= 00000009
+LAPIS USB EP0 configured=00000001  forced_vbus= 00000000
+LAPIS USB reset and device power state restored
+LAPIS USB preflight complete
+LAPIS USB entry rehearsal complete; returning to Android
+ANDROID_BOOT_COMPLETED=1
+Wifi is enabled
+ready
+0.000s other-usb-device
+4.679s absent-or-enumerating
+14.978s lapis-entry-seen
+26.562s absent-or-enumerating
+37.258s other-usb-device

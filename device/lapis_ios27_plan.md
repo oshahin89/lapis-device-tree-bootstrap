@@ -3415,3 +3415,19 @@ before integrating the witness in a matched Wi-Fi test.
 
 - `artifacts/.xnu27-usb-entry.YiUoMx/usb-entry-rehearsal.img`
 - SHA-256 `9c04a6b41c32a90363031b6c08dd9e31b367f62cd513f0cd54e881241e994bd7`
+
+### Independent USB entry witness verified on hardware
+
+[Rehearsal capture](captures/lapis_usb_entry_rehearsal_2026-12-03.txt).
+The host saw the exact `Lapis Entry` witness on the expected USB
+port for about 11.6 seconds. The phone log independently recorded
+two bus resets, nine SETUP packets, completed configuration and
+no forced VBUS. The USB controller state restored and the shim
+chained into Android. Stock `boot_a` was restored and hash-verified;
+Android completed boot and Wi-Fi was enabled.
+
+No Wi-Fi probe ran. Next prepare a matched Wi-Fi pair with the
+same entry witness before both runs; keep witness activity out
+of the ten-second measurement window. A host entry observation
+does not by itself prove either Wi-Fi initialization or scan
+dispatch.
