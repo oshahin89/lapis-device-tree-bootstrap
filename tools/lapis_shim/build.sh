@@ -15,7 +15,11 @@ case "$WHAT" in
 	shim)    MAIN=shim.c; EXTRA="loader.c ufsinit.c xnuwatch.c" ;;
 	dual)    MAIN=shim.c; EXTRA="loader.c ufsinit.c dual.c pstore.c xnuwatch.c"; DEFS="-DLAPIS_DUAL ${DUAL_TEST:+-DLAPIS_DUAL_TEST=$DUAL_TEST}"
 		 PROBE=${3:-}
-		 [ -n "$PROBE" ] && DEFS="$DEFS -DLAPIS_DUAL_PROBE" ;;
+		 [ -n "$PROBE" ] && DEFS="$DEFS -DLAPIS_DUAL_PROBE"
+		 if [ "$PROBE" = twifi ] && [[ " ${SHIM_DEFS:-} " == *" -DLAPIS_WIFI_USB_ENTRY_GATE "* ]]; then
+			EXTRA="$EXTRA tusb.c"
+			DEFS="$DEFS -DLAPIS_USB_ENTRY_MARKER"
+		 fi ;;
 	regdump) MAIN=regdump.c; EXTRA="pstore.c" ;;
 	tchip)   MAIN=tchip.c; EXTRA="reboot.c" ;;
 	tnvt)    MAIN=tnvt.c; EXTRA="" ;;

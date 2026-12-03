@@ -159,6 +159,9 @@ static void probe_ep0(uint64_t frequency)
 			write_control(EP0_CSR, 64);
 			tx_pending = tx_irq = end_pending = configuration_pending = 0;
 			configuration = 0;
+#ifdef LAPIS_WIFI_USB_ENTRY_GATE
+			configured = 0;
+#endif
 			resets++;
 		}
 		uint32_t ep_events = read_status(EP_EVENTS) & (EP0_IRQ | EP0_SETUP_END);
@@ -240,6 +243,10 @@ static void probe_ep0(uint64_t frequency)
 				} else {
 					configuration = (uint8_t)value;
 					configuration_pending = value == 1;
+#ifdef LAPIS_WIFI_USB_ENTRY_GATE
+					if (!configuration_pending)
+						configured = 0;
+#endif
 				}
 				write_control(EP0_CSR, (csr & EP0_WRITE_MASK) | EP0_SETUP | EP0_END);
 				ep0_trace_add(&trace, "status queued", read_status(EP0_CSR), value);
@@ -295,4 +302,7 @@ static void probe_ep0(uint64_t frequency)
 		    " ", trace.entries[i].second);
 	con_hex2("LAPIS USB", "EP0 bus resets=", resets, " setup packets=", setups);
 	con_hex2("LAPIS USB", "EP0 configured=", configured, " forced_vbus=", (uint32_t)forced);
+#ifdef LAPIS_WIFI_USB_ENTRY_GATE
+	entry_configured = configured;
+#endif
 }

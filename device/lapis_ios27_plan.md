@@ -3431,3 +3431,29 @@ same entry witness before both runs; keep witness activity out
 of the ten-second measurement window. A host entry observation
 does not by itself prove either Wi-Fi initialization or scan
 dispatch.
+
+### Paired WM tests with a host USB entry witness (not flashed)
+
+Both images run the same EP0-only `Lapis Entry` witness before
+Wi-Fi. The firmware waits for a completed USB configuration and
+returns from the witness after controller restoration. If no
+configuration survives the 12-second window, it skips Wi-Fi and
+chains into stock Android; a rollback failure uses the existing
+recovery path instead of proceeding. The host watcher should be
+armed on the same physical USB port before reboot. The host marker
+proves probe entry; the pstore "starting Wi-Fi" line proves the
+gate passed. Neither by itself proves scan dispatch.
+
+With the new gate disabled, both rebuilt raw Images matched the
+previous matched pair byte-for-byte. With it enabled, each
+variant's Wi-Fi object still matched its original byte-for-byte.
+QEMU exercised the no-configuration skip and both simulated
+positive branches; it did not exercise USB or Wi-Fi hardware.
+The standalone rehearsal image is unchanged. Both new images
+were pack-verified with the original Android fallback at
+0x1c00000. Start with the witnessed idle control on hardware;
+compare to the witnessed scan only after verifying stock restore
+and complete idle results.
+
+- `artifacts/.xnu27-wifi-usb-entry.JavDeY/wifi-usb-entry-idle.img`: SHA-256 `86bc8e88a8d105ca0c80a31bf1e2a86167e996218741f3138ba9c2b137d38a97`.
+- `artifacts/.xnu27-wifi-usb-entry.JavDeY/wifi-usb-entry-scan.img`: SHA-256 `049e1516dcba265cd45e1e0132d291f05579547bc26779d4c7baa34dd9c09ae4`.

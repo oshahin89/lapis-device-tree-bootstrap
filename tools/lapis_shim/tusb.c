@@ -13,8 +13,11 @@
 #ifdef LAPIS_DUAL_PROBE
 #include "dual.h"
 #endif
-#ifdef LAPIS_DUAL
+#if defined(LAPIS_DUAL) && !defined(LAPIS_WIFI_USB_ENTRY_GATE)
 #include "xnuwatch.h"
+#endif
+#if defined(LAPIS_USB_ENTRY_QEMU_ACK) && !defined(LAPIS_QEMU)
+#error "QEMU-only entry acknowledgment cannot be enabled on hardware"
 #endif
 
 #ifndef LAPIS_QEMU
@@ -103,6 +106,9 @@ static void usb_prepare_boot(void)
 }
 #endif
 
+#ifdef LAPIS_WIFI_USB_ENTRY_GATE
+static int entry_configured;
+#endif
 #include "tusb_ep0.h"
 
 #ifdef LAPIS_USB_LOADER
@@ -222,6 +228,13 @@ static void read_controller(void)
 }
 #endif
 
+#ifdef LAPIS_WIFI_USB_ENTRY_GATE
+int usb_entry_witness(void)
+{
+#ifndef LAPIS_QEMU
+	entry_configured = 0;
+#endif
+#else
 void shim_main(uint64_t dtb, uint64_t entry_el)
 {
 	(void)entry_el;
@@ -230,11 +243,14 @@ void shim_main(uint64_t dtb, uint64_t entry_el)
 #else
 	(void)dtb;
 #endif
+#endif
 	con_clear(BLUE);
 	con_skip();
 	con_str("LAPIS USB", "LK handoff preflight");
 #ifdef LAPIS_USB_LOADER
 	con_str("LAPIS USB", "USB2 fastboot loader (stage + run)");
+#elif defined(LAPIS_WIFI_USB_ENTRY_GATE)
+	con_str("LAPIS USB", "entry witness before Wi-Fi");
 #elif defined(LAPIS_USB_ENTRY_MARKER)
 	con_str("LAPIS USB", "entry witness rehearsal (no Wi-Fi)");
 #elif defined(LAPIS_USB_GETVAR)
@@ -267,7 +283,18 @@ void shim_main(uint64_t dtb, uint64_t entry_el)
 	}
 #endif
 	con_str("LAPIS USB", "preflight complete");
-#if defined(LAPIS_USB_ENTRY_MARKER) && !defined(LAPIS_QEMU)
+#ifdef LAPIS_WIFI_USB_ENTRY_GATE
+#ifdef LAPIS_QEMU
+#ifdef LAPIS_USB_ENTRY_QEMU_ACK
+	con_str("LAPIS USB", "simulated entry acknowledgment");
+	return 1;
+#else
+	return 0;
+#endif
+#else
+	return entry_configured;
+#endif
+#elif defined(LAPIS_USB_ENTRY_MARKER) && !defined(LAPIS_QEMU)
 	con_str("LAPIS USB", "entry rehearsal complete; returning to Android");
 	con_tee = 0;
 	dual_chain_android(dtb);
@@ -279,6 +306,7 @@ void shim_main(uint64_t dtb, uint64_t entry_el)
 #endif
 }
 
+#ifndef LAPIS_WIFI_USB_ENTRY_GATE
 void exc_report(uint64_t slot, uint64_t esr, uint64_t elr, uint64_t far)
 {
 	con_hex("LAPIS USB exception slot", slot);
@@ -286,3 +314,4 @@ void exc_report(uint64_t slot, uint64_t esr, uint64_t elr, uint64_t far)
 	con_hex("ELR", elr);
 	con_hex("FAR", far);
 }
+#endif

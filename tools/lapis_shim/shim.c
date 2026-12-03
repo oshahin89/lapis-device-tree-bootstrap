@@ -13,6 +13,12 @@
 #include "dual.h"
 #include "pstore.h"
 #endif
+#ifdef LAPIS_WIFI_USB_ENTRY_GATE
+#if !defined(LAPIS_DUAL_PROBE) || !defined(LAPIS_WIFI_WM_LIVENESS_PROBE)
+#error "The USB entry gate is for the paired dual WM liveness probes"
+#endif
+int usb_entry_witness(void);
+#endif
 
 #define rsr(r) ({ uint64_t _v; __asm__ volatile("mrs %0, " r : "=r"(_v)); _v; })
 
@@ -34,6 +40,18 @@ void shim_main(uint64_t dtb)
 	if (pick == DUAL_PROBE) {
 		ps_init();
 		con_tee = ps_putc;
+#ifdef LAPIS_WIFI_USB_ENTRY_GATE
+		if (!usb_entry_witness()) {
+			con_str("LAPIS USB", "entry not configured; skipping Wi-Fi");
+#ifdef LAPIS_QEMU
+			dual_power_android(dtb);
+#else
+			con_tee = 0;
+			dual_chain_android(dtb);
+#endif
+		}
+		con_str("LAPIS USB", "entry configured and restored; starting Wi-Fi");
+#endif
 		probe_main(dtb, 1u << 2);
 		dual_power_android(dtb);
 	}
