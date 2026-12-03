@@ -2809,3 +2809,24 @@ No flash, new probe image or calibration modifications were made.
 The next A/B should change only the first AIS BSS 0 activation
 address, using the verified field without embedding or logging it
 in tracked files, while retaining the same scan and RF settings.
+
+### Host NVRAM AIS activation address A/B prepared (not flashed)
+
+The existing private build calibration array has the same six-byte
+field at offset 4 as the current phone's raw NVRAM record. Verified by
+an equality check without exporting a fresh address or logging it.
+`LAPIS_WIFI_HOST_AIS_MAC_PROBE` reuses that field, validates it as a
+nonzero global unicast address, and changes only bytes 4–9 of the
+first AIS BSS 0 activation command. An invalid field aborts to
+Android. The synthetic BSS 4 pair addresses, scan request,
+deactivation, calibration and RF inputs are unchanged. Diagnostics
+log only the AIS source and class.
+
+The flag-off Image matched the prior MAC classification build
+byte-for-byte, and all private inputs were unchanged. The opt-in
+image was pack-verified with stock Android fallback:
+`artifacts/.xnu27-wifi-host-ais.TnFPgx/wifi-host-ais-probe.img`
+SHA-256 `6dbe11fc0ef59836658ff7a6ee24ae7d74de09217e50a0a5cd37f7db60344c92`.
+Exact baseline defines are in that directory's `baseline-flags.txt`.
+Keep the image private: it contains the device's existing calibration
+data. Hardware result is pending; no flash or reboot for preparation.

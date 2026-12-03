@@ -2057,6 +2057,17 @@ static int probe_wfdma_bss4(const uint8_t *ais_mac, unsigned *next_event)
 }
 #endif
 
+#ifdef LAPIS_WIFI_HOST_AIS_MAC_PROBE
+#if !defined(LAPIS_WIFI_SCAN_NVRAM_PROBE) || !defined(LAPIS_WIFI_CAP_MAC_CLASS_PROBE)
+#error "Host AIS MAC A/B requires verified NVRAM and the diagnostic baseline"
+#endif
+/* Equal to the first stock AIS address on this device (verified privately).
+ * Reuse the existing build-local NVRAM array; do not add a separate copy. */
+#define WFDMA_HOST_AIS_MAC_OFFSET 4u
+_Static_assert(sizeof(wifi_nvram_data) >= WFDMA_HOST_AIS_MAC_OFFSET + 6u,
+    "Wi-Fi NVRAM must contain a six-byte host address");
+#endif
+
 static void probe_wfdma_scan(unsigned next_event, uint64_t frequency)
 {
 	static const uint8_t passive_mac[6] = { 0x02, 0x4c, 0x41, 0x50, 0x49, 0x53 };
@@ -2088,7 +2099,21 @@ static void probe_wfdma_scan(unsigned next_event, uint64_t frequency)
 #endif
 	}
 
-#ifdef LAPIS_WIFI_CAP_MAC_CLASS_PROBE
+	const uint8_t *activation_mac = mac;
+#ifdef LAPIS_WIFI_HOST_AIS_MAC_PROBE
+	const uint8_t *host_mac = wifi_nvram_data + WFDMA_HOST_AIS_MAC_OFFSET;
+	uint8_t host_mac_present = 0;
+	for (unsigned i = 0; i < sizeof(wfdma_scan_mac); i++)
+		host_mac_present |= host_mac[i];
+	if (!host_mac_present || (host_mac[0] & 3u)) {
+		con_str("LAPIS WIFI MAC diagnostic", "Host AIS field invalid; returning to Android");
+		dual_reboot();
+		return;
+	}
+	activation_mac = host_mac;
+	con_str("LAPIS WIFI MAC diagnostic", "AIS activation source: verified host NVRAM field");
+	con_str("LAPIS WIFI MAC diagnostic", wfdma_mac_class(activation_mac, sizeof(wfdma_scan_mac)));
+#elif defined(LAPIS_WIFI_CAP_MAC_CLASS_PROBE)
 	con_str("LAPIS WIFI MAC diagnostic",
 	    mac == passive_mac ? "AIS source: fallback" : "AIS source: capability cache");
 	con_str("LAPIS WIFI MAC diagnostic", wfdma_mac_class(wfdma_scan_mac, sizeof(wfdma_scan_mac)));
@@ -2106,7 +2131,7 @@ static void probe_wfdma_scan(unsigned next_event, uint64_t frequency)
 	/* AIS uses BSS 0 and own MAC index 0. */
 	activate[1] = 1;
 	for (unsigned i = 0; i < sizeof(wfdma_scan_mac); i++) {
-		activate[4 + i] = mac[i];
+		activate[4 + i] = activation_mac[i];
 		deactivate[4 + i] = mac[i];
 	}
 	activate[10] = deactivate[10] = WFDMA_SCAN_BMC_WTBL;
@@ -3144,6 +3169,8 @@ void shim_main(uint64_t dtb, uint64_t el_mask)
 	con_str("LAPIS WIFI", "WLAN WFDMA BSS only probe");
 #elif defined(LAPIS_WIFI_IDLE_CAP_CONTROL)
 	con_str("LAPIS WIFI", "WLAN WFDMA ten-second no-scan capability control");
+#elif defined(LAPIS_WIFI_HOST_AIS_MAC_PROBE)
+	con_str("LAPIS WIFI", "WLAN WFDMA scan with verified host AIS address");
 #elif defined(LAPIS_WIFI_CAP_MAC_CLASS_PROBE)
 	con_str("LAPIS WIFI", "WLAN WFDMA scan with capability MAC classification");
 #elif defined(LAPIS_WIFI_STOCK_BSS4_PROBE)
