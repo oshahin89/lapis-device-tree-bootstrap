@@ -2743,3 +2743,26 @@ The exact baseline defines are in the same artifact directory,
 `baseline-flags.txt`. Hardware results are pending. Keep the
 raw firmware console private; retain only the classified lines
 and the existing scan outcome in the tracked capture.
+
+### Capability MAC classification on hardware
+
+[Capture](captures/lapis_wifi_mac_class_probe_2026-12-03.txt).
+Each of eight matched capability replies (initial plus seven
+checkpoints) contained exactly one tag 7 with an eight-byte body.
+The six address bytes classified as all-zero at every stage,
+including after NVRAM and BSS 0 activation. AIS therefore used
+the synthetic fallback by design. This confirms it was not a
+missing or short TLV, and that the NVRAM TX sequence did not
+populate the firmware capability's address field in this run.
+
+The scan TX completed but there was no SCAN_DONE, no beacon
+and no matched post-scan capability reply. Android returned;
+the original boot_a was restored and hash-verified. No address
+bytes or firmware log payloads are in the tracked capture.
+
+Next check the OEM's address source and whether its first stock
+AIS activation uses that same address, with equality and class
+reported on the phone. A missing usable embedded address in the
+shim is established; whether it contributes to scan failure
+remains unproven. Do not change the scan parameters as part of
+the address-source comparison.
