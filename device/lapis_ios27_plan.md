@@ -2914,3 +2914,36 @@ the first successful scan with the shim sequence, including
 commands that change scan or channel-manager state. Preserve
 regulatory parameters and avoid adding an ownership handoff
 based solely on 0x07.
+
+### Stock firmware-facing setup through the first successful scan
+
+[Capture](captures/lapis_wifi_stock_command_order_2026-12-03.txt).
+The installed stock driver hash matched the reference. Traced
+only normal CONNAC command header fields at the WFDMA write
+entry, not payloads, and the stock SCAN_DONE sequence. This
+scope does not include ROM/init-format commands. The recorded
+normal TX sequence 6–113 was contiguous: 95 entries before the
+first CID 0x03, 12 more before its SCAN_DONE, which took 994 ms.
+A WFDMA write entry is not by itself a command acknowledgment.
+Android remained on the same boot, Wi-Fi reconnected, and the
+temporary probes and preference changes were undone.
+
+The shim has the initial debug, capability, Basic, RRM and two
+domain commands, 23 NVRAM frames, one DBDC command and nine
+power frames, a single later 0x70 feature pair, the BSS steps,
+the scan and extra diagnostic queries. In this stock startup,
+the first nine power frames came before DBDC, not after. Stock
+also sent a second Basic Config, several 0x70 batches, extended
+0xed/0x23, 0x93, additional domain and power packets, and
+0x05/0x0a/0xc1 plus 0x10/0x4b/0x58 just before AIS activation.
+Those differences are not individually proven prerequisites.
+
+Disassembly maps observed matching-length call paths for 0x05
+to power-save profile, 0x0a to packet filter, 0x10/0x4b to
+address offload, 0x58 to FW suspend notification, and 0xc1
+to multicast lists. The 0xca length alone does not distinguish
+firmware time sync from chip config. Next identify the actual
+0x05 call and its non-sensitive mode/BSS fields, and whether the
+pre-scan 0x58 is a resume or suspend notification. Do not replay
+whole batches, network-address payloads or alter RF/power limits
+based only on command IDs and ordering.
