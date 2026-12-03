@@ -3190,3 +3190,35 @@ Next compare the stock logger's sources and consumption policy
 against the shim's primary/MCU EMI metadata before adding another
 payload test. Look for a scan-dispatch observable that the same
 source produces on both sides; keep raw firmware messages private.
+
+### Stock logger source and shim consumption comparison
+
+[Capture](captures/lapis_wifi_stock_logger_source_2026-12-03.txt).
+Both installed modules matched the local references. Disassembly:
+`fw_log_wifi_read` selects the Wi-Fi main cache via
+`connsys_log_read_to_user`; the MCU device uses a separate entry
+and cache block. The worker copies segments and advances the
+EMI reader modulo the ring size after each committed segment.
+This is not how the shim snapshots the same memory: it never
+advances the reader during the existing probe.
+
+During a completed stock scan, the 128 KiB primary EMI block
+committed 268,667 bytes into cache; twelve main device reads
+returned exactly 268,667 bytes within the trace window. No MCU
+reads or block-1 commits were observed. The existing Wi-Fi
+logger file grew by 253,954 bytes in its scan window; file and
+trace boundaries are not assumed identical. Crucially the logger
+contained no SCN Probe Req marker in this successful scan.
+Thus its presence is useful positive evidence in some scans,
+but its absence does not diagnose failed execution.
+
+In the existing shim capture, the primary ring held 21,082
+bytes modulo capacity and both indices stayed unchanged across
+the scan window; over 100 KiB of nominal capacity remained.
+The distinct 32 KiB MCU ring stayed unchanged as well.
+A full primary ring is not indicated at these snapshots.
+Stock actively consumes the same primary ring, so next map
+the stock firmware-log notification/CCIF status and IRQ handling
+and gather read-only evidence before considering any cursor
+write or notification ACK. No flash, reboot, Wi-Fi toggle
+or logger setting change in this comparison.

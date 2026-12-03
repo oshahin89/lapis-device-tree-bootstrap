@@ -1,0 +1,25 @@
+# Stock reader and cache-commit counts during one successful scan.
+stock_modules_verified=1
+tx_ms=54 cid=0x03 command_seq=250
+done_ms=2237 event=0x0d scan_seq=5
+scan_tx_count=1 scan_done_count=1 malformed=0
+primary_user_calls=12 positive_reads=12 bytes=268667
+mcu_user_calls=0 positive_reads=0 bytes=0
+emi_block=0 size_observed=131072 commit_count=10 to_cache=268667 direct=0
+emi_block=1 size_observed=0 commit_count=0 to_cache=0 direct=0
+window=idle appended_bytes=0
+window=idle marker=probe count=0
+window=idle marker=cmd count=0
+window=idle marker=scn count=0
+window=scan_plus_tail appended_bytes=253954
+window=scan_plus_tail marker=probe count=0
+window=scan_plus_tail marker=cmd count=423
+window=scan_plus_tail marker=scn count=0
+android_boot_unchanged=1 wlan0_up=1 logger_unchanged=1
+trace_removed=1
+
+# Existing shim, same primary/MCU metadata before and after its scan.
+shim_phase=before ring=primary capacity=131072 read=0x17df2 write=0x1d04c occupancy_modulo=21082
+shim_phase=before ring=MCU capacity=32768 read=0x0 write=0x7700 occupancy_modulo=30464
+shim_phase=after ring=primary capacity=131072 read=0x17df2 write=0x1d04c occupancy_modulo=21082
+shim_phase=after ring=MCU capacity=32768 read=0x0 write=0x7700 occupancy_modulo=30464
