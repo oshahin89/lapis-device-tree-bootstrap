@@ -17,9 +17,11 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 PAYLOAD=$(realpath "${1:?usage: lapis_dual_image.sh PAYLOAD.bin OUT.img}")
 OUT=$(realpath -m "${2:?usage: lapis_dual_image.sh PAYLOAD.bin OUT.img}")
-STOCK=$ROOT/device/hyperos4_readback/boot.img
+# LAPIS_STOCK: the Android boot image whose kernel the default path chains (default: the HyperOS 4 readback),
+# LAPIS_STOCK_SHA256 its expected hash (os4011_readback: 93887bd1...)
+STOCK=$(realpath "${LAPIS_STOCK:-$ROOT/device/hyperos4_readback/boot.img}")
 "$ROOT/tools/lapis_shim/build.sh" "$ROOT/build/dual_build" dual ${3:-} >/dev/null
 python3 "$ROOT/tools/lapis_boot_pack.py" "$STOCK" "$OUT" --image "$ROOT/build/dual_build/Image" \
 	--append "$PAYLOAD" --android ${LAPIS_CMDLINE:+--cmdline "$LAPIS_CMDLINE"} \
 	$( [ -z "${LAPIS_NO_GPUFW:-}" ] && [ -f "$ROOT/build/gpu/mali_csffw.bin" ] && echo --gpufw "$ROOT/build/gpu/mali_csffw.bin" ) \
-	--expect-stock-sha256 a01d0f11fb35c95f7410df5a27c379edaec65bbef01ab994c74b88579f6bd6c5
+	--expect-stock-sha256 "${LAPIS_STOCK_SHA256:-a01d0f11fb35c95f7410df5a27c379edaec65bbef01ab994c74b88579f6bd6c5}"
