@@ -1,0 +1,35 @@
+# Matched early RX2 snapshots, December 6, 2026
+
+Following the [stock comparison](../wifi-fresh-passive-2026-12-06/stock-dispatch-comparison.md),
+both builds capture the hardware RX2 device index (DIDX), raw
+interrupt status (INT_STA) and RX2 descriptors marked complete
+in host DMA memory (DDONE mask). There is one pre-dispatch
+snapshot, then four at approximately 25, 100, 350 and 1000 ms
+**from entry to the RX observation window, after the BSS 0 resume**.
+The pstore marker contains the actual elapsed ms. The readings
+are sequential, not atomic. A stalled MMIO read can still prevent
+a clean return; there are markers before each step.
+
+Both variants retain fresh PHY calibration, BSS resume, the full
+15-second observation and the delayed capability query. Only the
+passive channel-6 variant sends CID 0x03. The added diagnostics are
+read-only: no new DMA-ring, interrupt or RF register writes, no
+payloads or network addresses recorded. Compare the baseline and
+later DIDX/mask pairs; the raw interrupt can be latched from other
+work and cannot by itself identify a new RX completion.
+
+The options-off raw Images matched the previously tested passive
+and idle builds byte-for-byte. A host mock checked the two MMIO
+read addresses, their order, the RX2-only mask and the actual time
+field. Both new images were pack-verified with the original Android
+fallback. Start with the idle positive control and verify recovery
+before the passive scan. Neither image has been flashed.
+
+The patch is relative to the isolated shim with the earlier
+`passive-profile.patch` applied. Apply both with
+`git apply --unidiff-zero` in matching scratch source; use the
+private inputs and flags from the corresponding earlier images
+plus `-DLAPIS_WIFI_FRESH_PASSIVE_PROFILE -DLAPIS_WIFI_EARLY_RX2_PAIR`.
+
+- `artifacts/.wifi-early-rx2.svm7Un/wifi-early-rx2-idle.img`: `dd759f550da1e17583eae9b6dbfee0c49b72921ae37971e5edf62044462fa076`
+- `artifacts/.wifi-early-rx2.svm7Un/wifi-early-rx2-passive.img`: `e1e89e38c4aca74af279a0109d5a815735eb5e2e2a45739f79ff399b66b14589`
