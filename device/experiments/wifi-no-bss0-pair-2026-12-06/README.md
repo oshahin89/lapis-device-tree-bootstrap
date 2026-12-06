@@ -27,3 +27,24 @@ and existing private inputs remain beside the local artifact.
 
 - `artifacts/.wifi-no-bss0-pair.b5hz5C/wifi-no-bss0-pair.img`
 - SHA-256 `a78418a234198a631a67dcbeeccd286b513beb12162328dccb8b5065770ad6a8`
+
+## Hardware result
+
+[Sanitized capture](../../captures/lapis_wifi_no_bss0_pair_2026-12-06.txt).
+Fresh PHY calibration and all seven pre-scan capability queries
+passed, including preserved sequence 0x39 after activation. Both
+omission markers appeared and scan TX retired. DIDX stayed at 6
+with DDONE 0x20 and six offered RX2 slots in the first second.
+No new RX completion or late SCAN_DONE appeared; the delayed 0x8a
+retired at the expected compacted position (DIDX 2) with wire
+sequence 0x3c but received no matched reply.
+
+Omitting the notification pair did not cure this reproducible
+failure; the pair is not necessary for reproducing it. Keep that
+fact separate from hypotheses about stock scan initialization,
+firmware command processing, and event routing. Prefer a targeted
+stock-versus-shim comparison of initialization or command/event
+paths over replaying unrelated telemetry or changing timeouts.
+
+Stock boot_a was restored and hash-verified. Android completed
+boot and Wi-Fi was enabled.

@@ -1,0 +1,88 @@
+# Passive channel-6 scan with no BSS 0 suspend or resume; sanitized observations.
+Original boot_a restored and verified
+LAPIS WIFI WLAN WFDMA scan with post-dispatch capability query
+LAPIS WIFI PHY result=00000000  ring= 00000002
+LAPIS WIFI PHY result=00000081  ring= 00000002
+LAPIS WIFI checkpoint repeat before Basic Config
+LAPIS WIFI checkpoint seq=00000006  TX= C0400000
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint event=000006EC  len= 00000248
+LAPIS WIFI checkpoint after Basic Config
+LAPIS WIFI checkpoint seq=00000008  TX= C0400000
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint event=000008EC  len= 00000248
+LAPIS WIFI checkpoint after domain
+LAPIS WIFI checkpoint seq=0000000C  TX= C0400000
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint event=00000CEC  len= 00000248
+LAPIS WIFI checkpoint after NVRAM
+LAPIS WIFI checkpoint seq=00000024  TX= C0400000
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint event=000024EC  len= 00000248
+LAPIS WIFI checkpoint after RF policy
+LAPIS WIFI checkpoint seq=0000002F  TX= C0400000
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint event=00002FEC  len= 00000248
+LAPIS WIFI checkpoint after two stock features
+LAPIS WIFI checkpoint seq=00000031  TX= C0400000
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint event=000031EC  len= 00000248
+LAPIS WIFI stock BSS0 notify Suspend omitted before activation
+LAPIS WIFI checkpoint after BSS activation
+LAPIS WIFI checkpoint seq=00000039  TX= C0400000
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint event=000039EC  len= 00000248
+LAPIS WIFI scan Fresh PHY: passive channel 6 without active probe fields
+LAPIS WIFI early RX2 target_ms=0000 elapsed_ms=0000 before DIDX
+LAPIS WIFI early RX2 DIDX=00000006 before INT_STA
+LAPIS WIFI early RX2 INT_STA=00000000 before DDONE
+LAPIS WIFI early RX2 DDONE_mask=00000020
+LAPIS WIFI progress before RX2 count/CIDX/DIDX
+LAPIS WIFI progress count=00000008 cidx=00000004 didx=00000006 model_credit=06
+LAPIS WIFI progress before primary log metadata
+LAPIS WIFI progress primary producer=00012dd4 consumer=00012dd8 pending=0001fffc
+LAPIS WIFI dispatch CID 0x03 descriptor prepared; writing doorbell
+LAPIS WIFI dispatch CID 0x03 doorbell write returned; checking TX descriptor
+LAPIS WIFI dispatch CID 0x03 TX descriptor=c4e80000
+LAPIS WIFI dispatch BSS 0 resume omitted (29 ms observation gate)
+LAPIS WIFI early RX2 target_ms=0019 elapsed_ms=0019 before DIDX
+LAPIS WIFI early RX2 DIDX=00000006 before INT_STA
+LAPIS WIFI early RX2 INT_STA=08000000 before DDONE
+LAPIS WIFI early RX2 DDONE_mask=00000020
+LAPIS WIFI progress before RX2 count/CIDX/DIDX
+LAPIS WIFI progress count=00000008 cidx=00000004 didx=00000006 model_credit=06
+LAPIS WIFI progress before primary log metadata
+LAPIS WIFI progress primary producer=00012dd4 consumer=00012dd8 pending=0001fffc
+LAPIS WIFI early RX2 target_ms=0064 elapsed_ms=0064 before DIDX
+LAPIS WIFI early RX2 DIDX=00000006 before INT_STA
+LAPIS WIFI early RX2 INT_STA=08000000 before DDONE
+LAPIS WIFI early RX2 DDONE_mask=00000020
+LAPIS WIFI progress before RX2 count/CIDX/DIDX
+LAPIS WIFI progress count=00000008 cidx=00000004 didx=00000006 model_credit=06
+LAPIS WIFI progress before primary log metadata
+LAPIS WIFI progress primary producer=00012dd4 consumer=00012dd8 pending=0001fffc
+LAPIS WIFI early RX2 target_ms=015e elapsed_ms=015e before DIDX
+LAPIS WIFI early RX2 DIDX=00000006 before INT_STA
+LAPIS WIFI early RX2 INT_STA=08000000 before DDONE
+LAPIS WIFI early RX2 DDONE_mask=00000020
+LAPIS WIFI progress before RX2 count/CIDX/DIDX
+LAPIS WIFI progress count=00000008 cidx=00000004 didx=00000006 model_credit=06
+LAPIS WIFI progress before primary log metadata
+LAPIS WIFI progress primary producer=00012dd4 consumer=00012dd8 pending=0001fffc
+LAPIS WIFI early RX2 target_ms=03e8 elapsed_ms=03e8 before DIDX
+LAPIS WIFI early RX2 DIDX=00000006 before INT_STA
+LAPIS WIFI early RX2 INT_STA=08000000 before DDONE
+LAPIS WIFI early RX2 DDONE_mask=00000020
+LAPIS WIFI progress before RX2 count/CIDX/DIDX
+LAPIS WIFI progress count=00000008 cidx=00000004 didx=00000006 model_credit=06
+LAPIS WIFI progress before primary log metadata
+LAPIS WIFI progress primary producer=00012dd4 consumer=00012dd8 pending=0001fffc
+LAPIS WIFI dispatch RX occupied at submit=0000000000200000
+LAPIS WIFI dispatch RX newly completed=0000000000000000
+LAPIS WIFI postscan CID=0000008A  sequence= 0000003C
+LAPIS WIFI postscan TX=C0400000  DIDX= 00000002
+LAPIS WIFI postscan matched=00000000  elements= 00000000
+LAPIS WIFI postscan event=00000000  len= 00000000
+LAPIS WIFI postscan late SCAN_DONE seen=00000000  scan result= 00000000
+ANDROID_BOOT_COMPLETED=1
+Wifi is enabled
