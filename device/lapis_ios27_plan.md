@@ -4123,3 +4123,16 @@ What is still missing is conninfra's A-die configuration, which runs before any 
 `connsys_a_die_cfg_deassert_adie_reset`, `connsys_a_die_switch_to_conn_mode`; the SPI master protocol in
 `consys_spi_read_nolock_int_mt6878` / `consys_spi_write_nolock_int_mt6878`. Next: disassemble these, read the A-die
 ID over the top SPI from the shim first (read only), then replay the configuration.
+
+### The A-die over the top SPI (from the stock conninfra.ko)
+
+- SPI master `consys_spi_read_nolock_int_mt6878`: an 8-entry table (`.rodata+0x7198`, 32 bytes each: status offset,
+  busy bit, address offset, read flag, write flag, write-data offset, read-data offset, mask) for SYS_SPI_WF1, WF, BT,
+  FM, GPS, TOP, WF2, WF3. TOP (5): status `+0x00` bit 5, address `+0x50` (read `0xb000|addr`, write `0xa000|addr`),
+  write data `+0x54`, read data `+0x58`, all 32 bits. Base `conn_reg_mt6878[14]` = `0x18042000` (entries are 24 bytes:
+  vir, phy, size; RF-SPI at `+0x150`, top clock `[5]` at `+0x78`).
+- `connsys_a_die_cfg_mt6878` order: GPIO mode (MT6637 only), A-die top clock `0x18003120` bit 0, reset released
+  (`conn_reg[4]` = `0x18001000` + `0x10` bit 0), chip ID = top SPI `0x24` (upper half `0x6631`), then srclken (m10),
+  efuse read, thermal data, `PART2`, conn mode, sleep-top control, top clock handling.
+- `wifi-adie-id` (`LAPIS_WIFI_ADIE_ID_READ`, after the rails; SHA-256 `91dd66e2...`) logs the reset and clock words,
+  releases the reset if held, reads top SPI `0x24` and says whether it is MT6631, then the same scan.

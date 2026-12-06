@@ -269,6 +269,52 @@ static void enable_consys_rails(void)
 }
 #endif
 
+#ifdef LAPIS_WIFI_ADIE_ID_READ
+/*
+ * The A-die's own chip ID over the top SPI, as the stock conninfra.ko's connsys_a_die_cfg_mt6878 does for MT6631
+ * (no GPIO-mode switch: that is MT6637's): top clock 0x18003120 bit 0 (on at the handoff), the A-die reset released
+ * (conn_reg[4] = 0x18001000 + 0x10, bit 0: connsys_a_die_cfg_deassert_adie_reset), then consys_spi_read(SYS_SPI_TOP,
+ * 0x24): the SPI master at 0x18042000 (conn_reg[14]), table entry 5 -- status +0x00 busy bit 5, address +0x50 with the
+ * read flag 0xb000, write data +0x54 (0), read data +0x58. MT6631 answers 0x6631xxxx (Android: 0x66318b01).
+ */
+#define ADIE_RSTB_REG	0x18001010UL
+#define RF_SPI_BASE	0x18042000UL
+
+static int adie_spi_idle(void)
+{
+	for (int i = 0; i < 100000; i++)
+		if (!(read_status(RF_SPI_BASE) & (1u << 5)))
+			return 1;
+	return 0;
+}
+
+static void read_adie_id(void)
+{
+	uint32_t rst = read_status(ADIE_RSTB_REG), ck = read_status(0x18003120UL);
+	con_hex2("LAPIS WIFI ADIE", "rstb_reg=", rst, " top_ck=", ck);
+	if (!(rst & 1u)) {
+		*(volatile uint32_t *)ADIE_RSTB_REG = rst | 1u;
+		__asm__ volatile("dsb sy" ::: "memory");
+		for (volatile int d = 0; d < 200000; d++)
+			;
+	}
+	uint32_t id = 0xdeadbeefu;
+	int idle0 = adie_spi_idle();
+	if (idle0) {
+		*(volatile uint32_t *)(RF_SPI_BASE + 0x50) = 0xb000u | 0x24u;
+		__asm__ volatile("dsb sy" ::: "memory");
+		*(volatile uint32_t *)(RF_SPI_BASE + 0x54) = 0;
+		__asm__ volatile("dsb sy" ::: "memory");
+		for (volatile int d = 0; d < 20000; d++)
+			;
+		if (adie_spi_idle())
+			id = read_status(RF_SPI_BASE + 0x58);
+	}
+	con_hex2("LAPIS WIFI ADIE", "rstb_after=", read_status(ADIE_RSTB_REG), " spi_sta=", read_status(RF_SPI_BASE));
+	con_hex2("LAPIS WIFI ADIE", "chip_id(top spi 0x24)=", id, (id >> 16) == 0x6631u ? " MT6631_OK=" : " NOT_6631=", idle0);
+}
+#endif
+
 static void log_consys_pmic(const char *when)
 {
 	static const struct { uint32_t sid, addr, on, off; } regs[] = {
@@ -4192,6 +4238,9 @@ void shim_main(uint64_t dtb, uint64_t el_mask)
 #if defined(LAPIS_WIFI_RAIL_ENABLE) && !defined(LAPIS_QEMU)
 	enable_consys_rails();
 	log_consys_rails();
+#endif
+#if defined(LAPIS_WIFI_ADIE_ID_READ) && !defined(LAPIS_QEMU)
+	read_adie_id();
 #endif
 #if defined(LAPIS_WIFI_PMIC_ENABLE) && !defined(LAPIS_QEMU)
 	enable_consys_pmic();
