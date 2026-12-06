@@ -1043,6 +1043,95 @@ def lapis_touch(root):
          '\t\talloc = (uint32_t) (needed + 2 * (uint64_t) bpr);\n'
          '\t}\n')
 
+    # k69-k71: backboardd aborted, and SpringBoard went with it, on "Assertion failed: (found != slist->end ()),
+    # function push_surface, file ogl-context.cpp, line 1309" (also k30/k41: Sounds, swiping an app away). The window
+    # server draws with CoreAnimation's software renderer (CA::OGL::SWContext): AsynchronousNode::retain_surface wraps
+    # an IOSurface with the context's create_surface_from_iosurface and pushes it, and push_surface wants every surface
+    # it is given in the context's list. GLES's and Metal's create_surface_from_iosurface call Context::track_surface;
+    # SWContext's (0x1845b939c, through create_surface_from_data) does not. The kernel mends the shared cache's page:
+    # where push_surface found the surface missing (0x18434f8c4: log, dump, assert) it now tracks it and goes on.
+    uet = 'osfmk/arm64/user_exception_trace.c'
+    edit(root, uet, '#include <vm/vm_shared_region_xnu.h>\n',
+         '#include <vm/pmap.h>\t\t\t/* lapis: pmap_find_phys, phystokv (apply.py 20) */\n'
+         '#include <arm/caches_internal.h>\n', before=False)
+    edit(root, uet, 'void user_abort_trace(void);\n',
+         '/*\n'
+         ' * lapis: CoreAnimation\'s software renderer and the surfaces it is handed (apply.py 20). Called every 2 s (lapis\n'
+         ' * tick): QuartzCore\'s page is backboardd\'s once it draws, and one read from storage again is mended again.\n'
+         ' */\n'
+         '#define LAPIS_CA_PUSH_MISS\t0x18434f8c4ULL\t/* CA::OGL::Context::push_surface, the surface not in the list */\n'
+         'void lapis_ca_fix(void);\n'
+         '\n'
+         'void\n'
+         'lapis_ca_fix(void)\n'
+         '{\n'
+         '\tstatic const uint32_t was[4] = { 0xd0336768, 0xf946a508, 0xb100051f, 0x54000b01 };\n'
+         '\t/* mov x0, x21 (the context); mov x1, x20 (the surface); bl Context::track_surface (0x1843f5ec8); b 0x18434f8fc */\n'
+         '\tstatic const uint32_t now[4] = { 0xaa1503e0, 0xaa1403e1, 0x9402997f, 0x1400000b };\n'
+         '\tstatic unsigned said, fixes, on = 2;\n'
+         '\ttask_t task, found = TASK_NULL;\n'
+         '\tvm_shared_region_t region;\n'
+         '\tuint32_t *words;\n'
+         '\tuint64_t va;\n'
+         '\tppnum_t pn;\n'
+         '\n'
+         '\tif (on == 2) {\n'
+         '\t\tif (!PE_parse_boot_argn("lapiscafix", &on, sizeof(on))) {\n'
+         '\t\t\ton = 1;\n'
+         '\t\t}\n'
+         '\t}\n'
+         '\tif (on == 0) {\n'
+         '\t\treturn;\n'
+         '\t}\n'
+         '\tlck_mtx_lock(&tasks_threads_lock);\n'
+         '\tqueue_iterate(&tasks, task, task_t, tasks) {\n'
+         '\t\tvoid *p = get_bsdtask_info(task);\n'
+         '\n'
+         '\t\tif (p != NULL && strcmp(proc_name_address(p), "backboardd") == 0) {\n'
+         '\t\t\ttask_reference(task);\n'
+         '\t\t\tfound = task;\n'
+         '\t\t\tbreak;\n'
+         '\t\t}\n'
+         '\t}\n'
+         '\tlck_mtx_unlock(&tasks_threads_lock);\n'
+         '\tif (found == TASK_NULL) {\n'
+         '\t\treturn;\n'
+         '\t}\n'
+         '\tregion = vm_shared_region_get(found);\n'
+         '\tif (region == NULL) {\n'
+         '\t\ttask_deallocate(found);\n'
+         '\t\treturn;\n'
+         '\t}\n'
+         '\tva = LAPIS_CA_PUSH_MISS + region->sr_slide;\n'
+         '\tvm_shared_region_deallocate(region);\n'
+         '\tpn = pmap_find_phys(get_task_pmap(found), (addr64_t)va);\n'
+         '\ttask_deallocate(found);\n'
+         '\tif (pn == 0) {\n'
+         '\t\treturn;\t\t/* (not in memory yet) */\n'
+         '\t}\n'
+         '\twords = (uint32_t *)phystokv(((pmap_paddr_t)ptoa(pn)) + (va & PAGE_MASK));\n'
+         '\tif (memcmp(words, now, sizeof(now)) == 0) {\n'
+         '\t\treturn;\n'
+         '\t}\n'
+         '\tif (memcmp(words, was, sizeof(was)) != 0) {\n'
+         '\t\tif (said++ < 2) {\n'
+         '\t\t\tprintf("lapis: CoreAnimation fix: %#llx holds %08x %08x, not the code expected; left alone\\n", va, words[0],\n'
+         '\t\t\t    words[1]);\n'
+         '\t\t}\n'
+         '\t\treturn;\n'
+         '\t}\n'
+         '\tmemcpy(words, now, sizeof(now));\n'
+         '\tcache_sync_page(pn);\n'
+         '\tprintf("lapis: CoreAnimation\'s software renderer tracks the surfaces it is handed (push_surface at %#llx, %u)\\n", va,\n'
+         '\t    ++fixes);\n'
+         '}\n'
+         '\n')
+    edit(root, 'osfmk/arm64/loader_return.c', '\tprintf("lapis tick %u\\n", ++n);\n',
+         '\t{\t/* lapis: CoreAnimation\'s software renderer (user_exception_trace.c, apply.py 20) */\n'
+         '\t\textern void lapis_ca_fix(void);\n'
+         '\t\tlapis_ca_fix();\n'
+         '\t}\n', before=False)
+
     # 17: the display draws an XR10 layer: with metal=1 the window server's surfaces are BGRA10_XR ('&w4a', 8 bytes
     # a pixel) and show() draws 4-byte layers alone -- g4c..g4e: every frame drawn by the GPU, a black panel
     fb = 'iokit/Kernel/MiniIOMobileFramebuffer.cpp'
