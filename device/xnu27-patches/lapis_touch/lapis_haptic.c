@@ -45,7 +45,7 @@ hp_ready_fn(thread_call_param_t p0 __unused, thread_call_param_t p1 __unused)
 
 #define HP_THRESHOLD        150         /* of 32768: quieter than this is silence (k88: was 600) */
 #define HP_TAIL_MS          15          /* quiet this long after the last loud sample: stop */
-#define HP_MIN_MS           45          /* k89: the shortest play: UIKit's taps are 10-15 ms, too short to be felt in CONT mode */
+#define HP_MIN_MS           60          /* k89: the shortest play: UIKit's taps are 10-15 ms, too short to be felt in CONT mode */
 #define HP_MAX_MS           2000        /* the longest play at once; then as long a rest */
 
 static LCK_GRP_DECLARE(hp_grp, "lapis-haptic");
@@ -271,7 +271,13 @@ hp_go_locked(void)
 	hp_bits(0x06, 0x80, 0x00);                      /* boost bypass */
 	hp_bits(0x08, 0x03, 0x02);                      /* CONT */
 	(void)hp_write(0x1d, 0xff);                     /* track on, drv1 0x7f */
-	(void)hp_write(0x1e, 0x36);                     /* drv2 */
+	/*
+	 * k90: Android's drv2 is 0x36 (~42%) after a drv1 kick of 0x04 half-cycles (~11 ms at 175 Hz): fine for its
+	 * long vibrations, but UIKit's taps (10-15 ms, played 45 ms here) were not felt at all at that. Full strength
+	 * for drv2 and a drv1 kick twice as long.
+	 */
+	(void)hp_write(0x1e, 0x7f);                     /* drv2: full */
+	(void)hp_write(0x1f, 0x08);                     /* drv1 time */
 	(void)hp_write(0x20, 0xff);                     /* drv2 time: until stopped */
 	(void)hp_write(0x09, 0x01);                     /* GO */
 }
