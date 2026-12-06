@@ -5,8 +5,10 @@
  */
 #include <stdint.h>
 #include "console.h"
-#ifdef LAPIS_WIFI_SCAN_FW_LOG_STARTUP_BYTES_PROBE
+#if defined(LAPIS_WIFI_SCAN_FW_LOG_STARTUP_BYTES_PROBE) || defined(LAPIS_WIFI_AFTER_SCAN_RESET_PROBE)
 #include "pstore.h"
+#endif
+#ifdef LAPIS_WIFI_SCAN_FW_LOG_STARTUP_BYTES_PROBE
 #if !defined(LAPIS_WIFI_SCAN_FW_LOG_LIFECYCLE_PROBE) || !defined(LAPIS_DUAL_PROBE)
 #error "Startup-log byte capture requires the dual lifecycle probe"
 #endif
@@ -18,11 +20,72 @@
 #include "dual.h"
 #endif
 
-#if defined(LAPIS_WIFI_BEFORE_SCAN_RESET_PROBE) && (!defined(LAPIS_WIFI_USB_ENTRY_GATE) || \
+#if (defined(LAPIS_WIFI_BEFORE_SCAN_RESET_PROBE) || defined(LAPIS_WIFI_AFTER_SCAN_RESET_PROBE)) && \
+    ((!defined(LAPIS_WIFI_USB_ENTRY_GATE) && !defined(LAPIS_WIFI_SCAN_DISPATCH_WM_WORD_PROBE)) || \
+    !defined(LAPIS_DUAL_PROBE) || \
     !defined(LAPIS_WIFI_WM_LIVENESS_PROBE) || !defined(LAPIS_WIFI_SCAN_POLL_RESET_PROBE) || \
     !defined(LAPIS_WIFI_SCAN_PROBE) || !defined(LAPIS_WIFI_POWER_PROBE) || \
     defined(LAPIS_WIFI_WM_LIVENESS_IDLE_CONTROL))
-#error "The pre-scan reset probe requires the USB-witnessed WM scan baseline"
+#error "The scan reset checkpoint requires the dual WM scan baseline and a diagnostic entry path"
+#endif
+#if defined(LAPIS_WIFI_BEFORE_SCAN_RESET_PROBE) && defined(LAPIS_WIFI_AFTER_SCAN_RESET_PROBE)
+#error "Choose one scan reset checkpoint"
+#endif
+#if defined(LAPIS_WIFI_SCAN_DISPATCH_TX_PROBE) && !defined(LAPIS_WIFI_AFTER_SCAN_RESET_PROBE)
+#error "The TX completion checkpoint requires the dispatch reset probe"
+#endif
+#if defined(LAPIS_WIFI_SCAN_DISPATCH_RX_PROBE) && !defined(LAPIS_WIFI_SCAN_DISPATCH_TX_PROBE)
+#error "The RX checkpoint requires the TX completion checkpoint"
+#endif
+#if defined(LAPIS_WIFI_SCAN_DISPATCH_RESUME_PROBE) && \
+    (!defined(LAPIS_WIFI_SCAN_DISPATCH_RX_PROBE) || !defined(LAPIS_WIFI_STOCK_BSS0_NOTIFY_PROBE))
+#error "The resume checkpoint requires RX sampling and the stock BSS 0 notification"
+#endif
+#if defined(LAPIS_WIFI_SCAN_DISPATCH_PC_PROBE) && !defined(LAPIS_WIFI_SCAN_DISPATCH_RESUME_PROBE)
+#error "The WM PC checkpoint requires the BSS resume comparison"
+#endif
+#if defined(LAPIS_WIFI_SCAN_DISPATCH_PC_IDLE_PROBE) && !defined(LAPIS_WIFI_SCAN_DISPATCH_PC_PROBE)
+#error "The idle comparison requires the WM PC checkpoint"
+#endif
+#if defined(LAPIS_WIFI_SCAN_DISPATCH_PC_SAMPLES_PROBE) && !defined(LAPIS_WIFI_SCAN_DISPATCH_PC_PROBE)
+#error "The WM PC samples require the WM PC checkpoint"
+#endif
+#if defined(LAPIS_WIFI_SCAN_DISPATCH_WM_WORD_PROBE) && \
+    (!defined(LAPIS_WIFI_SCAN_DISPATCH_PC_SAMPLES_PROBE) || !defined(LAPIS_WIFI_DMA_PROBE))
+#error "The WM entry word requires PC sampling and the CONNSYS EMI reservation check"
+#endif
+#if defined(LAPIS_WIFI_SCAN_DISPATCH_WM_CALLER_PROBE) && !defined(LAPIS_WIFI_SCAN_DISPATCH_WM_WORD_PROBE)
+#error "The WM caller capture requires the WM entry-word checkpoint"
+#endif
+#if defined(LAPIS_WIFI_SCAN_DISPATCH_WM_EXCEPTION_PROBE) && !defined(LAPIS_WIFI_SCAN_DISPATCH_WM_WORD_PROBE)
+#error "The WM exception capture requires the entry-word checkpoint"
+#endif
+#if defined(LAPIS_WIFI_MT6631_SPI_PROFILE_PROBE) && !defined(LAPIS_WIFI_RF_CLOCK_PROBE)
+#error "The MT6631 SPI profile requires the WLAN clock setup"
+#endif
+#if defined(LAPIS_WIFI_MT6631_ID_PROBE) && !defined(LAPIS_WIFI_MT6631_SPI_PROFILE_PROBE)
+#error "The MT6631 ID comparison requires the tested MT6631 SPI profile"
+#endif
+#if defined(LAPIS_WIFI_MT6631_TOP_CLOCK_PROBE) && !defined(LAPIS_WIFI_MT6631_ID_PROBE)
+#error "The MT6631 top-clock comparison requires the tested MT6631 identity"
+#endif
+#if defined(LAPIS_WIFI_SCAN_DISPATCH_WM_SRAM_PROBE) && \
+    (!defined(LAPIS_WIFI_SCAN_DISPATCH_WM_EXCEPTION_PROBE) || !defined(LAPIS_WIFI_SCAN_CCIF_LOG_DIAG))
+#error "The WM SRAM capture requires the exception screen and a validated WLAN aperture"
+#endif
+#if defined(LAPIS_WIFI_SCAN_DISPATCH_WM_SCRATCH_PROBE) && !defined(LAPIS_WIFI_SCAN_DISPATCH_WM_EXCEPTION_PROBE)
+#error "The WM scratch capture requires the exception screen"
+#endif
+#if defined(LAPIS_WIFI_SCAN_DISPATCH_WM_BUS_PROBE) && \
+    (!defined(LAPIS_WIFI_SCAN_DISPATCH_WM_EXCEPTION_PROBE) || !defined(LAPIS_WIFI_VENDOR_STARTUP_PROBE))
+#error "The WM bus comparison requires the exception screen and vendor timeout setup"
+#endif
+#if defined(LAPIS_WIFI_SCAN_DISPATCH_NO_RESUME_PROBE) && \
+    (!defined(LAPIS_WIFI_SCAN_DISPATCH_WM_EXCEPTION_PROBE) || defined(LAPIS_WIFI_SCAN_DISPATCH_PC_IDLE_PROBE))
+#error "The no-resume comparison requires a scan and the exception screen"
+#endif
+#if defined(LAPIS_WIFI_SCAN_DISPATCH_WM_LR_PROBE) && !defined(LAPIS_WIFI_SCAN_DISPATCH_NO_RESUME_PROBE)
+#error "The WM link history requires the no-resume scan baseline"
 #endif
 
 #ifndef LAPIS_QEMU
@@ -45,6 +108,105 @@ static uint32_t read_status(uintptr_t address)
 {
 	return *(volatile const uint32_t *)address;
 }
+
+#ifdef LAPIS_WIFI_PMIC_READ
+/*
+ * The PMIC registers that follow Wi-Fi on stock Android (captures/lapis_wifi_android_pmic_toggle_2026-12-06.txt,
+ * debugfs regmap dumps with Wi-Fi on, off, on): the rails consys uses (mt6363_vcn13, mt6363_vrfio18, mt6369_vcn33_1)
+ * and the MT6685 clock buffer. Read only, through PMIF SWINF channel 2 as tpmic.c does, at the LK handoff, to see
+ * which of them the shim starts without. A register that does not answer reads 0xfff.
+ */
+#define PMIF_BASE	0x1cc04000UL
+#define PMIF_CH		2u
+#define PMIF_SW		(PMIF_BASE + 0x800u + 0x40u * PMIF_CH)
+#define PMIF_FSM(sta)	(((sta) >> 1) & 7u)
+
+static int pmif_wait(uint32_t want)
+{
+	for (int i = 0; i < 200000; i++) {
+		if (PMIF_FSM(read_status(PMIF_SW + 0x28)) == want)
+			return 1;
+	}
+	return 0;
+}
+
+static uint32_t pmic_rd(uint32_t sid, uint32_t addr)
+{
+	if (!pmif_wait(0))
+		return 0xfffu;
+	*(volatile uint32_t *)(PMIF_SW + 0x00) = (3u << 30) | (sid << 24) | (addr & 0xffffu);
+	__asm__ volatile("dsb sy" ::: "memory");
+	if (!pmif_wait(6))
+		return 0xfffu;
+	uint32_t v = read_status(PMIF_SW + 0x14) & 0xffu;
+	*(volatile uint32_t *)(PMIF_SW + 0x24) = 1;
+	__asm__ volatile("dsb sy" ::: "memory");
+	return v;
+}
+
+#ifdef LAPIS_WIFI_PMIC_ENABLE
+/* one PMIC byte written through the same channel (SWINF WDATA 0x10, then the extended-long write command) */
+static int pmic_wr(uint32_t sid, uint32_t addr, uint32_t value)
+{
+	if (!pmif_wait(0))
+		return 0;
+	*(volatile uint32_t *)(PMIF_SW + 0x10) = value & 0xffu;
+	__asm__ volatile("dsb sy" ::: "memory");
+	*(volatile uint32_t *)(PMIF_SW + 0x00) = (3u << 30) | (1u << 29) | (sid << 24) | (addr & 0xffffu);
+	__asm__ volatile("dsb sy" ::: "memory");
+	return pmif_wait(0);
+}
+
+/*
+ * The consys supplies and clock buffer as stock Android has them with Wi-Fi on: in each register only the bits that
+ * differ between Android's Wi-Fi on and off (mask = on ^ off) are set to Android's on value, the rest left as LK left
+ * them; registers that looked like counters or status (0x0191, 0x8191, 0x9dbb) are not written. The handoff capture
+ * (captures/lapis_wifi_pmic_handoff_2026-12-06.txt) had MT6369 0xa414 and MT6319 0x141c at Android's off values, MT6363's
+ * rail words at values of LK's own and the MT6685 clock buffer partly on.
+ */
+static void enable_consys_pmic(void)
+{
+	static const struct { uint32_t sid, addr, on, off; } regs[] = {
+		{ 6, 0x141c, 0x01, 0x00 },                              /* MT6319 */
+		{ 5, 0xa414, 0x92, 0x00 },                              /* MT6369 */
+		{ 4, 0x1b44, 0x46, 0x45 }, { 4, 0x1e10, 0x46, 0x45 },  /* MT6363 */
+		{ 4, 0x1e0e, 0x65, 0x67 }, { 4, 0x1e0f, 0x65, 0x67 },
+		{ 9, 0x0f9d, 0x01, 0x02 }, { 9, 0x0fa3, 0x00, 0x01 }, { 9, 0x118c, 0x01, 0x09 }, /* MT6685 clock buffer */
+		{ 9, 0x1b9a, 0x03, 0x00 }, { 9, 0x1baa, 0x00, 0x03 },
+	};
+	for (unsigned i = 0; i < sizeof(regs) / sizeof(regs[0]); i++) {
+		uint32_t mask = regs[i].on ^ regs[i].off, before = pmic_rd(regs[i].sid, regs[i].addr);
+		if (before > 0xffu)
+			continue;
+		uint32_t want = (before & ~mask) | (regs[i].on & mask);
+		int ok = want == before || pmic_wr(regs[i].sid, regs[i].addr, want);
+		for (volatile int d = 0; d < 200000; d++)
+			;
+		con_hex2("LAPIS WIFI PMIC SET", "sid_reg=", (regs[i].sid << 16) | regs[i].addr, ok ? " before_after=" : " WRITE_FAILED=",
+		    (before << 8) | pmic_rd(regs[i].sid, regs[i].addr));
+	}
+}
+#endif
+
+static void log_consys_pmic(const char *when)
+{
+	static const struct { uint32_t sid, addr, on, off; } regs[] = {
+		{ 4, 0x0008, 0x40, 0x40 }, { 5, 0x0008, 0x21, 0x21 }, { 6, 0x0008, 0x11, 0x11 }, { 9, 0x0008, 0x30, 0x30 },
+		{ 4, 0x1b44, 0x46, 0x45 }, { 4, 0x1e10, 0x46, 0x45 }, { 4, 0x1e0e, 0x65, 0x67 }, { 4, 0x1e0f, 0x65, 0x67 },
+		{ 4, 0x0191, 0x63, 0x60 }, { 4, 0x9dbb, 0x38, 0x40 },
+		{ 5, 0xa414, 0x92, 0x00 }, { 5, 0x0191, 0x63, 0x62 },
+		{ 6, 0x141c, 0x01, 0x00 },
+		{ 9, 0x0f9d, 0x01, 0x02 }, { 9, 0x0fa3, 0x00, 0x01 }, { 9, 0x118c, 0x01, 0x09 }, { 9, 0x1b9a, 0x03, 0x00 },
+		{ 9, 0x1baa, 0x00, 0x03 },
+	};
+	con_str("LAPIS WIFI PMIC", when);
+	for (unsigned i = 0; i < sizeof(regs) / sizeof(regs[0]); i++) {
+		uint32_t v = pmic_rd(regs[i].sid, regs[i].addr);
+		con_hex2("LAPIS WIFI PMIC", "sid_reg=", (regs[i].sid << 16) | regs[i].addr,
+		    v == regs[i].on ? " ANDROID_ON=" : v == regs[i].off ? " ANDROID_OFF=" : " OTHER=", v);
+	}
+}
+#endif
 
 #ifdef LAPIS_WIFI_POWER_PROBE
 #define WFSYS_SLEEP_CONTROL	0x18001440UL
@@ -117,6 +279,9 @@ static int wait_status(uintptr_t address, uint32_t mask, uint32_t expected)
 #define CONNSYS_EXT_MEM_SLP	0x18000074UL
 #define CONNSYS_WB_WF_CK	0x18003070UL
 #define CONNSYS_WB_WF_WAKE	0x18003074UL
+#define CONNSYS_ADIE_TOP_CLK	0x18003120UL
+#define CONNSYS_ADIE_TOP_CLK_EN	(1u << 0)
+#define CONNSYS_ADIE_TOP_CLK_BUSY	(1u << 1)
 #define CONNSYS_AFE_EN_03	0x18041008UL
 #define CONNSYS_AFE_EN_04	0x1804115cUL
 #define CONNSYS_AFE_TOP_01	0x1804100cUL
@@ -345,6 +510,16 @@ static const struct {
 #ifdef LAPIS_WIFI_RF_CLOCK_PROBE
 	{ CONNSYS_WB_WF_CK, 0x0fff0fffu, 0x0fff0a04u },
 	{ CONNSYS_WB_WF_WAKE, 0x0fff0fffu, 0x0fff0080u },
+#ifdef LAPIS_WIFI_MT6631_SPI_PROFILE_PROBE
+	/* Remaining fields in the MT6631 sleep-top setup in stock conninfra. */
+	{ 0x18003078UL, 0x0fff0fffu, 0x0fff0fffu },
+	{ 0x1800307cUL, 0x00000fffu, 0x00000a08u },
+	{ 0x18003080UL, 0x00000fffu, 0x00000084u },
+	{ 0x18003084UL, 0x00000fffu, 0x00000a10u },
+	{ 0x18003088UL, 0x0fff0fffu, 0x0fff0a0cu },
+	{ 0x1800308cUL, 0x00000fffu, 0x00000fffu },
+	{ 0x18003090UL, 0x00000fffu, 0x00000fffu },
+#endif
 	{ CONNSYS_AFE_EN_04, 1u << 31, 0u },
 	{ CONNSYS_AFE_EN_03, 0x7700u, 0x4400u },
 	{ CONNSYS_AFE_TOP_01, 0x78000u, 0x68000u },
@@ -357,6 +532,12 @@ static const struct {
 	{ CONNSYS_SYSRAM_BUILD, UINT32_MAX, 0u },
 	{ CONNSYS_SYSRAM_CLOCK, UINT32_MAX, 1u },
 	{ CONNSYS_SYSRAM_RADIO, UINT32_MAX, 1u << 3 },
+#elif defined(LAPIS_WIFI_MT6631_ID_PROBE)
+	/* Stock Lapis writes this ID to shared SYSRAM. WM caches it during boot. */
+	{ CONNSYS_SYSRAM_ADIE, UINT32_MAX, 0x66318b01u },
+#endif
+#ifdef LAPIS_WIFI_MT6631_TOP_CLOCK_PROBE
+	{ CONNSYS_ADIE_TOP_CLK, CONNSYS_ADIE_TOP_CLK_EN, CONNSYS_ADIE_TOP_CLK_EN },
 #endif
 };
 
@@ -374,6 +555,10 @@ static int set_platform_controls(const uint32_t saved[PLATFORM_CONTROL_COUNT], i
 			field = read_status(CONNSYS_DDIE_EFUSE);
 #endif
 		uint32_t current = read_status(address);
+#ifdef LAPIS_WIFI_MT6631_SPI_PROFILE_PROBE
+		if (!restore && address >= CONNSYS_WB_WF_CK && address <= 0x18003090UL)
+			con_hex2("LAPIS WIFI RF-SPI baseline", "reg=", (uint32_t)address, " value=", current);
+#endif
 #ifdef LAPIS_WIFI_DDR_SLEEP_PROBE
 		if (address == CONNSYS_EMI_CTL_0 &&
 		    (current == 0xdeadfeedu || current == UINT32_MAX ||
@@ -385,6 +570,15 @@ static int set_platform_controls(const uint32_t saved[PLATFORM_CONTROL_COUNT], i
 #endif
 		if ((current & mask) != field)
 			write_control(address, (current & ~mask) | field);
+#ifdef LAPIS_WIFI_MT6631_TOP_CLOCK_PROBE
+		if (address == CONNSYS_ADIE_TOP_CLK) {
+			int ready = wait_status(address, CONNSYS_ADIE_TOP_CLK_BUSY, 0);
+			uint32_t raw = read_status(address);
+			con_hex2("LAPIS WIFI A-die top clock", "initial=", current, " result=", raw);
+			if (!ready || raw == UINT32_MAX || raw == 0xdeadfeedu)
+				verified = 0;
+		}
+#endif
 		uint32_t actual = read_status(address) & mask;
 		const char *label = restore ? "LAPIS WIFI platform restored" : "LAPIS WIFI platform active";
 		if (address == CONNSYS_SYSRAM_DDIE)
@@ -1516,13 +1710,301 @@ static unsigned replenish_wfdma_rx(unsigned ring, unsigned *next)
 	return count;
 }
 
+#ifdef LAPIS_WIFI_SCAN_DISPATCH_RX_PROBE
+_Static_assert(WFDMA_RX_RINGS * WFDMA_TEST_COUNT <= 64, "RX snapshot must fit in its bitmap");
+
+#ifdef LAPIS_WIFI_SCAN_DISPATCH_WM_WORD_PROBE
+#define WM_ENTRY_WORD_OFFSET 0x68fc1cu
+_Static_assert(WM_ENTRY_WORD_OFFSET + sizeof(uint32_t) <= CONNSYS_EMI_SIZE,
+    "WM entry word must fit in CONNSYS EMI");
+
+static void wfdma_log_wm_entry_word(const char *phase)
+{
+	/* DMA setup validated the CONNSYS reservation and disabled-cache handoff. */
+	ps_puts("LAPIS WIFI WM entry word ");
+	ps_puts(phase);
+	ps_puts(" before read\n");
+	uint32_t value = read_status(CONNSYS_EMI_BASE + WM_ENTRY_WORD_OFFSET);
+	ps_puts("LAPIS WIFI WM entry word ");
+	ps_puts(phase);
+	ps_puts(" returned=");
+	ps_hex(value, 8);
+	ps_puts("\n");
+}
+#endif
+
+#ifdef LAPIS_WIFI_SCAN_DISPATCH_WM_CALLER_PROBE
+/* Same host CSR selectors as the soc7_0 driver's N10 core register dump. */
+static void wfdma_log_wm_core(void)
+{
+	const uintptr_t data_reg = 0x18023608UL;
+	const uintptr_t index_reg = 0x18023614UL;
+	const uintptr_t select_reg = 0x18023620UL;
+	uint32_t saved_index = read_status(index_reg);
+	uint32_t saved_select = read_status(select_reg);
+	if (saved_index == UINT32_MAX || saved_select == UINT32_MAX) {
+		ps_puts("LAPIS WIFI WM core selectors unavailable\n");
+		return;
+	}
+	for (uint32_t selector = 0; selector < 38; selector++) {
+		ps_puts("LAPIS WIFI WM core selector=");
+		ps_hex(selector, 2);
+		ps_puts(" before read\n");
+		write_control(select_reg, selector);
+		write_control(index_reg, (saved_index & ~0x3fu) | 0x3fu);
+		uint32_t value = read_status(data_reg);
+		ps_puts("LAPIS WIFI WM core value=");
+		ps_hex(value, 8);
+		ps_puts("\n");
+	}
+	write_control(select_reg, saved_select);
+	write_control(index_reg, saved_index);
+	if (read_status(select_reg) == saved_select && (read_status(index_reg) & 0x3fu) == (saved_index & 0x3fu))
+		ps_puts("LAPIS WIFI WM core selectors restored\n");
+	else
+		ps_puts("LAPIS WIFI WM core selector restore unverified\n");
+}
+#endif
+
+#ifdef LAPIS_WIFI_SCAN_DISPATCH_WM_EXCEPTION_PROBE
+#define WM_COREDUMP_OFFSET 0xb30000u
+#define WM_COREDUMP_HEADER_BYTES 0x8cu
+_Static_assert(WM_COREDUMP_OFFSET + WM_COREDUMP_HEADER_BYTES <= CONNSYS_EMI_SIZE,
+    "WM crash header must fit in CONNSYS EMI");
+
+#ifdef LAPIS_WIFI_SCAN_DISPATCH_WM_LR_PROBE
+/* soc7_0_DumpPcLrLog uses the host CSR GPR log mux for link history. */
+static void wfdma_log_wm_link_history(void)
+{
+	const uintptr_t mode = 0x18023604UL;
+	const uintptr_t data = 0x18023608UL;
+	const uintptr_t index = 0x18023614UL;
+	uint32_t saved_mode = read_status(mode);
+	uint32_t saved_index = read_status(index);
+	if (!wlan_status_valid(saved_mode) || !wlan_status_valid(saved_index)) {
+		con_str("WM LR", "History mux unavailable");
+		return;
+	}
+
+	write_control(mode, saved_mode & ~6u);
+	if (!(read_status(mode) & 6u)) {
+		uint32_t page = saved_index & ~0x3fu;
+		write_control(index, page | 0x3fu);
+		con_hex2("WM LR", "HEAD=", (read_status(data) >> 17) & 31u, 0, 0);
+		for (uint32_t slot = 0; slot < 32u; slot++) {
+			write_control(index, page | slot);
+			ps_puts("LAPIS WIFI WM LR slot=");
+			ps_hex(slot, 2);
+			ps_puts(" before read\n");
+			uint32_t value = read_status(data);
+			ps_puts("LAPIS WIFI WM LR value=");
+			ps_hex(value, 8);
+			ps_puts("\n");
+		}
+	} else {
+		con_str("WM LR", "History mux did not latch");
+	}
+	write_control(index, saved_index);
+	write_control(mode, saved_mode);
+	if (read_status(index) == saved_index && read_status(mode) == saved_mode)
+		con_str("WM LR", "History mux restored");
+	else
+		con_str("WM LR", "Restore unverified");
+}
+#endif
+
+static void wfdma_show_wm_exception(uint32_t pc)
+{
+	const uintptr_t base = CONNSYS_EMI_BASE + WM_COREDUMP_OFFSET;
+	con_clear(BLUE);
+	con_str("LAPIS", "WLAN exception report");
+	con_hex2("WM", "PC=", pc, 0, 0);
+#ifdef LAPIS_WIFI_SCAN_DISPATCH_NO_RESUME_PROBE
+	con_str("Scan", "BSS resume omitted");
+#endif
+	con_str("Dump", "Reading header");
+	con_hex2("Dump", "state=", read_status(base + 4u), 0, 0);
+	con_hex2("Dump", "ITYPE=", read_status(base + 0x80u), 0, 0);
+	con_hex2("Dump", "IPC=", read_status(base + 0x84u), 0, 0);
+	con_hex2("Dump", "EVA=", read_status(base + 0x88u), 0, 0);
+#ifdef LAPIS_WIFI_SCAN_DISPATCH_WM_LR_PROBE
+	if (pc >= 0xf03848b0u && pc <= 0xf03848c0u) {
+		con_str("WM LR", "Reading link history");
+		wfdma_log_wm_link_history();
+	}
+#endif
+#ifdef LAPIS_WIFI_SCAN_DISPATCH_WM_BUS_PROBE
+	con_str("Bus", "Reading WM timeout latches");
+	log_wfsys_bus_status("BusStop");
+#endif
+#ifdef LAPIS_WIFI_SCAN_DISPATCH_WM_SRAM_PROBE
+	/* soc7_0's AXI table maps WM 0x00400000 to WLAN aperture + 0x480000.
+	 * The exception formatter writes a second copy there before writing EMI. */
+	const uintptr_t sram = WLAN_CCIF_AP_BASE + 0x482c80u;
+	_Static_assert(0x482c80u + 12u <= WLAN_CCIF_AP_SIZE, "WM SRAM outside WLAN aperture");
+	if (wlan_ccif_aperture_valid) {
+		con_str("SRAM", "Reading WM exception copy");
+		con_hex2("SRAM", "ITYPE=", read_status(sram), 0, 0);
+		con_hex2("SRAM", "IPC=", read_status(sram + 4u), 0, 0);
+		con_hex2("SRAM", "EVA=", read_status(sram + 8u), 0, 0);
+	} else {
+		con_str("SRAM", "WLAN aperture not verified");
+	}
+#endif
+#if defined(LAPIS_WIFI_SCAN_DISPATCH_WM_SRAM_PROBE) || defined(LAPIS_WIFI_SCAN_DISPATCH_WM_SCRATCH_PROBE)
+	/* The exception handler saves these fields before formatting the dump. */
+	const uintptr_t scratch = CONNSYS_EMI_BASE + 0x68ef84u;
+	_Static_assert(0x68ef84u + 12u <= CONNSYS_EMI_SIZE, "WM scratch outside EMI");
+	con_str("Scratch", "Reading WM handler fields");
+	con_hex2("Scratch", "ITYPE=", read_status(scratch), 0, 0);
+	con_hex2("Scratch", "IPC=", read_status(scratch + 4u), 0, 0);
+	con_hex2("Scratch", "EVA=", read_status(scratch + 8u), 0, 0);
+#endif
+#ifdef LAPIS_WIFI_SCAN_DISPATCH_WM_SCRATCH_PROBE
+	/* A nested exception is saved in the three preceding slots below the stamp. */
+	const uintptr_t nested = CONNSYS_EMI_BASE + 0x68ef74u;
+	con_str("Nested", "Reading WM handler fields");
+	con_hex2("Nested", "ITYPE=", read_status(nested), 0, 0);
+	con_hex2("Nested", "IPC=", read_status(nested + 4u), 0, 0);
+	con_hex2("Nested", "EVA=", read_status(nested + 8u), 0, 0);
+#endif
+	con_str("LAPIS", "Android reboot in 20 seconds");
+	/* Console lines also go to pstore. Keep a visible copy for the handset. */
+	uint64_t frequency;
+	__asm__ volatile("mrs %0, cntfrq_el0" : "=r"(frequency));
+	uint64_t start = ticks();
+	while (ticks() - start < frequency * 20u)
+		__asm__ volatile("yield");
+}
+#endif
+
+static uint64_t wfdma_rx_completed(void)
+{
+	uint64_t completed = 0;
+	for (unsigned i = 0; i < WFDMA_RX_RINGS * WFDMA_TEST_COUNT; i++) {
+		if (read_status(WFDMA_TEST_RX + i * 16 + 4) & WFDMA_DESC_DONE)
+			completed |= 1ULL << i;
+	}
+	return completed;
+}
+
+static void wfdma_observe_scan_rx(uint64_t before)
+{
+	uint64_t frequency;
+	__asm__ volatile("mrs %0, cntfrq_el0" : "=r"(frequency));
+	uint64_t start = ticks();
+	uint64_t after;
+#ifdef LAPIS_WIFI_SCAN_DISPATCH_PC_SAMPLES_PROBE
+	unsigned sample = 0;
+#endif
+	do {
+		after = wfdma_rx_completed() & ~before;
+#ifdef LAPIS_WIFI_SCAN_DISPATCH_PC_SAMPLES_PROBE
+		if (sample < 12 && ticks() - start >= frequency * sample / 4) {
+			ps_puts("LAPIS WIFI dispatch WM sample ms=");
+			ps_hex(sample * 250u, 4);
+			ps_puts(" before read\n");
+			uint32_t pc = read_status(WFSYS_PC_LOG);
+			ps_puts("LAPIS WIFI dispatch WM sample returned=");
+			ps_hex(pc, 8);
+			ps_puts("\n");
+			sample++;
+		}
+#endif
+	} while (ticks() - start < frequency * 3);
+
+	ps_puts("LAPIS WIFI dispatch RX occupied at submit=");
+	ps_hex(before, 16);
+	ps_puts("\nLAPIS WIFI dispatch RX newly completed=");
+	ps_hex(after, 16);
+	ps_puts("\n");
+	__asm__ volatile("dsb sy" ::: "memory");
+	for (unsigned i = 0; i < WFDMA_RX_RINGS * WFDMA_TEST_COUNT; i++) {
+		if (!(after & (1ULL << i)))
+			continue;
+		unsigned ring = i / WFDMA_TEST_COUNT, slot = i % WFDMA_TEST_COUNT;
+		uintptr_t buffer = wfdma_rx_buffer(ring, slot);
+		uint32_t status = read_status(WFDMA_TEST_RX + i * 16 + 4);
+		uint32_t length = (status >> 16) & 0x3fffu;
+		ps_puts("LAPIS WIFI dispatch RX ring=");
+		ps_hex(ring, 2);
+		ps_puts(" slot=");
+		ps_hex(slot, 2);
+		ps_puts(" length=");
+		ps_hex(length, 4);
+		if (length >= WFDMA_RX_HEADER + 16 && length <= WFDMA_RX_BUFFER &&
+		    ((read_status(buffer) >> 16) & 0x380fu) == 0x3800u) {
+			uintptr_t event = buffer + WFDMA_RX_HEADER;
+			ps_puts(" event=");
+			ps_hex(read_status(event + 4) & 0xffu, 2);
+			ps_puts(" sequence=");
+			ps_hex(read_status(event + 12) & 0xffu, 2);
+#if defined(LAPIS_WIFI_SLEEPY_SCAN_DIAG) && defined(LAPIS_WIFI_SCAN_DISPATCH_RESUME_PROBE)
+			int sleepy = wfdma_sleepy_state(buffer, length);
+			if (sleepy >= 0) {
+				ps_puts(" sleepy=");
+				ps_hex((unsigned)sleepy, 2);
+			}
+#endif
+			read_wfdma_scan_done(buffer, length);
+		}
+		ps_puts("\n");
+	}
+	if (wfdma_scan_event_seen) {
+		ps_puts("LAPIS WIFI dispatch RX matched SCAN_DONE state=");
+		ps_hex(wfdma_scan_event, 8);
+		ps_puts(" beacons=");
+		ps_hex(wfdma_scan_beacons, 8);
+		ps_puts("\n");
+	}
+#ifdef LAPIS_WIFI_SCAN_DISPATCH_PC_PROBE
+	ps_puts("LAPIS WIFI dispatch before WM PC read\n");
+	uint32_t pc = read_status(WFSYS_PC_LOG);
+	ps_puts("LAPIS WIFI dispatch WM PC read returned=");
+	ps_hex(pc, 8);
+	ps_puts("\n");
+#ifdef LAPIS_WIFI_SCAN_DISPATCH_WM_WORD_PROBE
+	wfdma_log_wm_entry_word("post-window");
+#endif
+#ifdef LAPIS_WIFI_SCAN_DISPATCH_WM_CALLER_PROBE
+	if (pc >= 0xf03848b0u && pc <= 0xf03848c0u)
+		wfdma_log_wm_core();
+#endif
+#ifdef LAPIS_WIFI_SCAN_DISPATCH_WM_EXCEPTION_PROBE
+	wfdma_show_wm_exception(pc);
+#endif
+#endif
+}
+#endif
+
 #if defined(LAPIS_WIFI_BASIC_CONFIG_PROBE) || defined(LAPIS_WIFI_SCAN_PROBE)
+#ifdef LAPIS_WIFI_SCAN_DISPATCH_RESUME_PROBE
+static int wfdma_dispatch_resume(unsigned command_index, uint64_t scan_start);
+#endif
+
 static volatile uint32_t *wfdma_submit_set(uint32_t buffer, unsigned command_index,
     uint8_t command, uint32_t payload_size)
 {
+#ifdef LAPIS_WIFI_SCAN_DISPATCH_WM_WORD_PROBE
+	if (command == 0x03)
+		wfdma_log_wm_entry_word("pre-submit");
+#endif
+#ifdef LAPIS_WIFI_SCAN_DISPATCH_WM_BUS_PROBE
+	if (command == 0x03)
+		log_wfsys_bus_status("BusBase");
+#endif
+#ifdef LAPIS_WIFI_SCAN_DISPATCH_PC_IDLE_PROBE
+	if (command == 0x03) {
+		uint64_t before = wfdma_rx_completed();
+		ps_puts("LAPIS WIFI dispatch idle control; CID 0x03 not submitted\n");
+		if (wfdma_dispatch_resume(command_index, ticks()))
+			wfdma_observe_scan_rx(before);
+		ps_puts("LAPIS WIFI dispatch RX checkpoint warm reset\n");
+		dual_reboot();
+	}
+#endif
 #ifdef LAPIS_WIFI_BEFORE_SCAN_RESET_PROBE
-	/* Reach the exact common submit helper but never write a CID 0x03
-	 * TX descriptor or its doorbell in this build. */
+	/* Stop before writing the CID 0x03 header, descriptor or doorbell. */
 	if (command == 0x03) {
 		con_str("LAPIS WIFI pre-scan", "CID 0x03 submit boundary reached; not submitted");
 		con_str("LAPIS WIFI pre-scan", "warm reset to Android");
@@ -1535,7 +2017,7 @@ static volatile uint32_t *wfdma_submit_set(uint32_t buffer, unsigned command_ind
 	cmd[0] = 0x01000000u | length;
 	cmd[1] = 0x00010000u;
 	cmd[8] = length - 32;
-#ifdef LAPIS_WIFI_WM_LIVENESS_IDLE_CONTROL
+#if defined(LAPIS_WIFI_WM_LIVENESS_IDLE_CONTROL) || defined(LAPIS_WIFI_SCAN_DISPATCH_PC_IDLE_PROBE)
 	/* Compact the physical TX slot after omitting CID 0x03 but retain
 	 * the resume command's wire sequence for the matched comparison. */
 	const unsigned seq = command_index + 1u +
@@ -1549,7 +2031,42 @@ static volatile uint32_t *wfdma_submit_set(uint32_t buffer, unsigned command_ind
 	tx[0] = buffer;
 	tx[1] = WFDMA_DESC_LAST | (length << 16);
 	__asm__ volatile("dsb sy" ::: "memory");
+#ifdef LAPIS_WIFI_SCAN_DISPATCH_RX_PROBE
+	uint64_t rx_before = command == 0x03 ? wfdma_rx_completed() : 0;
+#endif
+#ifdef LAPIS_WIFI_AFTER_SCAN_RESET_PROBE
+	if (command == 0x03)
+		ps_puts("LAPIS WIFI dispatch CID 0x03 descriptor prepared; writing doorbell\n");
+#endif
 	write_control(WFDMA_TX15 + 8, (slot + 1) % WFDMA_TEST_COUNT);
+#ifdef LAPIS_WIFI_AFTER_SCAN_RESET_PROBE
+	if (command == 0x03) {
+#ifdef LAPIS_WIFI_SCAN_DISPATCH_RESUME_PROBE
+		uint64_t scan_start = ticks();
+#endif
+#ifdef LAPIS_WIFI_SCAN_DISPATCH_TX_PROBE
+		ps_puts("LAPIS WIFI dispatch CID 0x03 doorbell write returned; checking TX descriptor\n");
+		wait_status_ms((uintptr_t)&tx[1], WFDMA_DESC_DONE, WFDMA_DESC_DONE, 100);
+		ps_puts("LAPIS WIFI dispatch CID 0x03 TX descriptor=");
+		ps_hex(tx[1], 8);
+#ifdef LAPIS_WIFI_SCAN_DISPATCH_RX_PROBE
+		ps_puts("\n");
+		if ((tx[1] & WFDMA_DESC_DONE)
+#ifdef LAPIS_WIFI_SCAN_DISPATCH_RESUME_PROBE
+		    && wfdma_dispatch_resume(command_index + 1u, scan_start)
+#endif
+		)
+			wfdma_observe_scan_rx(rx_before);
+		ps_puts("LAPIS WIFI dispatch RX checkpoint warm reset\n");
+#else
+		ps_puts("; warm reset\n");
+#endif
+#else
+		ps_puts("LAPIS WIFI dispatch CID 0x03 doorbell write returned; warm reset\n");
+#endif
+		dual_reboot();
+	}
+#endif
 	return tx;
 }
 #endif
@@ -1661,6 +2178,43 @@ static uint32_t wfdma_aux_buffer(void)
 	/* This tail is inside the reserved scratch range, beyond the programmed RX length. */
 	return wfdma_rx_buffer(WFDMA_RX_RINGS - 1, WFDMA_TEST_COUNT - 1) + WFDMA_NVRAM_RX_TAIL;
 }
+
+#ifdef LAPIS_WIFI_SCAN_DISPATCH_RESUME_PROBE
+static int wfdma_dispatch_resume(unsigned command_index, uint64_t scan_start)
+{
+#ifdef LAPIS_WIFI_SCAN_DISPATCH_NO_RESUME_PROBE
+	(void)command_index;
+	(void)scan_start;
+	ps_puts("LAPIS WIFI dispatch BSS resume omitted\n");
+	return 1;
+#else
+	uint64_t frequency;
+	__asm__ volatile("mrs %0, cntfrq_el0" : "=r"(frequency));
+	uint32_t buffer = wfdma_aux_buffer();
+	/* Stock BSS 0 resume payload: the same 68-byte notification with suspend clear. */
+	volatile uint32_t *packet = (volatile uint32_t *)(uintptr_t)buffer;
+	for (unsigned i = 0; i < (64 + 68) / sizeof(*packet); i++)
+		packet[i] = 0;
+	while (ticks() - scan_start < frequency * 29u / 1000u)
+		;
+#ifdef LAPIS_WIFI_SCAN_DISPATCH_WM_BUS_PROBE
+	uint32_t pc_before_resume = read_status(WFSYS_PC_LOG);
+#endif
+	/* CID 0x58 follows the common path without entering its scan checkpoint. */
+	volatile uint32_t *tx = wfdma_submit_set(buffer, command_index, 0x58, 68);
+	int done = wait_status_ms((uintptr_t)&tx[1], WFDMA_DESC_DONE, WFDMA_DESC_DONE, 100);
+	ps_puts("LAPIS WIFI dispatch BSS 0 resume TX descriptor=");
+	ps_hex(tx[1], 8);
+	ps_puts("\n");
+#ifdef LAPIS_WIFI_SCAN_DISPATCH_WM_BUS_PROBE
+	ps_puts("LAPIS WIFI WM PC before BSS resume=");
+	ps_hex(pc_before_resume, 8);
+	ps_puts("\n");
+#endif
+	return done;
+#endif
+}
+#endif
 
 static int probe_wfdma_nvram(unsigned *next_event)
 {
@@ -3550,6 +4104,13 @@ void shim_main(uint64_t dtb, uint64_t el_mask)
 	(void)el_mask;
 	con_clear(BLUE);
 	con_str("LAPIS WIFI", "CONNSYS state at LK handoff");
+#if defined(LAPIS_WIFI_PMIC_READ) && !defined(LAPIS_QEMU)
+	log_consys_pmic("connectivity rails and clock buffer at the LK handoff");
+#endif
+#if defined(LAPIS_WIFI_PMIC_ENABLE) && !defined(LAPIS_QEMU)
+	enable_consys_pmic();
+	log_consys_pmic("after setting Android's Wi-Fi-on bits");
+#endif
 #ifdef LAPIS_WIFI_SCAN_BSS_PROBE
 	con_str("LAPIS WIFI", "WLAN WFDMA BSS only probe");
 #elif defined(LAPIS_WIFI_IDLE_CAP_CONTROL)
@@ -3558,6 +4119,54 @@ void shim_main(uint64_t dtb, uint64_t el_mask)
 	con_str("LAPIS WIFI", "WLAN WFDMA WM liveness idle comparison");
 #elif defined(LAPIS_WIFI_BEFORE_SCAN_RESET_PROBE)
 	con_str("LAPIS WIFI", "WLAN WFDMA pre-scan reset checkpoint");
+#elif defined(LAPIS_WIFI_SCAN_DISPATCH_WM_EXCEPTION_PROBE)
+#ifdef LAPIS_WIFI_SCAN_DISPATCH_WM_LR_PROBE
+	con_str("LAPIS WIFI", "WLAN WFDMA scan with WM link history");
+#elif defined(LAPIS_WIFI_SCAN_DISPATCH_NO_RESUME_PROBE)
+	con_str("LAPIS WIFI", "WLAN WFDMA scan without BSS resume");
+#elif defined(LAPIS_WIFI_SCAN_DISPATCH_WM_BUS_PROBE)
+	con_str("LAPIS WIFI", "WLAN WFDMA scan with WM bus latches");
+#elif defined(LAPIS_WIFI_SCAN_DISPATCH_WM_SRAM_PROBE)
+	con_str("LAPIS WIFI", "WLAN WFDMA scan with WM SRAM capture");
+#elif defined(LAPIS_WIFI_SCAN_DISPATCH_WM_SCRATCH_PROBE)
+	con_str("LAPIS WIFI", "WLAN WFDMA scan with WM shared memory capture");
+#elif defined(LAPIS_WIFI_MT6631_TOP_CLOCK_PROBE)
+	con_str("LAPIS WIFI", "WLAN WFDMA scan with MT6631 top clock");
+#elif defined(LAPIS_WIFI_MT6631_ID_PROBE)
+	con_str("LAPIS WIFI", "WLAN WFDMA scan with stock MT6631 identity");
+#elif defined(LAPIS_WIFI_MT6631_SPI_PROFILE_PROBE)
+	con_str("LAPIS WIFI", "WLAN WFDMA scan with MT6631 SPI profile");
+#elif defined(LAPIS_WIFI_RF_CLOCK_PROBE)
+	con_str("LAPIS WIFI", "WLAN WFDMA scan with Android RF clocks");
+#else
+	con_str("LAPIS WIFI", "WLAN WFDMA scan WM exception screen");
+#endif
+#elif defined(LAPIS_WIFI_SCAN_DISPATCH_WM_CALLER_PROBE)
+	con_str("LAPIS WIFI", "WLAN WFDMA scan WM caller");
+#elif defined(LAPIS_WIFI_SCAN_DISPATCH_WM_WORD_PROBE)
+#ifdef LAPIS_WIFI_SCAN_DISPATCH_PC_IDLE_PROBE
+	con_str("LAPIS WIFI", "WLAN WFDMA idle WM entry word");
+#else
+	con_str("LAPIS WIFI", "WLAN WFDMA scan WM entry word");
+#endif
+#elif defined(LAPIS_WIFI_SCAN_DISPATCH_PC_SAMPLES_PROBE)
+#ifdef LAPIS_WIFI_SCAN_DISPATCH_PC_IDLE_PROBE
+	con_str("LAPIS WIFI", "WLAN WFDMA idle WM PC samples");
+#else
+	con_str("LAPIS WIFI", "WLAN WFDMA scan WM PC samples");
+#endif
+#elif defined(LAPIS_WIFI_SCAN_DISPATCH_PC_IDLE_PROBE)
+	con_str("LAPIS WIFI", "WLAN WFDMA idle WM PC checkpoint");
+#elif defined(LAPIS_WIFI_SCAN_DISPATCH_PC_PROBE)
+	con_str("LAPIS WIFI", "WLAN WFDMA scan WM PC checkpoint");
+#elif defined(LAPIS_WIFI_SCAN_DISPATCH_RESUME_PROBE)
+	con_str("LAPIS WIFI", "WLAN WFDMA scan RX after BSS resume checkpoint");
+#elif defined(LAPIS_WIFI_SCAN_DISPATCH_RX_PROBE)
+	con_str("LAPIS WIFI", "WLAN WFDMA scan RX descriptor checkpoint");
+#elif defined(LAPIS_WIFI_SCAN_DISPATCH_TX_PROBE)
+	con_str("LAPIS WIFI", "WLAN WFDMA scan TX completion checkpoint");
+#elif defined(LAPIS_WIFI_AFTER_SCAN_RESET_PROBE)
+	con_str("LAPIS WIFI", "WLAN WFDMA scan dispatch reset checkpoint");
 #elif defined(LAPIS_WIFI_WM_LIVENESS_PROBE)
 	con_str("LAPIS WIFI", "WLAN WFDMA WM liveness scan comparison");
 #elif defined(LAPIS_WIFI_SCAN_CCIF_ACK_ONCE_PROBE)

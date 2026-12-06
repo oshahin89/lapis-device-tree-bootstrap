@@ -1,0 +1,34 @@
+Lapis Termux scan without BSS resume, 2026-12-03.
+
+LAPIS WIFI WLAN WFDMA scan without BSS resume
+LAPIS WIFI CONN_PWR_CON 00000000C200000D
+LAPIS WIFI dispatch CID 0x03 descriptor prepared; writing doorbell
+LAPIS WIFI dispatch CID 0x03 doorbell write returned; checking TX descriptor
+LAPIS WIFI dispatch CID 0x03 TX descriptor=c4e80000
+LAPIS WIFI dispatch BSS resume omitted
+LAPIS WIFI dispatch WM sample returned=f038fdbe
+LAPIS WIFI dispatch WM sample returned=f03848b0
+LAPIS WIFI dispatch WM sample returned=f03848bc
+LAPIS WIFI dispatch WM sample returned=f03848b6
+LAPIS WIFI dispatch WM sample returned=f03848b2
+LAPIS WIFI dispatch WM sample returned=f03848b8
+LAPIS WIFI dispatch WM sample returned=f03848b6
+LAPIS WIFI dispatch WM sample returned=f03848c0
+LAPIS WIFI dispatch WM sample returned=f03848b0
+LAPIS WIFI dispatch WM sample returned=f03848b6
+LAPIS WIFI dispatch WM sample returned=f03848bc
+LAPIS WIFI dispatch WM sample returned=f03848b2
+LAPIS WIFI dispatch RX occupied at submit=0000000000000000
+LAPIS WIFI dispatch RX newly completed=0000000000010000
+LAPIS WIFI dispatch RX ring=02 slot=00 length=0028 event=07 sequence=01 sleepy=01
+LAPIS WIFI dispatch WM PC read returned=f03848c0
+WM PC=F03848C0
+Scan BSS resume omitted
+Dump Reading header
+Dump state=00000000
+Dump ITYPE=00000000
+Dump IPC=00000000
+Dump EVA=00000000
+LAPIS WIFI dispatch RX checkpoint warm reset
+
+Termux readback reported: Original boot_a restored and verified.

@@ -1,0 +1,7 @@
+# Stock Wi-Fi power cycle and PHY restore transport, OS4.0.11.0.XPPMIXM.
+# Decoded PHY request: CID 0x08, 532 bytes, version 1, four TLVs.
+# TLV tag/length: calibration 1/4, NVRAM 0/360, common FEM 2/104, LAA 3/40.
+# Backup-restore command 2, save-result 1, skip-calibration 0. Board-specific payload omitted.
+ mtk_wland_threa-955     [007] d....   403.713928: emi: (emi_mem_write+0x0/0xd4 [wlan_drv_gen4m_6878]) offset=0xb701a4 len=0x2b000 base=0x85e00000 region_size=0xc00000
+ mtk_wland_threa-955     [007] d....   403.714274: header: (asicConnac2xFillInitCmdTxd+0x94/0xfc [wlan_drv_gen4m_6878]) cid=0x8 dw0=0x1000254 dw1=0x10000 dw8=0x234 dw9=0x400a008 dw10=0x0
+ mtk_wland_threa-955     [007] d....   403.864392: header: (asicConnac2xFillInitCmdTxd+0x94/0xfc [wlan_drv_gen4m_6878]) cid=0x42 dw0=0x1000048 dw1=0x10000 dw8=0x28 dw9=0x500a042 dw10=0x0

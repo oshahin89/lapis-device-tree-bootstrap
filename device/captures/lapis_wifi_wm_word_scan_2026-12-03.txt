@@ -1,0 +1,47 @@
+Lapis Termux scan with WM entry-word probe, 2026-12-03.
+Selected pstore lines for firmware setup and scan dispatch.
+
+LAPIS WIFI WLAN WFDMA scan WM entry word
+LAPIS WIFI ATF EMI firmware CRC=18685C43  expected= 18685C43
+LAPIS WIFI WM ROM reached idle
+LAPIS WIFI PHY calibration EMI verified bytes 000000000002B000
+LAPIS WIFI WM entry word pre-submit before read
+LAPIS WIFI WM entry word pre-submit returned=00000000
+LAPIS WIFI dispatch CID 0x03 descriptor prepared; writing doorbell
+LAPIS WIFI dispatch CID 0x03 doorbell write returned; checking TX descriptor
+LAPIS WIFI dispatch CID 0x03 TX descriptor=c4e80000
+LAPIS WIFI dispatch BSS 0 resume TX descriptor=c0840000
+LAPIS WIFI dispatch WM sample ms=0000 before read
+LAPIS WIFI dispatch WM sample returned=00902886
+LAPIS WIFI dispatch WM sample ms=00fa before read
+LAPIS WIFI dispatch WM sample returned=f03848b4
+LAPIS WIFI dispatch WM sample ms=01f4 before read
+LAPIS WIFI dispatch WM sample returned=f03848b4
+LAPIS WIFI dispatch WM sample ms=02ee before read
+LAPIS WIFI dispatch WM sample returned=f03848b6
+LAPIS WIFI dispatch WM sample ms=03e8 before read
+LAPIS WIFI dispatch WM sample returned=f03848ba
+LAPIS WIFI dispatch WM sample ms=04e2 before read
+LAPIS WIFI dispatch WM sample returned=f03848b6
+LAPIS WIFI dispatch WM sample ms=05dc before read
+LAPIS WIFI dispatch WM sample returned=f03848be
+LAPIS WIFI dispatch WM sample ms=06d6 before read
+LAPIS WIFI dispatch WM sample returned=f03848b6
+LAPIS WIFI dispatch WM sample ms=07d0 before read
+LAPIS WIFI dispatch WM sample returned=f03848b4
+LAPIS WIFI dispatch WM sample ms=08ca before read
+LAPIS WIFI dispatch WM sample returned=f03848bc
+LAPIS WIFI dispatch WM sample ms=09c4 before read
+LAPIS WIFI dispatch WM sample returned=f03848b8
+LAPIS WIFI dispatch WM sample ms=0abe before read
+LAPIS WIFI dispatch WM sample returned=f03848ba
+LAPIS WIFI dispatch RX occupied at submit=0000000000000000
+LAPIS WIFI dispatch RX newly completed=0000000000010000
+LAPIS WIFI dispatch RX ring=02 slot=00 length=0028 event=07 sequence=01 sleepy=01
+LAPIS WIFI dispatch before WM PC read
+LAPIS WIFI dispatch WM PC read returned=f03848bc
+LAPIS WIFI WM entry word post-window before read
+LAPIS WIFI WM entry word post-window returned=00000000
+LAPIS WIFI dispatch RX checkpoint warm reset
+
+Termux readback reported: Original boot_a restored and verified.

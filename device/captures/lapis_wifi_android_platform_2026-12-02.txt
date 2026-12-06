@@ -1,0 +1,17 @@
+up
+OS4.0.11.0.XPPMIXM
+[  162.228208] read chip register (0x18000050) with mask (0xffffffff) succeed, value = 0x00000000
+[  162.246569] read chip register (0x18000054) with mask (0xffffffff) succeed, value = 0x00000003
+[  162.262744] read chip register (0x18000070) with mask (0xffffffff) succeed, value = 0x00000000
+[  162.282459] read chip register (0x18000074) with mask (0xffffffff) succeed, value = 0x00000001
+[  162.298299] read chip register (0x18003070) with mask (0xffffffff) succeed, value = 0x0fff0a04
+[  162.316137] read chip register (0x18003074) with mask (0xffffffff) succeed, value = 0x0fff0080
+[  162.332042] read chip register (0x18041004) with mask (0xffffffff) succeed, value = 0x00032057
+[  162.351711] read chip register (0x18041008) with mask (0xffffffff) succeed, value = 0x00004400
+[  162.365395] read chip register (0x1804100c) with mask (0xffffffff) succeed, value = 0x00068000
+[  162.388281] read chip register (0x180410f4) with mask (0xffffffff) succeed, value = 0x03140521
+[  162.407159] read chip register (0x1804115c) with mask (0xffffffff) succeed, value = 0x00000000
+[  162.421280] read chip register (0x18042000) with mask (0xffffffff) succeed, value = 0x00000000
+[  162.439509] read chip register (0x18053800) with mask (0xffffffff) succeed, value = 0x66318b01
+[  162.458862] read chip register (0x18053834) with mask (0xffffffff) succeed, value = 0x0000000d
+[  162.476491] read chip register (0x1805383c) with mask (0xffffffff) succeed, value = 0xdeadfeed

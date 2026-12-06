@@ -1,0 +1,6 @@
+# Stock Android OS4.0.11.0.XPPMIXM, Wi-Fi power cycle over USB ADB.
+# Verified module SHA-256 3332b5b3964c5dbadff30d112f34002678d88c634b95e559a6b63bab8418f5a2.
+# Only the firmware logging payload from its specific helper and the next command submissions are shown.
+ mtk_wland_threa-960     [005] d....   115.560107: cfg: (connsysFwLogControl+0x174/0x328 [wlan_drv_gen4m_6878]) cid=0x70 len=284 version=0 type=1 items=1 item_bytes=68 item_type=3 key_len=12 value_len=1 key="EnableDbgLog" value=0x31
+ mtk_wland_threa-960     [005] d....   115.560402: command: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x70 set=1 need_reply=0 len=284
+ mtk_wland_threa-960     [005] d....   115.560439: command: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x8a set=0 need_reply=1 len=0

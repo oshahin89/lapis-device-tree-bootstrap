@@ -42,11 +42,11 @@ binding() {
     printf '\n'
 }
 
-usb_resources() {
+dt_resources() {
     directory=$1/of_node
     [ -d "$directory" ] || return 0
     # Preserve the DT cell bytes in big-endian order. References are phandles.
-    for property in reg interrupts clocks phys power-domains; do
+    for property in reg interrupts clocks phys power-domains memory-region +        remap-idx emi-addr emi-size emi-alignment emi-max-addr; do
         [ -r "$directory/$property" ] || continue
         printf '  %s=' "$property"
         od -An -v -tx1 "$directory/$property" | tr -d ' \n'
@@ -66,7 +66,7 @@ section USB
 for node in /sys/bus/platform/devices/11200000.* /sys/bus/platform/devices/11201000.* \
     /sys/bus/platform/devices/11f40000.* /sys/bus/platform/devices/extcon-usb; do
     binding "$node"
-    usb_resources "$node"
+    dt_resources "$node"
 done
 for node in /sys/class/udc/*; do attributes "$node" state current_speed maximum_speed; done
 for node in /sys/class/usb_role/*; do attributes "$node" role; done
@@ -81,6 +81,34 @@ for node in /sys/class/rfkill/*; do attributes "$node" name type soft hard; done
 for node in /sys/class/net/wlan* /sys/class/bluetooth/hci*; do
     [ ! -d "$node" ] || printf '%s\n' "${node##*/}"
 done
+
+section 'Wi-Fi firmware bring-up'
+dt_resources /sys/bus/platform/devices/18400000.wifi
+for node in /sys/firmware/devicetree/base/reserved-memory/*wifi*; do
+    [ -d "$node" ] || continue
+    printf '%s\n' "${node##*/}"
+    for property in phandle reg; do
+        [ -r "$node/$property" ] || continue
+        printf '  %s=' "$property"
+        od -An -v -tx1 "$node/$property" | tr -d ' \n'
+        printf '\n'
+    done
+done
+for node in /dev/block/by-name/connsys_wifi*; do
+    [ ! -e "$node" ] || printf 'partition=%s\n' "${node##*/}"
+done
+for module in conninfra connfem; do
+    [ ! -d "/sys/module/$module/holders/wlan_drv_gen4m_6878" ] ||
+        printf 'wlan_drv_gen4m_6878 depends on %s\n' "$module"
+done
+# Keep only startup milestones, excluding scan, association and traffic logs.
+dmesg | awk '
+    /wf_pwr_on_consys_mcu:.*wmmcu power-on (start|done)[.]/ ||
+    /wlanCheckWifiFunc:.*Ready bit asserted/ ||
+    /asicGetChipID:.*ChipID = \[0x[0-9a-fA-F]+\]/ ||
+    /kalRequestFirmware:.* (wifi|txpowerctrl)[.]cfg OK/ ||
+    /^MCU patch is not downloaded by wlan driver, read patch info$/ { print }
+'
 
 section Modem
 for node in /sys/bus/platform/devices/*ccif* /sys/bus/platform/devices/*ccci*; do binding "$node"; done

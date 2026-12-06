@@ -1,0 +1,125 @@
+Lapis Termux scan with WM N10 core capture, 2026-12-03.
+Selected pstore lines for scan dispatch and the core registers.
+
+LAPIS WIFI WLAN WFDMA scan WM caller
+LAPIS WIFI WB_WF_CK=0AF40A04  WB_WF_WAKE= 00A00090
+LAPIS WIFI AFE_DIG_EN_02=00032057  AFE_DIG_EN_03= 00006600
+LAPIS WIFI AFE_DIG_TOP_01=00000000  AFE_PLL_STB_TIME= 03140521
+LAPIS WIFI AFE_DIG_EN_04=80000000  RF_SPI_STATE= 00000000
+LAPIS WIFI ATF EMI firmware CRC=18685C43  expected= 18685C43
+LAPIS WIFI WM entry word pre-submit before read
+LAPIS WIFI WM entry word pre-submit returned=00000000
+LAPIS WIFI dispatch CID 0x03 descriptor prepared; writing doorbell
+LAPIS WIFI dispatch CID 0x03 doorbell write returned; checking TX descriptor
+LAPIS WIFI dispatch CID 0x03 TX descriptor=c4e80000
+LAPIS WIFI dispatch BSS 0 resume TX descriptor=c0840000
+LAPIS WIFI dispatch WM sample ms=0000 before read
+LAPIS WIFI dispatch WM sample returned=00902886
+LAPIS WIFI dispatch WM sample ms=00fa before read
+LAPIS WIFI dispatch WM sample returned=f03848b6
+LAPIS WIFI dispatch WM sample ms=01f4 before read
+LAPIS WIFI dispatch WM sample returned=f03848bc
+LAPIS WIFI dispatch WM sample ms=02ee before read
+LAPIS WIFI dispatch WM sample returned=f03848be
+LAPIS WIFI dispatch WM sample ms=03e8 before read
+LAPIS WIFI dispatch WM sample returned=f03848b4
+LAPIS WIFI dispatch WM sample ms=04e2 before read
+LAPIS WIFI dispatch WM sample returned=f03848b8
+LAPIS WIFI dispatch WM sample ms=05dc before read
+LAPIS WIFI dispatch WM sample returned=f03848b8
+LAPIS WIFI dispatch WM sample ms=06d6 before read
+LAPIS WIFI dispatch WM sample returned=f03848b6
+LAPIS WIFI dispatch WM sample ms=07d0 before read
+LAPIS WIFI dispatch WM sample returned=f03848be
+LAPIS WIFI dispatch WM sample ms=08ca before read
+LAPIS WIFI dispatch WM sample returned=f03848b0
+LAPIS WIFI dispatch WM sample ms=09c4 before read
+LAPIS WIFI dispatch WM sample returned=f03848bc
+LAPIS WIFI dispatch WM sample ms=0abe before read
+LAPIS WIFI dispatch WM sample returned=f03848b0
+LAPIS WIFI dispatch RX occupied at submit=0000000000010000
+LAPIS WIFI dispatch RX newly completed=0000000000000000
+LAPIS WIFI dispatch before WM PC read
+LAPIS WIFI dispatch WM PC read returned=f03848be
+LAPIS WIFI WM entry word post-window before read
+LAPIS WIFI WM entry word post-window returned=00000000
+LAPIS WIFI WM core selector=00 before read
+LAPIS WIFI WM core value=00000007
+LAPIS WIFI WM core selector=01 before read
+LAPIS WIFI WM core value=0090281a
+LAPIS WIFI WM core selector=02 before read
+LAPIS WIFI WM core value=f0382798
+LAPIS WIFI WM core selector=03 before read
+LAPIS WIFI WM core value=c08425c0
+LAPIS WIFI WM core selector=04 before read
+LAPIS WIFI WM core value=00000018
+LAPIS WIFI WM core selector=05 before read
+LAPIS WIFI WM core value=000425c0
+LAPIS WIFI WM core selector=06 before read
+LAPIS WIFI WM core value=00000000
+LAPIS WIFI WM core selector=07 before read
+LAPIS WIFI WM core value=000020a0
+LAPIS WIFI WM core selector=08 before read
+LAPIS WIFI WM core value=0090116a
+LAPIS WIFI WM core selector=09 before read
+LAPIS WIFI WM core value=00000000
+LAPIS WIFI WM core selector=0a before read
+LAPIS WIFI WM core value=00000007
+LAPIS WIFI WM core selector=0b before read
+LAPIS WIFI WM core value=00000000
+LAPIS WIFI WM core selector=0c before read
+LAPIS WIFI WM core value=00000000
+LAPIS WIFI WM core selector=0d before read
+LAPIS WIFI WM core value=00000000
+LAPIS WIFI WM core selector=0e before read
+LAPIS WIFI WM core value=00000000
+LAPIS WIFI WM core selector=0f before read
+LAPIS WIFI WM core value=00000000
+LAPIS WIFI WM core selector=10 before read
+LAPIS WIFI WM core value=00000000
+LAPIS WIFI WM core selector=11 before read
+LAPIS WIFI WM core value=00000000
+LAPIS WIFI WM core selector=12 before read
+LAPIS WIFI WM core value=00000000
+LAPIS WIFI WM core selector=13 before read
+LAPIS WIFI WM core value=00000000
+LAPIS WIFI WM core selector=14 before read
+LAPIS WIFI WM core value=00000000
+LAPIS WIFI WM core selector=15 before read
+LAPIS WIFI WM core value=00000000
+LAPIS WIFI WM core selector=16 before read
+LAPIS WIFI WM core value=00000000
+LAPIS WIFI WM core selector=17 before read
+LAPIS WIFI WM core value=00000000
+LAPIS WIFI WM core selector=18 before read
+LAPIS WIFI WM core value=00000000
+LAPIS WIFI WM core selector=19 before read
+LAPIS WIFI WM core value=00000000
+LAPIS WIFI WM core selector=1a before read
+LAPIS WIFI WM core value=00000000
+LAPIS WIFI WM core selector=1b before read
+LAPIS WIFI WM core value=00000000
+LAPIS WIFI WM core selector=1c before read
+LAPIS WIFI WM core value=89050100
+LAPIS WIFI WM core selector=1d before read
+LAPIS WIFI WM core value=02300000
+LAPIS WIFI WM core selector=1e before read
+LAPIS WIFI WM core value=00901216
+LAPIS WIFI WM core selector=1f before read
+LAPIS WIFI WM core value=02302290
+LAPIS WIFI WM core selector=20 before read
+LAPIS WIFI WM core value=0000000a
+LAPIS WIFI WM core selector=21 before read
+LAPIS WIFI WM core value=00000000
+LAPIS WIFI WM core selector=22 before read
+LAPIS WIFI WM core value=0090289e
+LAPIS WIFI WM core selector=23 before read
+LAPIS WIFI WM core value=00000002
+LAPIS WIFI WM core selector=24 before read
+LAPIS WIFI WM core value=00000000
+LAPIS WIFI WM core selector=25 before read
+LAPIS WIFI WM core value=0090289e
+LAPIS WIFI WM core selectors restored
+LAPIS WIFI dispatch RX checkpoint warm reset
+
+Termux readback reported: Original boot_a restored and verified.

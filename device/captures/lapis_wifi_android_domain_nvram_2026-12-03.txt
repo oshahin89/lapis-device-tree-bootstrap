@@ -1,0 +1,32 @@
+# Stock Android OS4.0.11.0.XPPMIXM, Wi-Fi power cycle.
+# Domain payloads are shown as eight little-endian words.
+# NVRAM traces record chunk lengths only. Calibration contents were not read.
+ mtk_wland_threa-988     [000] d....    53.111770: ready: (wlanCheckWifiFunc+0x0/0x2f8 [wlan_drv_gen4m_6878]) check=0
+ mtk_wland_threa-988     [007] d....    58.145189: ready: (wlanCheckWifiFunc+0x0/0x2f8 [wlan_drv_gen4m_6878]) check=1
+ mtk_wland_threa-988     [007] d....    58.150213: passive: (rlmDomainSendPassiveScanInfoCmd+0x1a8/0x1f8 [wlan_drv_gen4m_6878]) len=64 d0=0x101015100010000 d1=0xe01015200000000 d2=0x2404027300000000 d3=0x3404027600000000 d4=0x6404027900000004 d5=0x9504027d0000000c d6=0x0 d7=0x100000000
+ mtk_wland_threa-988     [007] d....    58.150230: domain: (rlmDomainSendDomainInfoCmd+0x138/0x198 [wlan_drv_gen4m_6878]) len=64 d0=0x101015100000000 d1=0x240402730000000d d2=0x3404027600000004 d3=0x6404027900000004 d4=0x9504027d0000000c d5=0x8 d6=0x0 d7=0x100000000
+ mtk_wland_threa-988     [007] d....    58.150242: nvram: (wlanLoadManufactureData+0x1b0/0x3a4 [wlan_drv_gen4m_6878]) bytes=262 len=1500
+ mtk_wland_threa-988     [007] d....    58.150244: nvram: (wlanLoadManufactureData+0x1b0/0x3a4 [wlan_drv_gen4m_6878]) bytes=113 len=1500
+ mtk_wland_threa-988     [007] d....    58.150248: nvram: (wlanLoadManufactureData+0x1b0/0x3a4 [wlan_drv_gen4m_6878]) bytes=157 len=1500
+ mtk_wland_threa-988     [007] d....    58.150252: nvram: (wlanLoadManufactureData+0x1b0/0x3a4 [wlan_drv_gen4m_6878]) bytes=157 len=1500
+ mtk_wland_threa-988     [007] d....    58.150254: nvram: (wlanLoadManufactureData+0x1b0/0x3a4 [wlan_drv_gen4m_6878]) bytes=228 len=1500
+ mtk_wland_threa-988     [007] d....    58.150256: nvram: (wlanLoadManufactureData+0x1b0/0x3a4 [wlan_drv_gen4m_6878]) bytes=228 len=1500
+ mtk_wland_threa-988     [007] d....    58.150257: nvram: (wlanLoadManufactureData+0x1b0/0x3a4 [wlan_drv_gen4m_6878]) bytes=228 len=1500
+ mtk_wland_threa-988     [007] d....    58.150259: nvram: (wlanLoadManufactureData+0x1b0/0x3a4 [wlan_drv_gen4m_6878]) bytes=228 len=1500
+ mtk_wland_threa-988     [007] d....    58.150260: nvram: (wlanLoadManufactureData+0x1b0/0x3a4 [wlan_drv_gen4m_6878]) bytes=296 len=1500
+ mtk_wland_threa-988     [007] d....    58.150262: nvram: (wlanLoadManufactureData+0x1b0/0x3a4 [wlan_drv_gen4m_6878]) bytes=296 len=1500
+ mtk_wland_threa-988     [007] d....    58.150264: nvram: (wlanLoadManufactureData+0x1b0/0x3a4 [wlan_drv_gen4m_6878]) bytes=296 len=1500
+ mtk_wland_threa-988     [007] d....    58.150266: nvram: (wlanLoadManufactureData+0x1b0/0x3a4 [wlan_drv_gen4m_6878]) bytes=296 len=1500
+ mtk_wland_threa-988     [007] d....    58.150267: nvram: (wlanLoadManufactureData+0x1b0/0x3a4 [wlan_drv_gen4m_6878]) bytes=405 len=1500
+ mtk_wland_threa-988     [007] d....    58.150268: nvram: (wlanLoadManufactureData+0x1b0/0x3a4 [wlan_drv_gen4m_6878]) bytes=405 len=1500
+ mtk_wland_threa-988     [007] d....    58.150269: nvram: (wlanLoadManufactureData+0x1b0/0x3a4 [wlan_drv_gen4m_6878]) bytes=405 len=1500
+ mtk_wland_threa-988     [007] d....    58.150270: nvram: (wlanLoadManufactureData+0x1b0/0x3a4 [wlan_drv_gen4m_6878]) bytes=405 len=1500
+ mtk_wland_threa-988     [007] d....    58.150271: nvram: (wlanLoadManufactureData+0x1b0/0x3a4 [wlan_drv_gen4m_6878]) bytes=53 len=1500
+ mtk_wland_threa-988     [007] d....    58.150273: nvram: (wlanLoadManufactureData+0x1b0/0x3a4 [wlan_drv_gen4m_6878]) bytes=67 len=1500
+ mtk_wland_threa-988     [007] d....    58.150274: nvram: (wlanLoadManufactureData+0x1b0/0x3a4 [wlan_drv_gen4m_6878]) bytes=91 len=1500
+ mtk_wland_threa-988     [007] d....    58.150276: nvram: (wlanLoadManufactureData+0x1b0/0x3a4 [wlan_drv_gen4m_6878]) bytes=67 len=1500
+ mtk_wland_threa-988     [007] d....    58.150278: nvram: (wlanLoadManufactureData+0x1b0/0x3a4 [wlan_drv_gen4m_6878]) bytes=33 len=1500
+ mtk_wland_threa-988     [007] d....    58.150281: nvram: (wlanLoadManufactureData+0x1b0/0x3a4 [wlan_drv_gen4m_6878]) bytes=67 len=1500
+ mtk_wland_threa-988     [007] d....    58.150283: nvram: (wlanLoadManufactureData+0x1b0/0x3a4 [wlan_drv_gen4m_6878]) bytes=80 len=1500
+     main_thread-8833    [000] d....    58.542495: passive: (rlmDomainSendPassiveScanInfoCmd+0x1a8/0x1f8 [wlan_drv_gen4m_6878]) len=64 d0=0x101015100014547 d1=0xe01015200000000 d2=0x2404027300000000 d3=0x3404027600000000 d4=0x6404027900000004 d5=0x9504027d0000000c d6=0x0 d7=0x100000000
+     main_thread-8833    [000] d....    58.542517: domain: (rlmDomainSendDomainInfoCmd+0x138/0x198 [wlan_drv_gen4m_6878]) len=64 d0=0x101015100004547 d1=0x240402730000000d d2=0x3404027600000004 d3=0x7900000004 d4=0x7d00000000 d5=0x0 d6=0x0 d7=0x100000000

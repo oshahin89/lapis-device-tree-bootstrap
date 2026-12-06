@@ -1,0 +1,785 @@
+=== Android Wi-Fi startup ===
+# Android OS4.0.11.0.XPPMIXM, Wi-Fi startup, wlan0 up
+[  984.138335] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  984.150490] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  984.168069] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  984.184962] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  984.204808] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  984.222433] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  984.237556] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf098ff54
+[  984.397553] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  984.417237] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  984.436037] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  984.456862] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  984.474674] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  984.486952] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  984.508816] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  984.663931] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x85858585
+[  984.681315] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  984.703188] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  984.714678] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  984.726580] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  984.739921] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  984.782761] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  984.989069] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  985.010203] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  985.027828] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  985.049352] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  985.069244] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  985.083558] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  985.106993] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf003001c
+[  985.263998] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  985.278895] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  985.295832] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  985.314839] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  985.330277] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  985.348403] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  985.363488] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  985.509101] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  985.522391] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  985.536100] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  985.550969] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  985.564599] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  985.577736] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  985.590253] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf003001c
+[  985.736473] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x85858585
+[  985.752507] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  985.769753] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x0000d010
+[  985.785811] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  985.804439] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  985.821394] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  985.845987] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf03a8a3c
+[  986.005895] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x81818181
+[  986.022341] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  986.039900] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x0000d010
+[  986.055775] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  986.069819] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  986.091053] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  986.109406] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf03a8a3c
+[  986.266884] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x85858585
+[  986.285838] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  986.303864] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x0000d010
+[  986.321563] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x0000d010
+[  986.340136] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  986.357204] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  986.374740] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf0730224
+[  986.529343] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x85858585
+[  986.546495] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000001
+[  986.565179] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  986.583795] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  986.602462] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  986.618425] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  986.640779] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf073063c
+[  986.795152] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x81818181
+[  986.807386] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  986.820554] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  986.848492] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x0000d010
+[  986.868621] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  986.880881] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  986.895460] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf003001c
+[  987.042948] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x81818181
+[  987.055574] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  987.067526] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x0000d010
+[  987.079994] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x0000d010
+[  987.092989] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  987.105396] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  987.117636] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf04143dc
+[  987.277536] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x85858585
+[  987.293944] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  987.321346] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x0000d010
+[  987.341752] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  987.364314] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  987.377679] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  987.400446] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf07302bc
+[  987.575423] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x85858585
+[  987.598066] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  987.610195] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x09ff0fff
+[  987.627278] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x0000d010
+[  987.647455] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  987.679674] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  987.700143] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf03a8a3c
+[  987.853226] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x85858585
+[  987.869364] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  987.884972] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  987.917707] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x0000d010
+[  987.932581] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  987.951204] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  987.969013] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  988.124877] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x81818181
+[  988.143528] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000001
+[  988.160656] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x0000d010
+[  988.177907] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x00ff1fff
+[  988.196351] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  988.212567] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  988.227701] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf03a8a5c
+[  988.392389] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x81818181
+[  988.412973] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  988.426890] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x0000d010
+[  988.453732] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x0000d010
+[  988.472740] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  988.491506] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  988.512451] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf03a8a3c
+[  988.667455] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x81818181
+[  988.688417] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  988.710243] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  988.727632] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  988.749910] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  988.770115] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  988.788366] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf03a8a5c
+[  988.946800] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x81818181
+[  988.966322] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  988.984891] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x0000d010
+[  989.004955] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x0000d010
+[  989.040109] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  989.060164] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  989.077691] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf03a8a5c
+[  989.239771] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x85858585
+[  989.261713] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  989.286342] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x09ff0fff
+[  989.327187] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x0000d010
+[  989.349698] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  989.364950] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  989.376393] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf073053c
+[  989.536928] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x85858585
+[  989.552935] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  989.566661] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x0000d010
+[  989.577369] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x0000d010
+[  989.594584] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  989.611971] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  989.628752] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf003001c
+[  989.790545] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x81818181
+[  989.803426] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  989.823378] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x0000d010
+[  989.852750] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x00ff1fff
+[  989.873303] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  989.893889] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  989.913723] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf03a8a3c
+[  990.070325] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x81818181
+[  990.088621] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  990.105590] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  990.125525] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  990.154470] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  990.173731] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  990.190771] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf073031c
+[  990.338201] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x81818181
+[  990.351492] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000001
+[  990.366874] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x0000d010
+[  990.387043] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x0000d010
+[  990.399618] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  990.419207] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  990.437513] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf04143dc
+[  990.590812] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x85858585
+[  990.607966] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  990.620607] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  990.634457] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  990.650795] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  990.667985] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  990.682775] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf04143ac
+[  990.837014] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x81818181
+[  990.855945] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  990.876652] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x0000d010
+[  990.896635] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x0000d010
+[  990.917237] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  990.936787] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  990.956157] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf04143ac
+[  991.124751] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x81818181
+[  991.143050] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  991.164449] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x0000d010
+[  991.185127] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x0000d010
+[  991.203706] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  991.222717] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  991.243421] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf073037c
+[  991.420967] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x81818181
+[  991.440954] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  991.462721] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  991.482180] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  991.501956] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  991.522461] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  991.542082] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf03a8a5c
+[  991.699926] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x81818181
+[  991.721213] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  991.740925] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x0000d010
+[  991.760475] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x0000d010
+[  991.779409] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  991.800024] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  991.821507] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf0b10b5c
+[  991.981751] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x85858585
+[  992.001623] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  992.021442] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  992.041213] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x0000d010
+[  992.060804] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  992.080120] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  992.098961] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  992.269705] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x81818181
+[  992.289924] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  992.301058] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x0000d010
+[  992.314507] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x00ff1fff
+[  992.327863] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  992.343173] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  992.361072] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf003001c
+[  992.521026] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x81818181
+[  992.541079] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  992.560898] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  992.574482] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x0000d010
+[  992.588892] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  992.603219] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  992.623354] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf03a8a5c
+[  992.775712] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x81818181
+[  992.789290] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  992.804168] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x0000d010
+[  992.818230] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  992.837732] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  992.857863] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  992.877500] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf076601c
+[  993.043099] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x81818181
+[  993.062644] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  993.077564] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x0000d010
+[  993.097808] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x09ff0fff
+[  993.117611] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  993.137158] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  993.156601] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf03a8a5c
+[  993.312957] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x85858585
+[  993.330059] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  993.346670] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  993.364655] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  993.382719] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  993.401407] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  993.421502] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf076e47c
+[  993.599710] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  993.615268] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  993.632902] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x0000d010
+[  993.654936] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x0000d010
+[  993.675679] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  993.688169] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  993.705570] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  993.860355] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x81818181
+[  993.880633] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000001
+[  993.898770] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  993.918769] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  993.937742] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  993.957772] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  993.976898] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  994.132135] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x81818181
+[  994.152113] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  994.174153] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x0000d010
+[  994.194278] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  994.215601] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  994.235219] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  994.255672] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf03a8a3c
+[  994.428891] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x85858585
+[  994.449022] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  994.469335] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x0000d010
+[  994.488154] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x0000d010
+[  994.508817] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  994.529633] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  994.563286] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf03a8a3c
+[  994.716555] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x85858585
+[  994.730425] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  994.745920] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  994.759754] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  994.782821] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  994.799985] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  994.819034] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  994.979131] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  994.998139] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  995.017407] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  995.034121] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  995.054435] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  995.073124] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  995.092226] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0x00000000
+[  995.252696] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  995.274055] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000001
+[  995.295123] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x0000d010
+[  995.317483] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x0000d010
+[  995.337751] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  995.357838] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  995.376980] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  995.539317] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x85858585
+[  995.558124] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000001
+[  995.576318] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  995.597109] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  995.616222] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  995.635738] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  995.656052] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf076601c
+[  995.813903] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x81818181
+[  995.833166] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  995.855142] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  995.874362] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  995.892794] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  995.914764] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  995.933502] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  996.103812] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x85858585
+[  996.138172] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  996.159176] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  996.179415] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  996.200405] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  996.220633] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  996.239515] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  996.395364] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x81818181
+[  996.416400] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  996.437595] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  996.457464] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  996.476751] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  996.511779] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  996.530542] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf076603c
+[  996.688616] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x81818181
+[  996.709751] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  996.729355] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x0000d010
+[  996.748411] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x0000d010
+[  996.767796] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  996.779417] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  996.797877] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  996.945761] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x85858585
+[  996.957270] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  996.978250] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  996.993355] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  997.009571] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  997.024462] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  997.041975] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf071679c
+[  997.196463] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  997.219298] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  997.233060] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  997.246096] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  997.258995] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  997.272010] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  997.293519] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0x00000000
+[  997.451068] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x85858585
+[  997.469266] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  997.486839] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  997.506659] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  997.528098] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  997.547219] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  997.566492] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  997.725293] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  997.744401] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  997.764983] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  997.784518] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  997.804206] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  997.819981] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  997.837740] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf003001c
+[  997.997143] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x81818181
+[  998.014993] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  998.034021] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  998.052742] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  998.073212] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  998.095074] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  998.114005] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0x00000000
+[  998.268321] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  998.303420] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  998.324722] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  998.343813] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  998.364597] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  998.382458] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  998.401518] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf0992f9c
+[  998.571088] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x81818181
+[  998.590107] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  998.610155] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x0000d010
+[  998.629942] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  998.649748] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  998.670263] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  998.690429] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf03a8a3c
+[  998.847955] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x85858585
+[  998.863610] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  998.875050] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x0000d010
+[  998.886977] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  998.912802] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  998.931228] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  998.949799] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf04146f4
+[  999.105293] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x85858585
+[  999.125009] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  999.135783] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x0000d010
+[  999.147895] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  999.165137] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  999.187485] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  999.203973] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf003001c
+[  999.385755] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x81818181
+[  999.401980] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  999.418242] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x0000d010
+[  999.439388] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[  999.456369] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  999.472989] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  999.500399] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf07304fc
+[  999.650566] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x81818181
+[  999.668066] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  999.682726] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  999.699345] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  999.719719] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[  999.736483] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[  999.750172] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf039103c
+[  999.908768] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x81818181
+[  999.929331] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[  999.945621] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x0000d010
+[  999.962734] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[  999.979730] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[ 1000.007693] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[ 1000.029839] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf03a8a5c
+[ 1000.181818] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x85858585
+[ 1000.202681] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[ 1000.221832] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[ 1000.240844] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1000.261096] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[ 1000.282001] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[ 1000.300269] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf03a8a5c
+[ 1000.460957] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x81818181
+[ 1000.482225] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[ 1000.502266] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x0000d010
+[ 1000.521551] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x0000d010
+[ 1000.541253] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[ 1000.563517] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[ 1000.582193] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf073053c
+[ 1000.742521] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x85858585
+[ 1000.762787] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1000.784911] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1000.804491] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1000.823969] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1000.845117] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1000.860516] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1001.015818] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x81818181
+[ 1001.037329] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[ 1001.060914] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[ 1001.080495] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[ 1001.099707] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[ 1001.119437] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[ 1001.139658] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf0992f9c
+[ 1001.302146] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1001.323434] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1001.343466] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1001.364866] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1001.398371] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1001.417851] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1001.439329] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1001.601999] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x85858585
+[ 1001.621701] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[ 1001.641244] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1001.662042] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1001.681032] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1001.702251] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1001.723347] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1001.883913] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1001.905231] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1001.929322] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1001.948317] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[ 1001.967808] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[ 1001.987815] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[ 1002.009919] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf03a8a5c
+[ 1002.168048] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1002.190412] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1002.209757] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x0000d010
+[ 1002.230242] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1002.250492] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1002.269290] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1002.289048] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1002.455412] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x85858585
+[ 1002.475406] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[ 1002.496052] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[ 1002.517638] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x0000d010
+[ 1002.537531] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1002.557365] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[ 1002.578132] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf07302fc
+[ 1002.740641] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1002.760466] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1002.782592] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1002.801379] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1002.820117] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[ 1002.840487] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[ 1002.860347] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf038b49c
+[ 1003.008461] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1003.021308] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1003.045632] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1003.059375] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1003.073074] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1003.083902] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1003.112079] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1003.269114] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1003.289277] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1003.312073] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[ 1003.331298] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[ 1003.351438] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[ 1003.370234] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[ 1003.390106] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0x70b00020
+[ 1003.545143] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1003.570309] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1003.589999] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1003.617814] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1003.641367] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0x00148004
+[ 1003.656534] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1003.675779] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf04143fc
+[ 1003.846540] read chip register (0x18011104) with mask (0xffffffff) succeed, value = 0x85858585
+[ 1003.864639] read chip register (0x18011114) with mask (0xffffffff) succeed, value = 0x00000000
+[ 1003.883061] read chip register (0x18011130) with mask (0xffffffff) succeed, value = 0x01ff1fff
+[ 1003.902532] read chip register (0x18011134) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1003.921282] read chip register (0x18011100) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1003.942538] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 1003.963363] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xdeadfeed
+# Usable reads: EMI ack 55, WLAN request 54, EMI probe 55
+
+=== Shim after WM reset release ===
+LAPIS WIFI CONNSYS state at LK handoff
+LAPIS WIFI CONN_PWR_CON 00000000C200000D
+LAPIS WIFI INFRA_RDY0=EFFCD132  INFRA_RDY1= FBFB01B8
+LAPIS WIFI MCU_PROTECT_RDY 00000000F000FFFE
+LAPIS WIFI power_ack=00000003  ap_reset_n= 00000001
+LAPIS WIFI isolated=00000000  bus_clk_off= 00000000
+LAPIS WIFI AP2CONN_rx_prot=00000000  tx_prot= 00000000
+LAPIS WIFI CONN2AP_rx_prot=00000001  tx_prot= 00000001
+LAPIS WIFI reading CONNSYS always-on WFSYS status
+LAPIS WIFI WF_TOP_PWR=00000052  WF_CPU_RST= 00000000
+LAPIS WIFI WF_SLP_STA=FF000000  CONN_PWR_STATES= 0209F600
+LAPIS WIFI top_on_req=00000000  wm_reset_n= 00000000
+LAPIS WIFI wf_off_hreset_n=00000000  wf_sleep_prot= 00000005
+LAPIS WIFI WF_SLP_CTL 0000000000000000
+LAPIS WIFI COEX0 baseline=00000000  COEX1 baseline= 00000000
+LAPIS WIFI COEX0 enabled=01010101  COEX1 enabled= 00000101
+LAPIS WIFI reading platform state before WFSYS power
+LAPIS WIFI SYSRAM_HW_PDN=00000003  SYSRAM_HW_SLP= 00000000
+LAPIS WIFI EXT_MEM_HW_PDN=00000001  EXT_MEM_HW_SLP= 00000000
+LAPIS WIFI WB_WF_CK=0AF40A04  WB_WF_WAKE= 00A00090
+LAPIS WIFI AFE_DIG_EN_02=00032057  AFE_DIG_EN_03= 00006600
+LAPIS WIFI AFE_DIG_TOP_01=00000000  AFE_PLL_STB_TIME= 03140521
+LAPIS WIFI AFE_DIG_EN_04=80000000  RF_SPI_STATE= 00000000
+LAPIS WIFI ADIE_CHIP_ID=6A15F43F  RADIO_STATUS= 3AD380A4
+LAPIS WIFI SYSRAM_CLOCK_TYPE 00000000E8164741
+LAPIS WIFI CONNSYS_HOST_CLK_CTL 0000000000000002
+LAPIS WIFI EMI_PATH_START=00000000  EMI_PATH_END= 7FFFFFFF
+LAPIS WIFI RGU baseline INFRA_OFF_CTL=00000072  INFRA_OFF_ACK= 03000001
+LAPIS WIFI RGU baseline INFRA_OFF_ST=00000001  WFSYS_ST= 0000000A
+LAPIS WIFI RGU baseline WFSYS_ACK=00000000  SYSRAM_PDN_ST= 00000000
+LAPIS WIFI RGU baseline SYSRAM_ISO_ST=00000000  EXT_MEM_PDN_ST= 00000000
+LAPIS WIFI RGU baseline EXT_MEM_ISO_ST=00000000
+LAPIS WIFI platform active reg=1800E120  value= 00000003
+LAPIS WIFI platform active reg=1804B070  value= 04000000
+LAPIS WIFI platform active reg=1804B074  value= 43FFFFFF
+LAPIS WIFI platform active reg=18000050  value= 00000000
+LAPIS WIFI platform active reg=18000054  value= 00000003
+LAPIS WIFI platform active reg=18000070  value= 00000000
+LAPIS WIFI platform active reg=18000074  value= 00000001
+LAPIS WIFI platform active reg=18003070  value= 0FFF0A04
+LAPIS WIFI platform active reg=18003074  value= 0FFF0080
+LAPIS WIFI platform active reg=1804115C  value= 00000000
+LAPIS WIFI platform active reg=18041008  value= 00004400
+LAPIS WIFI platform active reg=1804100C  value= 00068000
+LAPIS WIFI platform active reg=18053820  verified= 00000001
+LAPIS WIFI platform active reg=18053800  value= 66318B01
+LAPIS WIFI platform active reg=18053838  value= 00000000
+LAPIS WIFI platform active reg=1805383C  value= 00000001
+LAPIS WIFI platform active reg=18053834  value= 00000008
+LAPIS WIFI enabling vendor INFRA_OFF ACK checks
+LAPIS WIFI INFRA_OFF_CTL expected=00000032  actual= 00000032
+LAPIS WIFI requesting WFSYS power with WM reset asserted
+LAPIS WIFI WF_TOP_REQUEST=00000092  readback= 00000092
+LAPIS WIFI POWER_ON_STATES=FD09F6F0  ON_SLP_STA= 00000000
+LAPIS WIFI bus_reset_released=00000001  bus_protection_clear= 00000001
+LAPIS WIFI WF_DMA_SLP_STA 0000000000003A07
+LAPIS WIFI WF_IP_VERSION 0000000002040300
+LAPIS WIFI checking LK WLAN firmware in EMI
+LAPIS WIFI firmware_crc=18685C43  expected= 18685C43
+LAPIS WIFI MCU_EMI_REMAP=00000000  WF_PERI_REMAP= 00001100
+LAPIS WIFI EMI_LOCK=00000000  EMI_MODE= 00000000
+LAPIS WIFI WF_PERI_REMAP active 0000000000001000
+LAPIS WIFI WM_TIMEOUT=90000003  DEBUG_REMAP= 810F0000
+LAPIS WIFI WM_DEBUG_CTL=04F5001C  WM_DEBUG_BUSY= 00000100
+LAPIS WIFI before WM release AHB_APB_ADDR=0A115AFE  AHB_APB_CMD= 00000000
+LAPIS WIFI before WM release AHB_APB_ID=00000000  AHB_APB_NODE= 00000000
+LAPIS WIFI before WM release CONN2AP_INFO0=00000000  CONN2AP_INFO1= 00000000
+LAPIS WIFI before WM release CONN2AP_WDATA=00000000
+LAPIS WIFI WF_MON_BEFORE 0000000000000000
+LAPIS WIFI WM before WM_RST=00000000  MON= 00000000
+LAPIS WIFI WM before ROM_INDEX=00000000  WM_PC= 00000000
+LAPIS WIFI WM before CONN2AP_rx_prot=00000001  tx_prot= 00000001
+LAPIS WIFI WM before PWR_STATES=FD09F6F0  RGU_ON_DBG= 3D98777F
+LAPIS WIFI WM before CLKGEN_ON_DBG=00000002
+LAPIS WIFI WM before INFRA_OFF_CTL=00000032  INFRA_OFF_ACK= 03000001
+LAPIS WIFI WM before INFRA_OFF_ST=00000001  WFSYS_ST= 00000001
+LAPIS WIFI WM before WFSYS_ACK=03000001  SYSRAM_PDN_ST= 00000000
+LAPIS WIFI WM before SYSRAM_ISO_ST=00000000  EXT_MEM_PDN_ST= 00000000
+LAPIS WIFI WM before EXT_MEM_ISO_ST=00000000
+LAPIS WIFI releasing WM CPU for ROM test
+LAPIS WIFI EMI ack before WM OFF_EMI_CTL_0=00100004  OFF_EMI_CTL_1= 81818181
+LAPIS WIFI EMI ack before WM EMI_CTL_WF=00000000  EMI_PROBE= 0000D010
+LAPIS WIFI EMI ack before WM EMI_PROBE_1=0000D010
+LAPIS WIFI WM timeline elapsed_us(hex)=00000003  PC= 00000000
+LAPIS WIFI WM timeline BUS_INFO=00000000  BUS_ADDR= 00000000
+LAPIS WIFI WM timeline MON=00000000  ROM= 00000000
+LAPIS WIFI WM timeline OFF_EMI_CTL_0=00100004  OFF_EMI_CTL_1= 81818181
+LAPIS WIFI WM timeline EMI_CTL_WF=00000000  EMI_PROBE= 0000D010
+LAPIS WIFI WM timeline EMI_PROBE_1=0000D010
+LAPIS WIFI WM timeline elapsed_us(hex)=0000000D  PC= 008001BC
+LAPIS WIFI WM timeline BUS_INFO=00000000  BUS_ADDR= F0380000
+LAPIS WIFI WM timeline MON=00000000  ROM= 00000000
+LAPIS WIFI WM timeline OFF_EMI_CTL_0=00100008  OFF_EMI_CTL_1= 85858585
+LAPIS WIFI WM timeline EMI_CTL_WF=00000000  EMI_PROBE= 00FF1FFF
+LAPIS WIFI WM timeline EMI_PROBE_1=00FF1FFF
+LAPIS WIFI WM timeline elapsed_us(hex)=00000020  PC= 00800058
+LAPIS WIFI WM timeline BUS_INFO=00A0A601  BUS_ADDR= FFFFFFE4
+LAPIS WIFI WM timeline MON=00000000  ROM= 00000000
+LAPIS WIFI WM timeline OFF_EMI_CTL_0=00100004  OFF_EMI_CTL_1= 85858585
+LAPIS WIFI WM timeline EMI_CTL_WF=00000000  EMI_PROBE= 00FF1FFF
+LAPIS WIFI WM timeline EMI_PROBE_1=00FF1FFF
+LAPIS WIFI WM timeline elapsed_us(hex)=00000032  PC= 00800058
+LAPIS WIFI WM timeline BUS_INFO=00A0A601  BUS_ADDR= FFFFFFFC
+LAPIS WIFI WM timeline MON=00000000  ROM= 00000000
+LAPIS WIFI WM timeline OFF_EMI_CTL_0=00100004  OFF_EMI_CTL_1= 85858585
+LAPIS WIFI WM timeline EMI_CTL_WF=00000000  EMI_PROBE= 00FF1FFF
+LAPIS WIFI WM timeline EMI_PROBE_1=00FF1FFF
+LAPIS WIFI WM timeline elapsed_us(hex)=00000064  PC= 00800058
+LAPIS WIFI WM timeline BUS_INFO=00A0A601  BUS_ADDR= FFFFFFFC
+LAPIS WIFI WM timeline MON=00000000  ROM= 00000000
+LAPIS WIFI WM timeline OFF_EMI_CTL_0=00100004  OFF_EMI_CTL_1= 85858585
+LAPIS WIFI WM timeline EMI_CTL_WF=00000000  EMI_PROBE= 00FF0FFF
+LAPIS WIFI WM timeline EMI_PROBE_1=00FF1FFF
+LAPIS WIFI WM timeline elapsed_us(hex)=000000FA  PC= 00800058
+LAPIS WIFI WM timeline BUS_INFO=00A0A601  BUS_ADDR= FFFFFFF8
+LAPIS WIFI WM timeline MON=00000000  ROM= 00000000
+LAPIS WIFI WM timeline OFF_EMI_CTL_0=00100004  OFF_EMI_CTL_1= 85858585
+LAPIS WIFI WM timeline EMI_CTL_WF=00000000  EMI_PROBE= 00FF1FFF
+LAPIS WIFI WM timeline EMI_PROBE_1=00FF1FFF
+LAPIS WIFI WM timeline elapsed_us(hex)=000001F4  PC= 00800058
+LAPIS WIFI WM timeline BUS_INFO=00A0A601  BUS_ADDR= FFFFFFFC
+LAPIS WIFI WM timeline MON=00000000  ROM= 00000000
+LAPIS WIFI WM timeline OFF_EMI_CTL_0=00100004  OFF_EMI_CTL_1= 85858585
+LAPIS WIFI WM timeline EMI_CTL_WF=00000000  EMI_PROBE= 00FF0FFF
+LAPIS WIFI WM timeline EMI_PROBE_1=00FF1FFF
+LAPIS WIFI WM timeline elapsed_us(hex)=000003E8  PC= 00800058
+LAPIS WIFI WM timeline BUS_INFO=00A0A601  BUS_ADDR= FFFFFFF8
+LAPIS WIFI WM timeline MON=00000000  ROM= 00000000
+LAPIS WIFI WM timeline OFF_EMI_CTL_0=00100004  OFF_EMI_CTL_1= 85858585
+LAPIS WIFI WM timeline EMI_CTL_WF=00000000  EMI_PROBE= 00FF1FFF
+LAPIS WIFI WM timeline EMI_PROBE_1=00FF1FFF
+LAPIS WIFI WM timeline elapsed_us(hex)=000007D0  PC= 00800058
+LAPIS WIFI WM timeline BUS_INFO=00A0A601  BUS_ADDR= FFFFFFFC
+LAPIS WIFI WM timeline MON=00000000  ROM= 00000000
+LAPIS WIFI WM timeline OFF_EMI_CTL_0=00100004  OFF_EMI_CTL_1= 85858585
+LAPIS WIFI WM timeline EMI_CTL_WF=00000000  EMI_PROBE= 00FF1FFF
+LAPIS WIFI WM timeline EMI_PROBE_1=00FF1FFF
+LAPIS WIFI WM timeline elapsed_us(hex)=00001388  PC= 00800058
+LAPIS WIFI WM timeline BUS_INFO=00A0A601  BUS_ADDR= FFFFFFFC
+LAPIS WIFI WM timeline MON=00000000  ROM= 00000000
+LAPIS WIFI WM timeline OFF_EMI_CTL_0=00100004  OFF_EMI_CTL_1= 85858585
+LAPIS WIFI WM timeline EMI_CTL_WF=00000000  EMI_PROBE= 00FF1FFF
+LAPIS WIFI WM timeline EMI_PROBE_1=00FF1FFF
+LAPIS WIFI WM timeline elapsed_us(hex)=00002710  PC= 00800058
+LAPIS WIFI WM timeline BUS_INFO=00A0A601  BUS_ADDR= FFFFFFFC
+LAPIS WIFI WM timeline MON=00000000  ROM= 00000000
+LAPIS WIFI WM timeline OFF_EMI_CTL_0=00100000  OFF_EMI_CTL_1= 85858585
+LAPIS WIFI WM timeline EMI_CTL_WF=00000000  EMI_PROBE= 00FF1FFF
+LAPIS WIFI WM timeline EMI_PROBE_1=00FF1FFF
+LAPIS WIFI WM timeline elapsed_us(hex)=00004E20  PC= 00800058
+LAPIS WIFI WM timeline BUS_INFO=00A0A601  BUS_ADDR= FFFFFFFC
+LAPIS WIFI WM timeline MON=00000000  ROM= 00000000
+LAPIS WIFI WM timeline OFF_EMI_CTL_0=00100004  OFF_EMI_CTL_1= 85858585
+LAPIS WIFI WM timeline EMI_CTL_WF=00000000  EMI_PROBE= 00FF0FFF
+LAPIS WIFI WM timeline EMI_PROBE_1=00FF1FFF
+LAPIS WIFI WM timeline elapsed_us(hex)=0000C350  PC= 00800058
+LAPIS WIFI WM timeline BUS_INFO=00A0A601  BUS_ADDR= FFFFFFFC
+LAPIS WIFI WM timeline MON=00000000  ROM= 00000000
+LAPIS WIFI WM timeline OFF_EMI_CTL_0=00100004  OFF_EMI_CTL_1= 85858585
+LAPIS WIFI WM timeline EMI_CTL_WF=00000000  EMI_PROBE= 00FF1FFF
+LAPIS WIFI WM timeline EMI_PROBE_1=00FF1FFF
+LAPIS WIFI WM timeline elapsed_us(hex)=000186A0  PC= 00800050
+LAPIS WIFI WM timeline BUS_INFO=00A0A601  BUS_ADDR= FFFFFFFC
+LAPIS WIFI WM timeline MON=00000000  ROM= 00000000
+LAPIS WIFI WM timeline OFF_EMI_CTL_0=00100004  OFF_EMI_CTL_1= 85858585
+LAPIS WIFI WM timeline EMI_CTL_WF=00000000  EMI_PROBE= 00FF1FFF
+LAPIS WIFI WM timeline EMI_PROBE_1=00FF1FFF
+LAPIS WIFI WM timeline elapsed_us(hex)=00030D40  PC= 00800058
+LAPIS WIFI WM timeline BUS_INFO=00A0A601  BUS_ADDR= FFFFFFFC
+LAPIS WIFI WM timeline MON=00000000  ROM= 00000000
+LAPIS WIFI WM timeline OFF_EMI_CTL_0=00100004  OFF_EMI_CTL_1= 85858585
+LAPIS WIFI WM timeline EMI_CTL_WF=00000000  EMI_PROBE= 00FF0FFF
+LAPIS WIFI WM timeline EMI_PROBE_1=00FF1FFF
+LAPIS WIFI WM timeline elapsed_us(hex)=0007A120  PC= 00801CEC
+LAPIS WIFI WM timeline BUS_INFO=00A0A601  BUS_ADDR= FFFFFFFC
+LAPIS WIFI WM timeline MON=00000000  ROM= 00000000
+LAPIS WIFI WM timeline OFF_EMI_CTL_0=00100004  OFF_EMI_CTL_1= 85858585
+LAPIS WIFI WM timeline EMI_CTL_WF=00000000  EMI_PROBE= 00FF1FFF
+LAPIS WIFI WM timeline EMI_PROBE_1=00FF1FFF
+LAPIS WIFI WM timeline elapsed_us(hex)=000F4240  PC= 00801D34
+LAPIS WIFI WM timeline BUS_INFO=00A0A601  BUS_ADDR= FFFFFFFC
+LAPIS WIFI WM timeline MON=00000000  ROM= 00000000
+LAPIS WIFI WM timeline OFF_EMI_CTL_0=00100004  OFF_EMI_CTL_1= 85858585
+LAPIS WIFI WM timeline EMI_CTL_WF=00000000  EMI_PROBE= 00FF1FFF
+LAPIS WIFI WM timeline EMI_PROBE_1=00FF1FFF
+LAPIS WIFI WM first bus change elapsed_us(hex)=00000016  PC= 00801CB8
+LAPIS WIFI WM first bus change BUS_INFO=00E0A631  BUS_ADDR= FFFFFFEC
+LAPIS WIFI WM first bus change MON=00000000  ROM= 00000000
+LAPIS WIFI WM first bus change OFF_EMI_CTL_0=00100004  OFF_EMI_CTL_1= 85858585
+LAPIS WIFI WM first bus change EMI_CTL_WF=00000000  EMI_PROBE= 00FF1FFF
+LAPIS WIFI WM first bus change EMI_PROBE_1=00FF1FFF
+LAPIS WIFI WM_RESET_N readback 0000000000000001
+LAPIS WIFI WM final WM_RST=00000001  MON= 00000000
+LAPIS WIFI WM final ROM_INDEX=00000000  WM_PC= 00800058
+LAPIS WIFI WM final CONN2AP_rx_prot=00000000  tx_prot= 00000000
+LAPIS WIFI WM final PWR_STATES=FD09F6F0  RGU_ON_DBG= 3DD8777F
+LAPIS WIFI WM final CLKGEN_ON_DBG=00000002
+LAPIS WIFI WM final INFRA_OFF_CTL=00000032  INFRA_OFF_ACK= 03000001
+LAPIS WIFI WM final INFRA_OFF_ST=00000001  WFSYS_ST= 00000001
+LAPIS WIFI WM final WFSYS_ACK=03000001  SYSRAM_PDN_ST= 00000000
+LAPIS WIFI WM final SYSRAM_ISO_ST=00000000  EXT_MEM_PDN_ST= 00000000
+LAPIS WIFI WM final EXT_MEM_ISO_ST=00000000
+LAPIS WIFI WM ROM idle timed out
+LAPIS WIFI stalled AHB_APB_ADDR=0A115AFE  AHB_APB_CMD= 00000000
+LAPIS WIFI stalled AHB_APB_ID=00000000  AHB_APB_NODE= 00000000
+LAPIS WIFI stalled CONN2AP_INFO0=00A0A601  CONN2AP_INFO1= FFFFFFFC
+LAPIS WIFI stalled CONN2AP_WDATA=00000000
+LAPIS WIFI stalled WM_LP 0000000000000016
+LAPIS WIFI WM debug index=00000002  value= 00000013
+LAPIS WIFI WM debug index=00000003  value= 80000000
+LAPIS WIFI WM debug index=00000004  value= FEB30100
+LAPIS WIFI WM debug index=00000005  value= A1048800
+LAPIS WIFI WM debug index=00000006  value= 00007000
+LAPIS WIFI WM debug index=00000007  value= 01040200
+LAPIS WIFI WM debug index=00000008  value= 88904030
+LAPIS WIFI WM debug index=00000009  value= FFFFFFF8
+LAPIS WIFI WM debug index=0000000A  value= 11000A18
+LAPIS WIFI WM debug index=0000000B  value= 11111111
+LAPIS WIFI WM debug index=0000000C  value= 0011F111
+LAPIS WIFI WM debug index=0000000D  value= 01111FE0
+LAPIS WIFI WM debug index=0000000E  value= 1717C111
+LAPIS WIFI WM debug index=0000000F  value= 00017FC0
+LAPIS WIFI WM debug index=00000010  value= 01FFFFE0
+LAPIS WIFI WM debug index=00000011  value= 11117111
+LAPIS WIFI WM debug index=00000012  value= 00000002
+LAPIS WIFI WM core sel=00010001  value= 00000013
+LAPIS WIFI WM core sel=00020001  value= 80000000
+LAPIS WIFI WM core sel=00030001  value= 00B10000
+LAPIS WIFI WM core sel=00040001  value= A1048800
+LAPIS WIFI WM core sel=00050001  value= 00007000
+LAPIS WIFI WM core sel=00060001  value= 01040200
+LAPIS WIFI WM core sel=00070001  value= 88904030
+LAPIS WIFI WM core sel=00080001  value= FFFFFFF8
+LAPIS WIFI WM core sel=00090001  value= 11000A18
+LAPIS WIFI WM core sel=000A0001  value= 11111111
+LAPIS WIFI WM core sel=000B0001  value= 0011F111
+LAPIS WIFI WM core sel=000C0001  value= 01111FE0
+LAPIS WIFI WM core sel=000D0001  value= 1717C111
+LAPIS WIFI WM core sel=000E0001  value= 00017FC0
+LAPIS WIFI WM core sel=000F0001  value= 01FFFFE0
+LAPIS WIFI WM core sel=00010002  value= 11117111
+LAPIS WIFI WM core sel=00010003  value= 00000003
+LAPIS WIFI original WM timeout and debug window verified
+LAPIS WIFI WF_PERI_REMAP restored 0000000000001100
+LAPIS WIFI restoring WFSYS protection and power
+LAPIS WIFI POWER_OFF_STATES=0209F600  OFF_SLP_STA= FF000000
+LAPIS WIFI original WFSYS state verified
+LAPIS WIFI INFRA_OFF_CTL expected=00000072  actual= 00000072
+LAPIS WIFI platform restored reg=1800E120  value= 00000002
+LAPIS WIFI platform restored reg=1804B070  value= 00000000
+LAPIS WIFI platform restored reg=1804B074  value= 7FFFFFFF
+LAPIS WIFI platform restored reg=18000050  value= 00000003
+LAPIS WIFI platform restored reg=18000054  value= 00000000
+LAPIS WIFI platform restored reg=18000070  value= 00000001
+LAPIS WIFI platform restored reg=18000074  value= 00000000
+LAPIS WIFI platform restored reg=18003070  value= 0AF40A04
+LAPIS WIFI platform restored reg=18003074  value= 00A00090
+LAPIS WIFI platform restored reg=1804115C  value= 80000000
+LAPIS WIFI platform restored reg=18041008  value= 00006600
+LAPIS WIFI platform restored reg=1804100C  value= 00000000
+LAPIS WIFI platform restored reg=18053820  verified= 00000001
+LAPIS WIFI platform restored reg=18053800  value= 6A15F43F
+LAPIS WIFI platform restored reg=18053838  value= 177B9083
+LAPIS WIFI platform restored reg=1805383C  value= E8164741
+LAPIS WIFI platform restored reg=18053834  value= 3AD380A4
+LAPIS WIFI original CONNSYS platform controls verified
+LAPIS WIFI original CONNSYS clock state verified
+LAPIS WIFI preflight complete
+DUAL press Power = Android (log kept in pstore)

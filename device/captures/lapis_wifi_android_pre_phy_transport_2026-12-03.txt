@@ -1,0 +1,19 @@
+# Stock Wi-Fi initialization transport, OS4.0.11.0.XPPMIXM.
+ mtk_wland_threa-968     [007] d....    68.537156: access: (wlanSendInitSetQueryCmdImpl+0x0/0x588 [wlan_drv_gen4m_6878]) cid=0x3 len=12 op=0 reg=0x88000000 val=0x0
+ mtk_wland_threa-968     [007] d....    68.537295: access: (wlanSendInitSetQueryCmdImpl+0x0/0x588 [wlan_drv_gen4m_6878]) cid=0x3 len=12 op=0 reg=0x88000004 val=0x0
+ mtk_wland_threa-968     [005] d....   126.784041: init: (wlanSendInitSetQueryCmdImpl+0x0/0x588 [wlan_drv_gen4m_6878]) cid=0x3 len=12
+ mtk_wland_threa-968     [005] d....   126.784058: port: (kalDevPortWrite+0x0/0x4c8 [wlan_drv_gen4m_6878]) port=6 wire_bytes=76
+ mtk_wland_threa-968     [005] d....   126.784061: doorbell: (kalDevPortWrite+0x2a0/0x4c8 [wlan_drv_gen4m_6878]) reg=0x7c0243f8 cidx=1 port=6
+ mtk_wland_threa-968     [005] d....   126.784179: init: (wlanSendInitSetQueryCmdImpl+0x0/0x588 [wlan_drv_gen4m_6878]) cid=0x3 len=12
+ mtk_wland_threa-968     [005] d....   126.784184: port: (kalDevPortWrite+0x0/0x4c8 [wlan_drv_gen4m_6878]) port=6 wire_bytes=76
+ mtk_wland_threa-968     [005] d....   126.784185: doorbell: (kalDevPortWrite+0x2a0/0x4c8 [wlan_drv_gen4m_6878]) reg=0x7c0243f8 cidx=2 port=6
+ mtk_wland_threa-968     [005] d....   126.784307: init: (wlanSendInitSetQueryCmdImpl+0x0/0x588 [wlan_drv_gen4m_6878]) cid=0x9 len=328
+ mtk_wland_threa-968     [005] d....   126.784309: port: (kalDevPortWrite+0x0/0x4c8 [wlan_drv_gen4m_6878]) port=6 wire_bytes=392
+ mtk_wland_threa-968     [005] d....   126.784310: doorbell: (kalDevPortWrite+0x2a0/0x4c8 [wlan_drv_gen4m_6878]) reg=0x7c0243f8 cidx=3 port=6
+ mtk_wland_threa-968     [005] d....   126.787178: init: (wlanSendInitSetQueryCmdImpl+0x0/0x588 [wlan_drv_gen4m_6878]) cid=0x8 len=532
+ mtk_wland_threa-968     [005] d....   126.787192: port: (kalDevPortWrite+0x0/0x4c8 [wlan_drv_gen4m_6878]) port=6 wire_bytes=596
+ mtk_wland_threa-968     [005] d....   126.787195: doorbell: (kalDevPortWrite+0x2a0/0x4c8 [wlan_drv_gen4m_6878]) reg=0x7c0243f8 cidx=4 port=6
+ mtk_wland_threa-968     [007] d....   126.937244: phy: (wlanRcvPhyActionRsp+0x0/0x168 [wlan_drv_gen4m_6878]) event=0x82 status=0x0
+ mtk_wland_threa-968     [007] d....   126.937332: init: (wlanSendInitSetQueryCmdImpl+0x0/0x588 [wlan_drv_gen4m_6878]) cid=0x42 len=8
+ mtk_wland_threa-968     [007] d....   126.937341: port: (kalDevPortWrite+0x0/0x4c8 [wlan_drv_gen4m_6878]) port=6 wire_bytes=72
+ mtk_wland_threa-968     [007] d....   126.937344: doorbell: (kalDevPortWrite+0x2a0/0x4c8 [wlan_drv_gen4m_6878]) reg=0x7c0243f8 cidx=5 port=6

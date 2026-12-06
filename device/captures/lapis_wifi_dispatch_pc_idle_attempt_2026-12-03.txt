@@ -1,0 +1,7 @@
+# Matched idle WM PC checkpoint on Lapis. Original Slot A restored and verified.
+New probe marker missing from pstore
+# Independent host USB witness
+ready
+0.000s other-usb-device
+3.017s absent-or-enumerating
+30.230s other-usb-device

@@ -4068,3 +4068,26 @@ used by the earlier successful N10 capture.
 [MediaTek soc7_0 link log implementation](https://github.com/riverqh/moto-6878_mediatek_kernel_modules_connectivity_wlan_core_gen4m/blob/lineage-23.0/chips/soc7_0/soc7_0.c#L2399).
 The package is `artifacts/lapis-wifi-wm-link-mobile.tar.gz`.
 - k61 (2026-12-06, on boot_a after the user's OTA to OS4.0.11.0; dual images now built with LAPIS_STOCK=device/os4011_readback/boot.img): the big domain took LUT 0 (perf 0, 2600 MHz). The measuring thread never printed: it bound itself to cpu0, a small core hakios parks while the big ones have room, and never ran again -- the heat loop behind it with it. k62: measures cpu4 and cpu7 only.
+
+### Consys PMIC supplies and clock buffer (2026-12-06)
+
+The shim never turned on the supplies or the 26 MHz clock of the MT6631 A-die, which fits its A-die ID reading random
+values (`0x6b14f5bf`, `0x2e11f43f`) where Android reads `0x66318b01`, and WM faulting at its first RF-SPI access
+in the scan. hakios-mt6768's `redwood_connsys.c` turns on the XO_WCN clock buffer (step 2) and VCN18/VCN33 (step 3)
+before CONNSYS.
+
+[Android PMIC registers that follow Wi-Fi](captures/lapis_wifi_android_pmic_toggle_2026-12-06.txt): debugfs regmap
+dumps with Wi-Fi on, off and on again; consys's rails are mt6363_vcn13 (1.3 V), mt6363_vrfio18 (1.8 V) and
+mt6369_vcn33_1 (3.3 V); SPMI slaves 4 MT6363, 5 MT6369, 6 MT6319, 9 MT6685 (clock buffer). 15 registers are stable with
+Wi-Fi on and change with it off.
+
+[The same registers at the LK handoff](captures/lapis_wifi_pmic_handoff_2026-12-06.txt) (`LAPIS_WIFI_PMIC_READ`, read
+only through PMIF SWINF channel 2): MT6369 `0xa414` and MT6319 `0x141c` at Android's Wi-Fi-off values, MT6363's
+`0x1b44/0x1e10` (0x38) and `0x1e0e/0x1e0f` (0x24) at values of LK's own, the MT6685 clock buffer partly on (`0x1baa`
+off, `0x0f9d` other).
+
+`LAPIS_WIFI_PMIC_ENABLE` (`artifacts/.wifi-pmic-scan`, the wm-link scan flags without the link history, plus
+PMIC read/enable; SHA-256 `c57eb34d...`): before WFSYS, each of the 11 non-counter registers gets only the bits that
+differ between Android's on and off (on ^ off) set to the on value, read back and logged; then the same scan.
+Built from the PC and installed over adb on boot_a (the dual image's Android half is boot_a after the OS4.0.11.0
+update); Volume Down runs it, Power after the result returns to Android with the log in pstore.

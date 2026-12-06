@@ -1,0 +1,35 @@
+# Stock OS4.0.11.0.XPPMIXM firmware logger comparison; diagnostic excerpts only. No network identities.
+# Driver scan completion markers are from a timed stock Wi-Fi cycle; logger excerpts include two stock startup windows and are not independently time-aligned to that cycle.
+# Stock logger snapshot SHA-256 db861fcb1f3db4fd0b6a112075f7c7d40823d2bb6233137ff30901d2d7e2ee6e
+Stock startup 1:
+  0x17e49 [SCIF] scif_state_transit master 0->1
+  0x17e7e (00:TXM-S)ucWmmTxopExtension=0
+  0x17ead (01:TXM-S)ucApepLenReCalculate=1
+  0x17f22 (04:CNM-W)[wsysCfgChipCap6GCap] u2WifiDBDCAwithA=0, MinimumFrqInterval=0
+  0x1885b (13:HWCFG-S)NVRAM Ver[7.1.6]Read T:0,L:0x3,OFS:0x100,RecL:7 B
+  0x188a9 (14:HWCFG-S)NVRAM TotalSize:4608 B ctrl[1]
+  0x18908 (01:HWCFG-S)NVRAM Ver[7.1.6]Read T:1,L:0x6E,OFS:0x0,RecL:120 B
+  0x1897b (03:HWCFG-S)NVRAM Ver[7.1.6]Read T:2,L:0x9A,OFS:0x0,RecL:277 B
+  0x189ee (05:HWCFG-S)NVRAM Ver[7.1.6]Read T:16,L:0x9A,OFS:0x0,RecL:434 B
+  0x18a62 (07:HWCFG-S)NVRAM Ver[7.1.6]Read T:3,L:0xE1,OFS:0x0,RecL:662 B
+  0x18ad5 (09:HWCFG-S)NVRAM Ver[7.1.6]Read T:4,L:0xE1,OFS:0x0,RecL:890 B
+  0x18b48 (11:HWCFG-S)NVRAM Ver[7.1.6]Read T:12,L:0xE1,OFS:0x0,RecL:1118 B
+  0x18bbd (13:HWCFG-S)NVRAM Ver[7.1.6]Read T:14,L:0xE1,OFS:0x0,RecL:1346 B
+  0x18c32 (00:HWCFG-S)NVRAM Ver[7.1.6]Read T:5,L:0x125,OFS:0x0,RecL:1642 B
+  0x18ca7 (02:HWCFG-S)NVRAM Ver[7.1.6]Read T:6,L:0x125,OFS:0x0,RecL:1938 B
+  0x18d1c (04:HWCFG-S)NVRAM Ver[7.1.6]Read T:13,L:0x125,OFS:0x0,RecL:2234 B
+  0x18d92 (06:HWCFG-S)NVRAM Ver[7.1.6]Read T:15,L:0x125,OFS:0x0,RecL:2530 B
+  0x18e08 (08:HWCFG-S)NVRAM Ver[7.1.6]Read T:17,L:0x192,OFS:0x0,RecL:2935 B
+  0x18e7e (10:HWCFG-S)NVRAM Ver[7.1.6]Read T:18,L:0x192,OFS:0x0,RecL:3340 B
+  0x18ef4 (12:HWCFG-S)NVRAM Ver[7.1.6]Read T:19,L:0x192,OFS:0x0,RecL:3745 B
+  0x18f6a (14:HWCFG-S)NVRAM Ver[7.1.6]Read T:20,L:0x192,OFS:0x0,RecL:4150 B
+  0x18fe0 (01:HWCFG-S)NVRAM Ver[7.1.6]Read T:7,L:0x32,OFS:0x0,RecL:4203 B
+Stock startup 2:
+  0x26738 [SCIF] scif_state_transit master 0->1
+  0x26acc (00:TXM-S)ucWmmTxopExtension=0
+  0x26afb (01:TXM-S)ucApepLenReCalculate=1
+  0x26b70 (04:CNM-W)[wsysCfgChipCap6GCap] u2WifiDBDCAwithA=0, MinimumFrqInterval=0
+Shim last captured record: [SCIF] scif_state_transit master 0->1
+[  163.065599] driver scan completion marker
+[  163.066669] driver scan completion marker
+Stock first completion marker: 1.686 s after Wi-Fi enable; Wi-Fi reconnected; Android boot ID and stock boot_a SHA-256 unchanged.

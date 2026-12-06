@@ -1,0 +1,22 @@
+# Stock Android OS4.0.11.0.XPPMIXM, Wi-Fi RF-SPI and bus registers
+[  567.364461] read chip register (0x18003070) with mask (0xffffffff) succeed, value = 0x0fff0a04
+[  567.378249] read chip register (0x18003074) with mask (0xffffffff) succeed, value = 0x0fff0080
+[  567.387729] read chip register (0x18003078) with mask (0xffffffff) succeed, value = 0x0fff0fff
+[  567.397109] read chip register (0x1800307c) with mask (0xffffffff) succeed, value = 0x00000a08
+[  567.406582] read chip register (0x18003080) with mask (0xffffffff) succeed, value = 0x00000084
+[  567.416420] read chip register (0x18003084) with mask (0xffffffff) succeed, value = 0x00000a10
+[  567.426178] read chip register (0x18003088) with mask (0xffffffff) succeed, value = 0x0fff0a0c
+[  567.439654] read chip register (0x1800308c) with mask (0xffffffff) succeed, value = 0x00000fff
+[  567.465855] read chip register (0x18003090) with mask (0xffffffff) succeed, value = 0x00000fff
+[  567.485371] read chip register (0x18042000) with mask (0xffffffff) succeed, value = 0x00000000
+[  567.502395] read chip register (0x18042010) with mask (0xffffffff) succeed, value = 0x00001cac
+[  567.519876] read chip register (0x1804b364) with mask (0xffffffff) succeed, value = 0x00001000
+[  567.539709] read chip register (0x18053800) with mask (0xffffffff) succeed, value = 0x66318b01
+[  567.570372] read chip register (0x18053834) with mask (0xffffffff) succeed, value = 0x00000009
+[  567.600980] read chip register (0x1804b040) with mask (0xffffffff) succeed, value = 0x00bfb521
+[  567.616211] read chip register (0x1804b044) with mask (0xffffffff) succeed, value = 0xf04143dc
+[  567.631852] read chip register (0x1804b048) with mask (0xffffffff) succeed, value = 0x6e205d32
+[  567.652144] read chip register (0x184f0430) with mask (0xffffffff) succeed, value = 0x00000000
+[  567.668094] read chip register (0x184f0444) with mask (0xffffffff) succeed, value = 0x0a115afe
+[  567.680764] read chip register (0x184f044c) with mask (0xffffffff) succeed, value = 0x00000000
+[  567.691744] read chip register (0x184f0450) with mask (0xffffffff) succeed, value = 0x00000000

@@ -1,0 +1,12 @@
+# On-device A/B comparison; raw firmware export kept in private artifacts.
+LAPIS WIFI stock cfg Submitting AdapScan=0x0 DbdcMode=0x0
+LAPIS WIFI stock cfg TX=C15C0000  DIDX= 00000002
+LAPIS WIFI scan Using local address for directed scan
+LAPIS WIFI scan BSS activation TX complete
+LAPIS WIFI scan Submitting SCAN_REQ_V2
+LAPIS FWSTART delta=000051a1 captured=000051a1
+LAPIS FWSTART END
+LAPIS WIFI scan SCAN_REQ_V2 TX 00000000C4E80000
+LAPIS WIFI scan SCAN_DONE not seen
+LAPIS WIFI scan SCAN_DONE=00000000  beacons= 00000000
+LAPIS WIFI scan warm reset to Android

@@ -105,6 +105,14 @@ def main():
     if args.run and not args.stage:
         parser.error("--run needs --stage")
 
+    if args.stage:
+        with Path(args.stage).open("rb") as payload:
+            data = payload.read(0x4000000 + 1)
+        if not data.startswith(b"SWEETXNU"):
+            raise RuntimeError(f"{args.stage} is not a SWEETXNU payload")
+        if len(data) > 0x4000000:
+            raise RuntimeError(f"{args.stage} is larger than the 64 MiB download limit")
+
     print(f"Waiting for the Lapis USB test device on {args.port}", flush=True)
     device, fastboot_interface = wait_for_probe(args.port, args.wait)
 
@@ -120,40 +128,46 @@ def main():
             fcntl.ioctl(fd, usb_ioctl(2, 15, len(interface)), interface)
             fb = Fastboot(fd)
             if args.command:
+                stage = f"send {args.command!r}"
                 reply = fb.command(args.command)
                 print(f"{args.command!r} -> {reply!r}")
             if args.stage:
-                data = Path(args.stage).read_bytes()
-                if not data.startswith(b"SWEETXNU"):
-                    raise RuntimeError(f"{args.stage} is not a SWEETXNU payload")
-                if len(data) > 0x4000000:
-                    raise RuntimeError(f"{args.stage} is larger than the 64 MiB download limit")
                 # Two short commands first: this proves the loader can reuse
                 # its bulk queues before committing to the large download.
+                stage = "query product"
                 reply = fb.expect("getvar:product", b"OKAY")
                 if reply != b"OKAYlapis":
                     raise RuntimeError(f"getvar:product -> {reply!r}")
+                stage = "query maximum download size"
                 reply = fb.expect("getvar:max-download-size", b"OKAY")
                 if reply != b"OKAY0x4000000":
                     raise RuntimeError(f"getvar:max-download-size -> {reply!r}")
                 print("loader preflight: product=lapis, max-download-size=64 MiB", flush=True)
                 print(f"staging {len(data)} bytes from {args.stage}", flush=True)
-                reply = fb.expect(f"download:{len(data):x}", b"DATA")
+                stage = "negotiate download"
+                size_hex = f"{len(data):08x}"
+                reply = fb.expect(f"download:{size_hex}", b"DATA")
+                if reply != f"DATA{size_hex}".encode():
+                    raise RuntimeError(f"loader offered {reply!r} for {len(data)} bytes")
                 print(f"device ready for data: {reply.decode(errors='replace')}", flush=True)
                 for offset in range(0, len(data), 65536):
                     chunk = data[offset:offset + 65536]
+                    stage = f"send payload at byte {offset} of {len(data)}"
                     fb.write(chunk)
                     done = offset + len(chunk)
                     if done % (4 * 1024 * 1024) < 65536 or done == len(data):
                         print(f"  {done}/{len(data)} bytes", flush=True)
+                stage = "confirm download"
                 reply = fb.read()
-                if not reply.startswith(b"OKAY"):
+                if reply != b"OKAY":
                     raise RuntimeError(f"download -> {reply!r}")
                 print(f"payload staged on {args.port}", flush=True)
             if args.run:
+                stage = "request payload boot"
                 reply = fb.expect("oem run", b"OKAY")
-                print(f"oem run accepted: {reply.decode(errors='replace')}; iOS is booting", flush=True)
+                print(f"oem run accepted: {reply.decode(errors='replace')}", flush=True)
             if args.reboot:
+                stage = "request reboot"
                 reply = fb.expect("reboot", b"OKAY")
                 print(f"reboot accepted: {reply.decode(errors='replace')}", flush=True)
         except OSError as error:

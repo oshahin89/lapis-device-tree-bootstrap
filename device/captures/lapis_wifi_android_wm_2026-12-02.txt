@@ -1,0 +1,19 @@
+up
+OS4.0.11.0.XPPMIXM
+[   62.280925] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[   62.298660] read chip register (0x18060a10) with mask (0xffffffff) succeed, value = 0xfdf5f6fc
+[   62.342989] read chip register (0x18060b00) with mask (0xffffffff) succeed, value = 0x00000001
+[   62.358415] read chip register (0x18060b04) with mask (0xffffffff) succeed, value = 0x00000006
+[   62.440128] read chip register (0x18060b10) with mask (0xffffffff) succeed, value = 0x14014401
+[   62.479148] read chip register (0x184c1604) with mask (0xffffffff) succeed, value = 0x00001d1e
+[   62.523342] read chip register (0x18023608) with mask (0xffffffff) succeed, value = 0x0090141a
+[   62.542877] read chip register (0x1802360c) with mask (0xffffffff) succeed, value = 0x0000003f
+[   62.583143] read chip register (0x18023610) with mask (0xffffffff) succeed, value = 0x00901424
+[   62.614729] read chip register (0x18053800) with mask (0xffffffff) succeed, value = 0x66318b01
+[   62.631869] read chip register (0x18053834) with mask (0xffffffff) succeed, value = 0x0000000d
+[   62.684986] read chip register (0x18053838) with mask (0xffffffff) succeed, value = 0x00000000
+[   62.704342] read chip register (0x1805383c) with mask (0xffffffff) succeed, value = 0x00000001
+[   62.735066] read chip register (0x18053840) with mask (0xffffffff) succeed, value = 0x00000002
+[   81.730925] read chip register (0x1800e120) with mask (0xffffffff) succeed, value = 0x00000003
+[   81.775176] read chip register (0x1804b070) with mask (0xffffffff) succeed, value = 0x04000000
+[   81.809024] read chip register (0x1804b074) with mask (0xffffffff) succeed, value = 0x43ffffff

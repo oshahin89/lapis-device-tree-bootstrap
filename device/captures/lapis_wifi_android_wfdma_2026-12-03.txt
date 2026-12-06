@@ -1,0 +1,21 @@
+# Android OS4.0.11.0.XPPMIXM, WLAN WFDMA, wlan0 down
+[  498.707560] read chip register (0x180600f0) with mask (0xffffffff) succeed, value = 0x00000003
+[  498.718359] read chip register (0x18060010) with mask (0xffffffff) succeed, value = 0x00000004
+[  498.728715] read chip register (0x18024208) with mask (0xffffffff) succeed, value = 0x00000000
+[  498.738287] read chip register (0x180243f0) with mask (0xffffffff) succeed, value = 0x00000000
+[  498.748014] read chip register (0x180243f4) with mask (0xffffffff) succeed, value = 0x00000000
+[  498.760325] read chip register (0x180243f8) with mask (0xffffffff) succeed, value = 0x00000000
+[  498.771368] read chip register (0x180243fc) with mask (0xffffffff) succeed, value = 0x00000000
+[  498.781774] read chip register (0x1802463c) with mask (0xffffffff) succeed, value = 0x00000000
+[  498.792731] read chip register (0x18024400) with mask (0xffffffff) succeed, value = 0x00000000
+[  498.804555] read chip register (0x18024404) with mask (0xffffffff) succeed, value = 0x00000200
+[  498.819329] read chip register (0x18024408) with mask (0xffffffff) succeed, value = 0x00000000
+[  498.830098] read chip register (0x1802440c) with mask (0xffffffff) succeed, value = 0x00000000
+[  498.841245] read chip register (0x18024640) with mask (0xffffffff) succeed, value = 0x00000000
+[  498.853204] read chip register (0x18024520) with mask (0xffffffff) succeed, value = 0x00000000
+[  498.865510] read chip register (0x18024524) with mask (0xffffffff) succeed, value = 0x00000000
+[  498.881663] read chip register (0x18024528) with mask (0xffffffff) succeed, value = 0x00000000
+[  498.898392] read chip register (0x1802452c) with mask (0xffffffff) succeed, value = 0x00000000
+[  498.909860] read chip register (0x18024688) with mask (0xffffffff) succeed, value = 0x00000000
+[  498.921359] read chip register (0x180600f0) with mask (0xffffffff) succeed, value = 0x00000003
+# Ready reads with 0x3: 2

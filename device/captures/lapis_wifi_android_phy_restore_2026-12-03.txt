@@ -1,0 +1,17 @@
+# Stock Android OS4.0.11.0.XPPMIXM, radio disable/re-enable over USB ADB.
+# Verified wlan_drv_gen4m_6878.ko SHA-256 3332b5b3964c5dbadff30d112f34002678d88c634b95e559a6b63bab8418f5a2.
+# PHY calibration request metadata only. The EMI calibration contents were not read.
+ mtk_wland_threa-955     [004] d....   131.361959: ready: (wlanCheckWifiFunc+0x0/0x2f8 [wlan_drv_gen4m_6878]) check=0
+ mtk_wland_threa-955     [007] d....   136.463244: init: (wlanSendInitSetQueryCmdImpl+0x0/0x588 [wlan_drv_gen4m_6878]) cid=0x3 len=12 wait=1 event=0x2
+ mtk_wland_threa-955     [007] d....   136.463389: init: (wlanSendInitSetQueryCmdImpl+0x0/0x588 [wlan_drv_gen4m_6878]) cid=0x3 len=12 wait=1 event=0x2
+ mtk_wland_threa-955     [007] d....   136.463513: init: (wlanSendInitSetQueryCmdImpl+0x0/0x588 [wlan_drv_gen4m_6878]) cid=0x9 len=328 wait=1 event=0x1
+ mtk_wland_threa-955     [007] d....   136.463680: phy: (wlanPhyAction+0x0/0xc4 [wlan_drv_gen4m_6878])
+ mtk_wland_threa-955     [007] d....   136.463684: cal_emi: (wlanAccessCalibrationEMI+0x0/0x2b8 [wlan_drv_gen4m_6878]) backup=0
+ mtk_wland_threa-955     [007] .....   136.464357: cal_status: (wlanPhyAction+0x8c/0xc4 [wlan_drv_gen4m_6878] <- wlanAccessCalibrationEMI) status=0x0
+ mtk_wland_threa-955     [007] d....   136.464377: send: (wlanSendPhyAction+0x3c8/0x47c [wlan_drv_gen4m_6878]) cid=0x8 len=532 event=0x5 magic=0x556789aa items=4 tlv_bytes=524 tag=1 tag_bytes=4 cmd=0x2
+ mtk_wland_threa-955     [007] d....   136.464381: init: (wlanSendInitSetQueryCmdImpl+0x0/0x588 [wlan_drv_gen4m_6878]) cid=0x8 len=532 wait=1 event=0x5
+ mtk_wland_threa-955     [006] d....   136.614421: reply: (wlanRcvPhyActionRsp+0x0/0x168 [wlan_drv_gen4m_6878]) magic=0x556789aa items=1 tlv_bytes=20 tag=1 tag_bytes=16 event=0x82 status=0x0 emi=0xf0b701a4 bytes=0x2b000
+ mtk_wland_threa-955     [006] d....   136.614511: init: (wlanSendInitSetQueryCmdImpl+0x0/0x588 [wlan_drv_gen4m_6878]) cid=0x42 len=8 wait=1 event=0x1
+ mtk_wland_threa-955     [006] d....   136.655761: ready: (wlanCheckWifiFunc+0x0/0x2f8 [wlan_drv_gen4m_6878]) check=1
+     main_thread-19155   [007] d....   137.858214: done: (scnEventScanDone+0x0/0x7b4 [wlan_drv_gen4m_6878]) seq=1
+     main_thread-19155   [007] d....   141.599223: done: (scnEventScanDone+0x0/0x7b4 [wlan_drv_gen4m_6878]) seq=2

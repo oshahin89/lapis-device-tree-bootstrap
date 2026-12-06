@@ -1,0 +1,33 @@
+Lapis Termux scan with the stock MT6631 identity, 2026-12-03.
+
+LAPIS WIFI WLAN WFDMA scan with stock MT6631 identity
+LAPIS WIFI ADIE_CHIP_ID=6A51B4BD  RADIO_STATUS= 1A4180A4
+LAPIS WIFI ATF EMI firmware CRC=18685C43  expected= 18685C43
+LAPIS WIFI platform active reg=18053800  value= 66318B01
+LAPIS WIFI dispatch CID 0x03 descriptor prepared; writing doorbell
+LAPIS WIFI dispatch CID 0x03 doorbell write returned; checking TX descriptor
+LAPIS WIFI dispatch CID 0x03 TX descriptor=c4e80000
+LAPIS WIFI dispatch BSS 0 resume TX descriptor=c0840000
+LAPIS WIFI dispatch WM sample returned=00902886
+LAPIS WIFI dispatch WM sample returned=f03848b4
+LAPIS WIFI dispatch WM sample returned=f03848c0
+LAPIS WIFI dispatch WM sample returned=f03848b0
+LAPIS WIFI dispatch WM sample returned=f03848c0
+LAPIS WIFI dispatch WM sample returned=f03848b8
+LAPIS WIFI dispatch WM sample returned=f03848b6
+LAPIS WIFI dispatch WM sample returned=f03848c0
+LAPIS WIFI dispatch WM sample returned=f03848b6
+LAPIS WIFI dispatch WM sample returned=f03848ba
+LAPIS WIFI dispatch WM sample returned=f03848b4
+LAPIS WIFI dispatch WM sample returned=f03848bc
+LAPIS WIFI dispatch RX occupied at submit=0000000000010000
+LAPIS WIFI dispatch RX newly completed=0000000000000000
+LAPIS WIFI dispatch WM PC read returned=f03848b4
+LAPIS WLAN exception report
+WM PC=F03848B4
+Dump Reading header
+Dump state=00000000
+Dump ITYPE=00000000
+Dump IPC=00000000
+Dump EVA=00000000
+LAPIS WIFI dispatch RX checkpoint warm reset
