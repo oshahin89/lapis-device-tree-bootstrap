@@ -909,12 +909,32 @@ def lapis_wifi(root):
     # outcome from ASSOC_DONE's data when it is 4 bytes, and otherwise uses 0, which __errorForAssociateResult turns into
     # -3902 (its table: 1 -> 0, 9 -> -3905 timeout, 2.. -> -3906..). hakios posted the event with no data.
     edit(root, 'bsd/dev/board/apple80211.c', '\t\tpost(EVENT_ASSOC_DONE, NULL, 0);\n',
-         '\t\tif (join_result != 0) {\t/* lapis: the outcome in the event, as Darwin 27 reads it (apply.py 20) */\n'
-         '\t\t\tuint32_t outcome = join_result;\n'
+         '\t\tif (join_result != 0) {\t/* lapis: the join\'s outcome event, as Darwin 27 reads it (apply.py 20) */\n'
+         '\t\t\tstatic uint8_t outcome[540];\t/* 10 x 52-byte entries, then +520, +528, +532 result, +536 failed */\n'
+         '\t\t\tuint32_t failed = join_result != 1, result = join_result;\n'
          '\n'
-         '\t\t\tpost(EVENT_ASSOC_DONE, &outcome, sizeof(outcome));\n'
+         '\t\t\tbzero(outcome, sizeof(outcome));\n'
+         '\t\t\tmemcpy(outcome + 532, &result, sizeof(result));\n'
+         '\t\t\tmemcpy(outcome + 536, &failed, sizeof(failed));\n'
+         '\t\t\tpost(EVENT_ASSOC_DONE, outcome, sizeof(outcome));\n'
          '\t\t\tbreak;\n'
          '\t\t}\n')
+
+    # k71: still "couldn't join". When the join is wifid's asynchronous one, __eventRead hands ASSOC_DONE's data to
+    # __dispatchAsyncAssocEvent whatever its length, and that reads a 540-byte struct: 10 52-byte entries (a MAC and
+    # u32s), u32s at +520 and +528 (a 1000.. reason), the result at +532 and, at +536, nonzero for a failed join. With
+    # +536 zero it asks request 21 for the result (1: joined). A 4-byte event left +536 as wifid's 0xaa stack fill. The
+    # event is bigger than one mbuf (MLEN), so kernel events up to a cluster go in one.
+    edit(root, 'bsd/kern/kern_event.c', '\tif (total_size > MLEN) {\n\t\tos_atomic_inc(&kevtstat.kes_toobig, relaxed);\n',
+         '\tbool lapis_big = total_size > MLEN && total_size <= MCLBYTES;\t/* lapis: up to a cluster (apply.py 20) */\n'
+         '\tif (lapis_big) {\n'
+         '\t\ttotal_size = MLEN;\t/* (counted again below) */\n'
+         '\t}\n')
+    edit(root, 'bsd/kern/kern_event.c', '\tm = m_get(wait, MT_DATA);\n',
+         '\tif (lapis_big && m != NULL) {\t/* lapis: the event, in a cluster (apply.py 20) */\n'
+         '\t\tm_free(m);\n'
+         '\t\tm = m_getcl(wait, MT_DATA, 0);\n'
+         '\t}\n', before=False)
 
 
 def lapis_touch(root):
