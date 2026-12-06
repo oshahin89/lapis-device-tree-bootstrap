@@ -52,9 +52,13 @@ printf 'global\n' > "$inst/trace_clock"
 # Exact pinned module: +0x98 is its BL to wlanSendSetQueryCmd. x22
 # holds the final filter structure, w7 is the payload size (68).
 add rxf 'wlanoidSetPacketFilter+0x98 mask=+0(%x22):x32 len=%x7:u32'
+# The compiled OID path builds the final mask separately at SP+32.
+# At its call, x8 points to that same slot; w7 is again 68.
+add rxf_oid 'wlanoidSetCurrentPacketFilter+0x15c mask=+0(%x8):x32 len=%x7:u32'
 add tx 'halWpdmaWriteCmd cid=+0x24(+0x78(%x1)):u8 pkt=+0x25(+0x78(%x1)):u8 total=+0x6c(%x1):u32'
 add done 'nicEventScanDone scanseq=+12(%x1):u8'
 echo 'len == 68' > "$inst/events/$group/rxf/filter"
+echo 'len == 68' > "$inst/events/$group/rxf_oid/filter"
 echo 'pkt == 160 && ((cid == 10 && total == 132) || (cid == 17 && total == 76) || (cid == 3 && total == 1256))' > "$inst/events/$group/tx/filter"
 printf '1\n' > "$inst/events/$group/enable"
 : > "$inst/trace"
@@ -73,23 +77,25 @@ printf '0\n' > "$inst/tracing_on"
 awk '
 function val(k,   i,a){for(i=1;i<=NF;i++){split($i,a,"=");if(a[1]==k)return a[2]}return ""}
 function ts(   i,t){for(i=1;i<=NF;i++)if($i~/^[0-9]+\.[0-9]+:$/){t=$i;sub(/:$/,"",t);return t+0}return -1}
-/: (rxf|tx|done):/ {
+/: (rxf|rxf_oid|tx|done):/ {
     now=ts()
     if(now<0){bad++; next}
     if(!start) start=now
     ms=(now-start)*1000
-    if($0~/: rxf:/){
+    if($0~/: rxf(_oid)?:/){
         m=val("mask"); n=val("len")
         if(m!~/^0x[0-9a-fA-F]+$/ || n!=68){bad++; next}
-        printf "t_ms=%.1f rx_filter_mask=%s length=%d\n",ms,m,n; filters++
+        path=($0~/: rxf_oid:/ ? "oid" : "helper")
+        printf "t_ms=%.1f rx_filter_mask=%s length=%d path=%s\n",ms,m,n,path; filters++
+        if(!scans) before_filters++
     }else if($0~/: tx:/){
         c=val("cid"); n=val("total")
         if(c!~/^[0-9]+$/ || n!~/^[0-9]+$/){bad++; next}
         printf "t_ms=%.1f tx_cid=0x%02x total=%d\n",ms,c,n
-        if(c==3) scans++; if(c==10) filter_tx++
+        if(c==3) scans++; if(c==10){ filter_tx++; if(!scans) before_tx++ }
     }else{ printf "t_ms=%.1f scan_done\n",ms; done++ }
 }
-END{printf "filter_calls=%d filter_tx=%d scan_entries=%d scan_done=%d malformed=%d\n",filters,filter_tx,scans,done,bad;if(!scans || !done || bad)exit 1}' "$inst/trace"
+END{printf "filter_calls=%d filter_tx=%d scan_entries=%d scan_done=%d malformed=%d\n",filters,filter_tx,scans,done,bad;printf "pre_first_scan_filter_calls=%d pre_first_scan_filter_tx=%d\n",before_filters,before_tx;if(!scans || !done || bad)exit 1}' "$inst/trace"
 test "$(cat /proc/sys/kernel/random/boot_id)" = "$boot"
 test "$(state)" = up
 echo android_boot_unchanged=1 wlan0_up=1

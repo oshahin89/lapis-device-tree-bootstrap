@@ -50,3 +50,23 @@ unobserved startup values. Before using a filter-only shim probe,
 identify the earlier producer or capture its scalar safely at a
 verified submit point. No live network address or payload was read,
 and no image was flashed.
+
+## Second filter submitter identified
+
+The installed module has two independently verified calls sending
+CID 0x0a with 68 bytes. The first hook covered the helper path at
+`wlanoidSetPacketFilter+0x98` (final mask pointed to by x22).
+At `wlanoidSetCurrentPacketFilter+0x15c`, the optimized OID path
+sets x8 to SP+0x20, writes the adjusted mask to that slot and
+passes a 68-byte payload through the same sender. The original
+hook cannot see this second path.
+
+The trace now labels both sites separately and counts setter calls
+and HAL filter TX entries before the first scan. An ordinary connected
+scan verified both hooks could be armed and removed and completed
+in 2414.3 ms; no filter call or TX was expected or observed in that
+run. The phone did not reboot or drop Wi-Fi. This does not yet
+prove which site supplied the earlier startup values or that the
+two known sites cover all possible producers. Compare the pre-scan
+call and TX counts during a separately approved Wi-Fi cycle;
+report gaps rather than guessing the unobserved values.
