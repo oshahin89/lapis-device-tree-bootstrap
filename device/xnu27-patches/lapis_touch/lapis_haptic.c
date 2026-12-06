@@ -23,6 +23,7 @@
 #include <sys/conf.h>
 #include <sys/errno.h>
 #include <sys/uio.h>
+#include <sys/proc.h>
 
 extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
 
@@ -301,6 +302,13 @@ hp_start_fn(thread_call_param_t p0 __unused, thread_call_param_t p1 __unused)
 static int
 hp_open(__unused dev_t dev, __unused int flags, __unused int type, __unused struct proc *p)
 {
+	static unsigned opens;
+	char who[32];
+
+	if (opens++ < 10) {
+		proc_selfname(who, sizeof(who));
+		printf("LAPIS HAPTIC: opened by %s (%u plays so far)\n", who, hp_plays);
+	}
 	return 0;
 }
 
@@ -334,6 +342,20 @@ hp_devwrite(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 			int v = samples[i] < 0 ? -samples[i] : samples[i];
 			if (v > HP_THRESHOLD) {
 				loud = i + 1;
+			}
+		}
+		{	/* what comes, the first times */
+			static unsigned writes;
+			int peak = 0;
+
+			for (uint32_t i = 0; i < n; i++) {
+				int v = samples[i] < 0 ? -samples[i] : samples[i];
+				peak = v > peak ? v : peak;
+			}
+			if (writes < 40 && (loud != 0 || writes < 5)) {
+				writes++;
+				printf("LAPIS HAPTIC: write of %u samples, peak %d%s (plays %u)\n", n, peak,
+				    loud != 0 ? ": felt" : "", hp_plays);
 			}
 		}
 		if (loud != 0 && hp_ok) {
