@@ -63,3 +63,26 @@ the failing interval even if the log cursors also stay static.
 
 Stock boot_a was restored and hash-verified, Android completed
 boot, and Wi-Fi was enabled. The passive variant remains pending.
+
+## Matched passive channel-6 scan on hardware
+
+[Sanitized capture](../../captures/lapis_wifi_rx2_fw_progress_passive_2026-12-06.txt).
+Calibration and seven capability checks passed; scan and BSS resume
+retired on TX. Before dispatch and at all four checkpoints through
+1000 ms of the post-resume window, RX2 had count 8, CIDX 6 and
+DIDX 0: six index-derived credits remained offered. The DDONE mask
+remained 0x80. There were no new RX descriptors in the full window,
+no late SCAN_DONE, and no matched response to the delayed 0x8a
+despite its TX retirement.
+
+The primary producer/consumer remained 0x1b0b0/0x1b0bb; the modulo
+gap was again 0x1fff5, as in the responsive idle control. This
+comparison does not distinguish the cases through the logger and
+does not support RX2's host ring being full during the sampled
+interval as the explanation. It still permits a firmware dispatch
+or downstream controller/route issue. Look for independent stock
+command/event evidence around scan dispatch before changing the
+ring size, moving any logger cursor, or increasing the timeout.
+
+Stock boot_a was restored and hash-verified, Android completed
+boot, and Wi-Fi was enabled.
