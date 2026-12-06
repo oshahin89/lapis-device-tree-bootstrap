@@ -1,0 +1,16 @@
+--- a/tools/lapis_shim/twifi.c
++++ b/tools/lapis_shim/twifi.c
+@@ -3395 +3395 @@
+-#ifdef LAPIS_WIFI_STOCK_FIRST_SCAN_ADDR_PROBE
++#if defined(LAPIS_WIFI_STOCK_FIRST_SCAN_ADDR_PROBE) && !defined(LAPIS_WIFI_FRESH_PASSIVE_PROFILE)
+@@ -3537 +3537 @@
+-#ifdef LAPIS_WIFI_SCAN_DIRECTED_PROBE
++#if defined(LAPIS_WIFI_SCAN_DIRECTED_PROBE) && !defined(LAPIS_WIFI_FRESH_PASSIVE_PROFILE)
+@@ -3571 +3571 @@
+-#elif defined(LAPIS_WIFI_SCAN_ACTIVE_PROBE)
++#elif defined(LAPIS_WIFI_SCAN_ACTIVE_PROBE) && !defined(LAPIS_WIFI_FRESH_PASSIVE_PROFILE)
+@@ -3598 +3598,3 @@
+-#ifdef LAPIS_WIFI_STOCK_FIRST_SCAN_ADDR_PROBE
++#if defined(LAPIS_WIFI_FRESH_PASSIVE_PROFILE)
++	con_str("LAPIS WIFI scan", "Fresh PHY: passive channel 6 without active probe fields");
++#elif defined(LAPIS_WIFI_STOCK_FIRST_SCAN_ADDR_PROBE)
