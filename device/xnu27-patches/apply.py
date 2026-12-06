@@ -750,6 +750,46 @@ def lapis_wifi(root):
          '\n'
          '\t\treturn give(request, &answer, sizeof(answer));\n'
          '\t}\n')
+    # Darwin 27's ASSOCIATE is 656 bytes, not 16.5's 592, and its fields moved (k65: "authentication 0x1", "a key of 1 byte
+    # of kind 32"). Its layout to the log, not its contents: a word's value only when it is under 0x10000 and has no
+    # printable byte; the name, the passphrase and any key show as ########.
+    edit(root, 'bsd/dev/board/apple80211.c',
+         '\tif (request->req_len < offsetof(struct apple80211_assoc, rest)) {\n\t\treturn EINVAL;\n\t}\n',
+         '\t{\t/* lapis: the request\'s layout, not its contents (apply.py 20) */\n'
+         '\t\tsize_t n = MIN((size_t)request->req_len, (size_t)1024);\n'
+         '\t\tuint8_t *raw = kalloc_data(n, Z_WAITOK | Z_ZERO);\n'
+         '\n'
+         '\t\tif (raw != NULL && copyin(request->req_data, raw, n) == 0) {\n'
+         '\t\t\tfor (size_t at = 0; at < n; at += 32) {\n'
+         '\t\t\t\tchar line[200];\n'
+         '\t\t\t\tsize_t used = (size_t)snprintf(line, sizeof(line), "apple80211: join request +%03zx:", at);\n'
+         '\t\t\t\tbool zero = true;\n'
+         '\n'
+         '\t\t\t\tfor (size_t w = at; w < at + 32 && w < n; w += 4) {\n'
+         '\t\t\t\t\tuint32_t v = 0;\n'
+         '\t\t\t\t\tbool printable = false;\n'
+         '\n'
+         '\t\t\t\t\tfor (size_t k = 0; k < 4 && w + k < n; k++) {\n'
+         '\t\t\t\t\t\tv |= (uint32_t)raw[w + k] << (8 * k);\n'
+         '\t\t\t\t\t\tprintable |= raw[w + k] >= 0x20 && raw[w + k] <= 0x7e;\n'
+         '\t\t\t\t\t}\n'
+         '\t\t\t\t\tzero &= v == 0;\n'
+         '\t\t\t\t\tif (v < 0x10000 && !printable) {\n'
+         '\t\t\t\t\t\tused += (size_t)snprintf(line + used, sizeof(line) - used, " %08x", v);\n'
+         '\t\t\t\t\t} else {\n'
+         '\t\t\t\t\t\tused += (size_t)snprintf(line + used, sizeof(line) - used, " ########");\n'
+         '\t\t\t\t\t}\n'
+         '\t\t\t\t}\n'
+         '\t\t\t\tif (!zero) {\n'
+         '\t\t\t\t\thakios_say("%s\\n", line);\n'
+         '\t\t\t\t}\n'
+         '\t\t\t}\n'
+         '\t\t}\n'
+         '\t\tif (raw != NULL) {\n'
+         '\t\t\tmemset_s(raw, n, 0, n);\n'
+         '\t\t\tkfree_data(raw, n);\n'
+         '\t\t}\n'
+         '\t}\n', before=False)
 
 
 def lapis_touch(root):
