@@ -705,14 +705,27 @@ lw_rx_buffer(unsigned ring, uint32_t pa, unsigned length)
 	at += (groups & 1u) ? 16u : 0u;
 	at += (groups & 2u) ? 8u : 0u;
 	at += (groups & 4u) ? 8u : 0u;
+	/*
+	 * the signal: RCPI0 and RCPI1 (the two antennas) in group 3's second word, P-RXV (gen4m nic_connac2x_rx.h
+	 * HAL_RX_STATUS_GET_RCPI0/1); the frames come with groups 1-3 only (k64-k68: 0x7), so group 5's RCPI, read
+	 * before, never was and every network was said at -70 dBm (two bars)
+	 */
 	int rssi = -70;
-	if (groups & 16u) {
-		if (at + 64u <= length) {
-			unsigned rcpi = lw_frame[at + 24];
-			if (rcpi > 0 && rcpi <= 220u) {
-				rssi = (int)rcpi / 2 - 110;
+	if (groups & 4u) {
+		unsigned g3 = at - 8u, best = 0;
+		if (g3 + 8u <= length) {
+			for (unsigned k = 0; k < 2; k++) {
+				unsigned rcpi = lw_frame[g3 + 4u + k];
+				if (rcpi > 0 && rcpi <= 220u && rcpi > best) {
+					best = rcpi;
+				}
+			}
+			if (best) {
+				rssi = (int)best / 2 - 110;
 			}
 		}
+	}
+	if (groups & 16u) {
 		at += 64u;
 	}
 	at += ((dw2 >> 14) & 3u) * 2u;
@@ -721,8 +734,8 @@ lw_rx_buffer(unsigned ring, uint32_t pa, unsigned length)
 	if (lw_layout_logged < 6) {
 		/* the layout, to check this parse against the hardware: no frame bytes past the frame control */
 		lw_layout_logged++;
-		printf("LAPIS WIFI RX: ring %u len %u DW0 %08x DW1 %08x DW2 %08x DW3 %08x groups %#x frame at %u fc %#06x\n",
-		    ring, length, dw0, dw1, dw2, dw3, groups, at, fc);
+		printf("LAPIS WIFI RX: ring %u len %u DW0 %08x DW1 %08x DW2 %08x DW3 %08x groups %#x frame at %u fc %#06x "
+		    "RSSI %d\n", ring, length, dw0, dw1, dw2, dw3, groups, at, fc, rssi);
 	}
 	if (at >= bytes) {
 		return;
