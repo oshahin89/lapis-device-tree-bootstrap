@@ -4093,3 +4093,11 @@ Built from the PC and installed over adb on boot_a (the dual image's Android hal
 update); Volume Down runs it, Power after the result returns to Android with the log in pstore.
 
 [First PMIC-enable run](captures/lapis_wifi_pmic_scan_2026-12-06.txt): no write landed (every register read back unchanged; the data went to SWINF +0x10, Linux's WDATA_31_0 is ACC + 4), A-die ID still random (`0x2b119439`), the same WM loop at `0xf03848b4`, no SCAN_DONE; the phone returned to Android by itself after ~20 s. `wifi-pmic-scan2` writes the data at +0x04.
+
+[Second PMIC-enable run](captures/lapis_wifi_pmic_scan2_2026-12-06.txt) (write data at +0x04, as tufs.c's working
+spmi_write): still no register changed, the same loop at `0xf03848b8`, A-die ID random (`0x2e15b53d`). Those 15
+registers are not controls: the stock regulator tables (mt6363-regulator.ko and mt6369-regulator.ko, pulled from the
+vendor_boot ramdisk) give the consys rails' enables as MT6363 VCN13 `0x1d07` bit 0 (voltage `0x1b3f`), MT6363 VRFIO18
+`0x1bcd` bit 0 (voltage `0x1f2c`), MT6369 VCN33_1 `0x1c3f` bit 0 (voltage `0x1db1`) -- the same with Wi-Fi on or off on
+Android (0x01, 0x03, 0x03): Android keeps them on, so the toggle diff showed status and clock-buffer requests instead.
+`wifi-pmic-read2` (read only) logs each enable and the seven bytes after it beside Android's values at the LK handoff.

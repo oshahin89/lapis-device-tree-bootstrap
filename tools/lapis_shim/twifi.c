@@ -190,6 +190,46 @@ static void enable_consys_pmic(void)
 }
 #endif
 
+/*
+ * The consys rails' own controls, from the stock mt6363-regulator.ko / mt6369-regulator.ko tables (vendor_boot):
+ * VCN13 enable 0x1d07 bit 0 (MT6363), VRFIO18 enable 0x1bcd bit 0 (MT6363), VCN33_1 enable 0x1c3f bit 0 (MT6369), each
+ * with the seven bytes after it, beside Android's values (the same with Wi-Fi on or off: Android keeps them on).
+ */
+static void log_consys_rails(void)
+{
+	static const struct { uint32_t sid, addr, android; } regs[] = {
+		{ 4, 0x1d07, 0x01 },
+		{ 4, 0x1d08, 0x11 },
+		{ 4, 0x1d09, 0x00 },
+		{ 4, 0x1d0a, 0x03 },
+		{ 4, 0x1d0b, 0x03 },
+		{ 4, 0x1d0c, 0x00 },
+		{ 4, 0x1d0d, 0x00 },
+		{ 4, 0x1d0e, 0x06 },
+		{ 4, 0x1bcd, 0x03 },
+		{ 4, 0x1bce, 0x11 },
+		{ 4, 0x1bcf, 0x00 },
+		{ 4, 0x1bd0, 0x30 },
+		{ 4, 0x1bd1, 0x03 },
+		{ 4, 0x1bd2, 0xc0 },
+		{ 4, 0x1bd3, 0x03 },
+		{ 4, 0x1bd4, 0x80 },
+		{ 5, 0x1c3f, 0x03 },
+		{ 5, 0x1c40, 0x01 },
+		{ 5, 0x1c41, 0x00 },
+		{ 5, 0x1c42, 0x30 },
+		{ 5, 0x1c43, 0x03 },
+		{ 5, 0x1c44, 0x80 },
+		{ 5, 0x1c45, 0x01 },
+		{ 5, 0x1c46, 0x80 }
+	};
+	for (unsigned i = 0; i < sizeof(regs) / sizeof(regs[0]); i++) {
+		uint32_t v = pmic_rd(regs[i].sid, regs[i].addr);
+		con_hex2("LAPIS WIFI RAIL", "sid_reg=", (regs[i].sid << 16) | regs[i].addr, v == regs[i].android ? " ANDROID=" : " DIFFERS(lk<<8|android)=",
+		    v == regs[i].android ? v : (v << 8) | regs[i].android);
+	}
+}
+
 static void log_consys_pmic(const char *when)
 {
 	static const struct { uint32_t sid, addr, on, off; } regs[] = {
@@ -4108,6 +4148,7 @@ void shim_main(uint64_t dtb, uint64_t el_mask)
 	con_str("LAPIS WIFI", "CONNSYS state at LK handoff");
 #if defined(LAPIS_WIFI_PMIC_READ) && !defined(LAPIS_QEMU)
 	log_consys_pmic("connectivity rails and clock buffer at the LK handoff");
+	log_consys_rails();
 #endif
 #if defined(LAPIS_WIFI_PMIC_ENABLE) && !defined(LAPIS_QEMU)
 	enable_consys_pmic();
