@@ -181,6 +181,12 @@ lw_stop(int line)
 static int wlan_ccif_aperture_valid = 1;
 
 static void lw_ready(unsigned next_rx[4]) __attribute__((noreturn));
+/*
+ * A join step to the log, and the log to the flash at once (ufs.c, apply.py 20): k67 panicked within 2 s of its join,
+ * before the sweetlog writer's next flush, and none of the join reached the log.
+ */
+extern void lapis_log_flush_now(void);
+#define LW_SAY(...) do { printf(__VA_ARGS__); lapis_log_flush_now(); } while (0)
 static void lw_tx0_setup(void);		/* the data ring, set up by the bring-up with the others */
 
 /* the PMIF channel's transactions, one at a time with lapis_keys.c's (the wrappers follow the include) */
@@ -1261,7 +1267,7 @@ lw_handshake(const struct lw_ap *ap, const uint8_t pmk[32], const uint8_t *rsn, 
 	for (unsigned frames = 0; frames < 8; frames++) {
 		unsigned n = lw_wait_eapol(frames == 0 ? 3000 : 2000, in);
 		if (n == 0) {
-			printf("LAPIS WIFI: handshake: no %s from the access point\n", have_ptk ? "message 3" : "message 1");
+			LW_SAY("LAPIS WIFI: handshake: no %s from the access point\n", have_ptk ? "message 3" : "message 1");
 			break;
 		}
 		const uint8_t *e = in + 14;
@@ -1274,7 +1280,7 @@ lw_handshake(const struct lw_ap *ap, const uint8_t pmk[32], const uint8_t *rsn, 
 		unsigned info = (unsigned)e[LW_KEY_INFO] << 8 | e[LW_KEY_INFO + 1];
 		unsigned data_length = (unsigned)e[LW_KEY_DATA_LEN] << 8 | e[LW_KEY_DATA_LEN + 1];
 		if ((info & 7u) != 2u) {
-			printf("LAPIS WIFI: handshake: key descriptor version %u (only 2, HMAC-SHA1 and AES, is done)\n", info & 7u);
+			LW_SAY("LAPIS WIFI: handshake: key descriptor version %u (only 2, HMAC-SHA1 and AES, is done)\n", info & 7u);
 			error = EOPNOTSUPP;
 			break;
 		}
@@ -1309,7 +1315,7 @@ lw_handshake(const struct lw_ap *ap, const uint8_t pmk[32], const uint8_t *rsn, 
 			m[2] = (uint8_t)((length - 4u) >> 8);
 			m[3] = (uint8_t)(length - 4u);
 			error = lw_eapol_send(out, length, ptk);
-			printf("LAPIS WIFI: handshake: message 1 in, message 2 %s\n", error ? "NOT SENT" : "out");
+			LW_SAY("LAPIS WIFI: handshake: message 1 in, message 2 %s\n", error ? "NOT SENT" : "out");
 			if (error) {
 				break;
 			}
@@ -1320,19 +1326,19 @@ lw_handshake(const struct lw_ap *ap, const uint8_t pmk[32], const uint8_t *rsn, 
 		}
 		/* message 3: checked, the group key out of its key data, message 4, the keys in */
 		if (!lw_mic_ok(e, eapol_length, ptk)) {
-			printf("LAPIS WIFI: handshake: message 3's MIC is wrong: the passphrase is not the network's\n");
+			LW_SAY("LAPIS WIFI: handshake: message 3's MIC is wrong: the passphrase is not the network's\n");
 			error = EAUTH;
 			break;
 		}
 		if (memcmp(e + LW_KEY_NONCE, anonce, 32) != 0 || !(info & 0x1000u) || data_length < 24u ||
 		    data_length > sizeof(key_data) + 8u) {
-			printf("LAPIS WIFI: handshake: message 3 is not one we can use (info %#x, key data %u)\n", info,
+			LW_SAY("LAPIS WIFI: handshake: message 3 is not one we can use (info %#x, key data %u)\n", info,
 			    data_length);
 			error = EPROTO;
 			break;
 		}
 		if (!lwc_aes_unwrap(ptk + 16, e + LW_KEY_DATA, data_length, key_data)) {
-			printf("LAPIS WIFI: handshake: message 3's key data does not unwrap\n");
+			LW_SAY("LAPIS WIFI: handshake: message 3's key data does not unwrap\n");
 			error = EPROTO;
 			break;
 		}
@@ -1365,7 +1371,7 @@ lw_handshake(const struct lw_ap *ap, const uint8_t pmk[32], const uint8_t *rsn, 
 		m[2] = (uint8_t)((length - 4u) >> 8);
 		m[3] = (uint8_t)(length - 4u);
 		error = lw_eapol_send(out, length, ptk);
-		printf("LAPIS WIFI: handshake: message 3 in (group key %s, id %u), message 4 %s\n", gtk ? "found" : "MISSING",
+		LW_SAY("LAPIS WIFI: handshake: message 3 in (group key %s, id %u), message 4 %s\n", gtk ? "found" : "MISSING",
 		    gtk_id, error ? "NOT SENT" : "out");
 		if (error) {
 			break;
@@ -1375,7 +1381,7 @@ lw_handshake(const struct lw_ap *ap, const uint8_t pmk[32], const uint8_t *rsn, 
 		if (!error && gtk) {
 			error = lw_add_key(false, ap->group_cipher, gtk_id, gtk, MIN(gtk_length, 32u), e + LW_KEY_RSC);
 		}
-		printf("LAPIS WIFI: handshake: keys %s\n", error ? "NOT TAKEN" : "in");
+		LW_SAY("LAPIS WIFI: handshake: keys %s\n", error ? "NOT TAKEN" : "in");
 		break;
 	}
 	memset(ptk, 0, sizeof(ptk));
@@ -1393,6 +1399,8 @@ lw_join(const struct hakios_sta_join *what)
 	bool any_bssid = !(what->bssid[0] | what->bssid[1] | what->bssid[2] | what->bssid[3] | what->bssid[4] |
 	    what->bssid[5]);
 
+	LW_SAY("LAPIS WIFI: join: asked (a name of %u bytes, %s access point, security %d, %s)\n", what->ssid_length,
+	    any_bssid ? "any" : "a given", what->security, what->passphrase_length ? "a passphrase" : "a key");
 	if (!lw_powered) {
 		return ENETDOWN;
 	}
@@ -1416,7 +1424,7 @@ lw_join(const struct hakios_sta_join *what)
 	}
 	lck_mtx_unlock(&lw_lock);
 	if (!found) {
-		printf("LAPIS WIFI: join: the network was not heard by the last scan\n");
+		LW_SAY("LAPIS WIFI: join: the network was not heard by the last scan\n");
 		lw_last_error = ENOENT;
 		return ENOENT;
 	}
@@ -1424,6 +1432,7 @@ lw_join(const struct hakios_sta_join *what)
 	lw_bss_joined = chosen;
 	memcpy(lw_bssid, chosen.bssid, 6);
 	lw_events_logged = 0;
+	LW_SAY("LAPIS WIFI: join: the access point chosen (RSSI %d, capability %#x)\n", chosen.rssi, chosen.capability);
 	int error = lw_join_steps(what, &chosen);
 	lw_last_error = error;
 	if (error) {
@@ -1440,7 +1449,7 @@ lw_join(const struct hakios_sta_join *what)
 		(void)lw_cmd(0x12, p, sizeof(p));
 		memset(lw_bssid, 0, 6);
 		lw_phase = HAKIOS_STA_IDLE;
-		printf("LAPIS WIFI: join: FAILED (%d)\n", error);
+		LW_SAY("LAPIS WIFI: join: FAILED (%d)\n", error);
 	}
 	return error;
 }
@@ -1457,7 +1466,7 @@ lw_join_steps(const struct hakios_sta_join *what, const struct hakios_sta_bss *b
 	int error;
 
 	lw_parse_ap(b, &ap);
-	printf("LAPIS WIFI: join: channel %u (%s GHz), RSSI %d, %s%s%s, %s\n", ap.channel, ap.band == 2u ? "5" : "2.4",
+	LW_SAY("LAPIS WIFI: join: channel %u (%s GHz), RSSI %d, %s%s%s, %s\n", ap.channel, ap.band == 2u ? "5" : "2.4",
 	    b->rssi, ap.ht_cap ? "802.11n" : "legacy", ap.wmm ? ", WMM" : "", ap.rsn ? ", RSN" : "",
 	    secured ? "WPA2 with a passphrase" : "open");
 	if (ap.band == 2u && !lw_5g) {
@@ -1465,12 +1474,12 @@ lw_join_steps(const struct hakios_sta_join *what, const struct hakios_sta_bss *b
 	}
 	if (secured) {
 		if (!ap.rsn || !ap.rsn_ok) {
-			printf("LAPIS WIFI: join: the network does not offer WPA2-PSK with CCMP (RSN %s)\n", ap.rsn ? "other" :
+			LW_SAY("LAPIS WIFI: join: the network does not offer WPA2-PSK with CCMP (RSN %s)\n", ap.rsn ? "other" :
 			    "absent");
 			return EOPNOTSUPP;
 		}
 		if (ap.mfp_required) {
-			printf("LAPIS WIFI: join: the network requires protected management frames, which are not done\n");
+			LW_SAY("LAPIS WIFI: join: the network requires protected management frames, which are not done\n");
 			return EOPNOTSUPP;
 		}
 		rsn_length = lw_rsn_element(&ap, rsn);
@@ -1478,12 +1487,12 @@ lw_join_steps(const struct hakios_sta_join *what, const struct hakios_sta_bss *b
 			uint64_t start = mach_absolute_time(), ns;
 			lwc_pbkdf2_psk(what->passphrase, what->passphrase_length, what->ssid, what->ssid_length, pmk);
 			absolutetime_to_nanoseconds(mach_absolute_time() - start, &ns);
-			printf("LAPIS WIFI: join: the passphrase's key made in %llu ms\n", ns / 1000000ULL);
+			LW_SAY("LAPIS WIFI: join: the passphrase's key made in %llu ms\n", ns / 1000000ULL);
 		} else {
 			memcpy(pmk, what->pmk, 32);
 		}
 	} else if (b->capability & 0x0010u) {
-		printf("LAPIS WIFI: join: the network is protected and no passphrase was given\n");
+		LW_SAY("LAPIS WIFI: join: the network is protected and no passphrase was given\n");
 		return EINVAL;
 	}
 
@@ -1495,6 +1504,7 @@ lw_join_steps(const struct hakios_sta_join *what, const struct hakios_sta_bss *b
 	if ((error = lw_cmd(0x12, p, 116)) != 0) {
 		return error;
 	}
+	LW_SAY("LAPIS WIFI: join: RX filter and BSS (disconnected) sent\n");
 	if (++lw_ch_token == 0) {
 		lw_ch_token = 1;
 	}
@@ -1513,14 +1523,17 @@ lw_join_steps(const struct hakios_sta_join *what, const struct hakios_sta_bss *b
 	if ((error = lw_cmd(0x1c, p, 24)) != 0) {
 		return error;
 	}
+	LW_SAY("LAPIS WIFI: join: channel %u asked (token %u)\n", ap.channel, lw_ch_token);
 	if (!lw_wait_flag(&lw_ch_granted, 1500) || lw_ch_status != 0) {
-		printf("LAPIS WIFI: join: the channel %s\n", lw_ch_granted ? "was refused" : "was not granted (no event)");
+		LW_SAY("LAPIS WIFI: join: the channel %s\n", lw_ch_granted ? "was refused" : "was not granted (no event)");
 		return ETIMEDOUT;
 	}
+	LW_SAY("LAPIS WIFI: join: channel granted\n");
 	lw_sta_record(p, &ap, 0, 0, b->rssi);
 	if ((error = lw_cmd(0x13, p, 204)) != 0) {
 		return error;
 	}
+	LW_SAY("LAPIS WIFI: join: station record sent; authenticating\n");
 
 	/* open system authentication: sequence 1, and the answer's status */
 	unsigned n = 0;
@@ -1537,11 +1550,11 @@ lw_join_steps(const struct hakios_sta_join *what, const struct hakios_sta_bss *b
 		n = lw_wait_mgmt(0xb, 300, frame, sizeof(frame));
 	}
 	if (n < 30u || ((frame[0] >> 4) & 0xfu) != 0xb || lw_le16(frame + 28) != 0) {
-		printf("LAPIS WIFI: join: authentication %s (status %u)\n", n ? "REFUSED" : "NOT ANSWERED",
+		LW_SAY("LAPIS WIFI: join: authentication %s (status %u)\n", n ? "REFUSED" : "NOT ANSWERED",
 		    n >= 30u ? lw_le16(frame + 28) : 0);
 		return n ? ECONNREFUSED : ETIMEDOUT;
 	}
-	printf("LAPIS WIFI: join: authenticated\n");
+	LW_SAY("LAPIS WIFI: join: authenticated\n");
 
 	/* association: capabilities, listen interval, the name, rates, RSN, HT, WMM */
 	unsigned at = 24;
@@ -1581,6 +1594,7 @@ lw_join_steps(const struct hakios_sta_join *what, const struct hakios_sta_bss *b
 		memcpy(frame + at, wmm, sizeof(wmm));
 		at += sizeof(wmm);
 	}
+	LW_SAY("LAPIS WIFI: join: association request of %u bytes\n", at);
 	n = 0;
 	for (unsigned attempt = 0; attempt < 3 && n == 0; attempt++) {
 		lck_mtx_lock(&lw_lock);
@@ -1596,12 +1610,12 @@ lw_join_steps(const struct hakios_sta_join *what, const struct hakios_sta_bss *b
 	}
 	unsigned subtype = n ? (p[0] >> 4) & 0xfu : 0;
 	if (n < 30u || (subtype != 1 && subtype != 3) || lw_le16(p + 26) != 0) {
-		printf("LAPIS WIFI: join: association %s (status %u)\n", n ? "REFUSED" : "NOT ANSWERED",
+		LW_SAY("LAPIS WIFI: join: association %s (status %u)\n", n ? "REFUSED" : "NOT ANSWERED",
 		    n >= 30u && (subtype == 1 || subtype == 3) ? lw_le16(p + 26) : 0);
 		return n ? ECONNREFUSED : ETIMEDOUT;
 	}
 	aid = lw_le16(p + 28) & 0x3fffu;
-	printf("LAPIS WIFI: join: associated (AID %u)\n", aid);
+	LW_SAY("LAPIS WIFI: join: associated (AID %u)\n", aid);
 
 	/* the BSS connected, the record complete: as stock's after the association answer */
 	if (ap.wmm) {
@@ -1620,6 +1634,7 @@ lw_join_steps(const struct hakios_sta_join *what, const struct hakios_sta_bss *b
 	if ((error = lw_cmd(0x13, p, 204)) != 0) {
 		return error;
 	}
+	LW_SAY("LAPIS WIFI: join: BSS connected and record (state 2) sent\n");
 	if (secured) {
 		error = lw_handshake(&ap, pmk, rsn, rsn_length);
 		memset(pmk, 0, sizeof(pmk));
@@ -1644,7 +1659,7 @@ lw_join_steps(const struct hakios_sta_join *what, const struct hakios_sta_bss *b
 	lw_phase = HAKIOS_STA_JOINED;
 	lw_link_up = 1;
 	hakios_net_link_state(true);
-	printf("LAPIS WIFI: join: JOINED; frames pass (TX0 DIDX %u)\n", read_status(WFDMA_TX0 + 12));
+	LW_SAY("LAPIS WIFI: join: JOINED; frames pass (TX0 DIDX %u)\n", read_status(WFDMA_TX0 + 12));
 	return 0;
 }
 

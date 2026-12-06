@@ -818,6 +818,51 @@ def lapis_wifi(root):
          '\t\t}\n'
          '\t}\n')
 
+    # k67 panicked within 2 s of the join, before the sweetlog writer's next flush: nothing of it reached the log. The
+    # writer can be hurried now (lapis_log_flush_now(): one flush, waited for up to 1 s), and the join flushes at each step.
+    edit(root, 'bsd/dev/board/ufs.c', 'static void\nlapis_log_writer(__unused void *arg, __unused wait_result_t wr)\n',
+         '/* lapis: the writer hurried (apply.py 20): what it has written so far, and a flush asked for now */\n'
+         'static volatile uint64_t lapis_log_flushed;\n'
+         'static volatile int lapis_log_hurry, lapis_log_running;\n'
+         '\n'
+         'void lapis_log_flush_now(void);\n'
+         'void\n'
+         'lapis_log_flush_now(void)\n'
+         '{\n'
+         '\tuint64_t want = lapis_log_total;\n'
+         '\n'
+         '\tif (!lapis_log_running) {\n'
+         '\t\treturn;\n'
+         '\t}\n'
+         '\tlapis_log_hurry = 1;\n'
+         '\tfor (unsigned i = 0; i < 100 && lapis_log_flushed < want; i++) {\n'
+         '\t\tIOSleep(10);\n'
+         '\t}\n'
+         '}\n'
+         '\n')
+    edit(root, 'bsd/dev/board/ufs.c', '\t\tIOSleep(2000);\n\t}\n}\n\nstatic bool\nlapis_ufs_requested(void)\n',
+         '\t\tlapis_log_flushed = done;\t/* lapis: 2 s, or less when hurried (apply.py 20) */\n'
+         '\t\tlapis_log_running = 1;\n'
+         '\t\tif (lapis_log_running) {\n'
+         '\t\t\tfor (unsigned i = 0; i < 200 && !lapis_log_hurry; i++) {\n'
+         '\t\t\t\tIOSleep(10);\n'
+         '\t\t\t}\n'
+         '\t\t\tlapis_log_hurry = 0;\n'
+         '\t\t\tcontinue;\n'
+         '\t\t}\n')
+    edit(root, 'bsd/dev/board/apple80211.c', '\tswitch (event) {\n\tcase HAKIOS_STA_POWER:\n',
+         '\tif (event == HAKIOS_STA_JOIN_DONE || event == HAKIOS_STA_LINK) {\t/* lapis: to the log now (apply.py 20) */\n'
+         '\t\textern void lapis_log_flush_now(void);\n'
+         '\t\tlapis_log_flush_now();\n'
+         '\t}\n')
+    edit(root, 'bsd/dev/board/apple80211.c', '\terror = hakios_sta_ask_join(what);\n',
+         '\t{\t/* lapis: the join handed on, to the log now (apply.py 20) */\n'
+         '\t\textern void lapis_log_flush_now(void);\n'
+         '\t\thakios_say("apple80211: the join goes to the station (%u bytes of name, security %u)\\n", what->ssid_length,\n'
+         '\t\t    (unsigned)what->security);\n'
+         '\t\tlapis_log_flush_now();\n'
+         '\t}\n')
+
 
 def lapis_touch(root):
     import hashlib
