@@ -205,6 +205,62 @@ def main(root):
          '\t\t}\n'
          '\t}\n')
     edit(root, bl, 'static bool\ndcs_start(void)\n', LAPIS_BL_SEND)
+    # k75: brightness still does not follow the slider (k26 on): which half fails -- Darwin's writes or the panel's
+    # commands -- to the log, and a test the eye sees (boot-arg lapisbl_test=1: ~45 s after boot 4 s dim, 4 s full).
+    edit(root, bl, '\tbl_poke();\n\treturn 0;\n}\n\nSYSCTL_PROC(_hw_backlight, OID_AUTO, level',
+         '\t{\t/* lapis: who sets what (apply.py 11) */\n'
+         '\t\tstatic unsigned said;\n'
+         '\t\tchar who[32];\n'
+         '\n'
+         '\t\tif (said++ < 60) {\n'
+         '\t\t\tproc_selfname(who, sizeof(who));\n'
+         '\t\t\tprintf("backlight: %s sets %s to %u\\n", who, arg1 == &user_level ? "level" : arg1 == &automatic ? "auto" :\n'
+         '\t\t\t    arg1 == &power ? "power" : arg1 == &ambient_mlx ? "ambient" : "?", value);\n'
+         '\t\t}\n'
+         '\t}\n')
+    edit(root, bl, '\twr(dsi + LAPIS_VM_CMD_CON, LAPIS_VM_CMD_IDLE);\n\treturn done;\n',
+         '\t{\t/* lapis: what the panel said (apply.py 11) */\n'
+         '\t\tstatic unsigned sent, failed;\n'
+         '\n'
+         '\t\tif (done ? sent++ < 12 : failed++ < 12) {\n'
+         '\t\t\tprintf("backlight: lapis: raw %u (0x51 %02x %02x) %s, INTSTA %#x MODE %#x\\n", raw, (raw >> 8) & 0xff, raw & 0xff,\n'
+         '\t\t\t    done ? "taken" : "NOT taken in 100 ms", rd(dsi + LAPIS_DSI_INTSTA), rd(dsi + LAPIS_DSI_MODE));\n'
+         '\t\t}\n'
+         '\t}\n')
+    edit(root, bl, '\nvoid\nhakios_backlight_init(void)\n',
+         '\n/* lapis: boot-arg lapisbl_test=1, a test the eye sees: dim, full, back (apply.py 11) */\n'
+         '#include <kern/thread_call.h>\n'
+         'static thread_call_t lapis_bl_test_call;\n'
+         'static uint32_t lapis_bl_test_was;\n'
+         '\n'
+         'static void\n'
+         'lapis_bl_test(__unused thread_call_param_t unused, thread_call_param_t stage_in)\n'
+         '{\n'
+         '\tuintptr_t stage = (uintptr_t)stage_in;\n'
+         '\tuint64_t deadline;\n'
+         '\n'
+         '\tif (stage == 0) {\n'
+         '\t\tlapis_bl_test_was = user_level;\n'
+         '\t}\n'
+         '\tuser_level = stage == 0 ? 50 : stage == 1 ? 1000 : lapis_bl_test_was;\n'
+         '\tprintf("backlight: lapis test %lu: level %u\\n", (unsigned long)stage, user_level);\n'
+         '\tbl_poke();\n'
+         '\tif (stage < 2) {\n'
+         '\t\tclock_interval_to_deadline(4, NSEC_PER_SEC, &deadline);\n'
+         '\t\tthread_call_enter1_delayed(lapis_bl_test_call, (thread_call_param_t)(stage + 1), deadline);\n'
+         '\t}\n'
+         '}\n')
+    edit(root, bl, '\tif (kernel_thread_start(bl_thread, NULL, &thread) == KERN_SUCCESS) {\n',
+         '\t{\t/* lapis: the test the eye sees (apply.py 11) */\n'
+         '\t\tuint32_t test = 0;\n'
+         '\t\tuint64_t deadline;\n'
+         '\n'
+         '\t\tif (PE_parse_boot_argn("lapisbl_test", &test, sizeof(test)) && test != 0) {\n'
+         '\t\t\tlapis_bl_test_call = thread_call_allocate(lapis_bl_test, NULL);\n'
+         '\t\t\tclock_interval_to_deadline(45, NSEC_PER_SEC, &deadline);\n'
+         '\t\t\tthread_call_enter1_delayed(lapis_bl_test_call, (thread_call_param_t)0, deadline);\n'
+         '\t\t}\n'
+         '\t}\n')
     edit(root, bl, 'dcs_start(void)\n{\n\tuint32_t version, control;\n\n',
          '\tif (lapis_mtk) {\t/* lapis: only DSI0, which must be in video mode (apply.py 11) */\n'
          '\t\tdsi = ml_io_map(profile.dsi, 0x1000);\n'
