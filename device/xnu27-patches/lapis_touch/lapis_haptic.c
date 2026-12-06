@@ -45,6 +45,7 @@ hp_ready_fn(thread_call_param_t p0 __unused, thread_call_param_t p1 __unused)
 
 #define HP_THRESHOLD        150         /* of 32768: quieter than this is silence (k88: was 600) */
 #define HP_TAIL_MS          15          /* quiet this long after the last loud sample: stop */
+#define HP_MIN_MS           45          /* k89: the shortest play: UIKit's taps are 10-15 ms, too short to be felt in CONT mode */
 #define HP_MAX_MS           2000        /* the longest play at once; then as long a rest */
 
 static LCK_GRP_DECLARE(hp_grp, "lapis-haptic");
@@ -400,6 +401,14 @@ hp_devwrite(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 			uint64_t until, extra;
 			nanoseconds_to_absolutetime(((uint64_t)n * NSEC_PER_SEC / 48000) + HP_TAIL_MS * NSEC_PER_MSEC, &extra);
 			until = mach_absolute_time() + extra;
+			if (!hp_playing) {
+				uint64_t min_abs;
+
+				nanoseconds_to_absolutetime((uint64_t)HP_MIN_MS * NSEC_PER_MSEC, &min_abs);
+				if (until < mach_absolute_time() + min_abs) {
+					until = mach_absolute_time() + min_abs;
+				}
+			}
 			if (until > hp_until) {
 				hp_until = until;
 			}
