@@ -43,7 +43,7 @@ hp_ready_fn(thread_call_param_t p0 __unused, thread_call_param_t p1 __unused)
 	printf("LAPIS HAPTIC: AHSFirmwareReadyNotifier published for iOS's haptic server\n");
 }
 
-#define HP_THRESHOLD        600         /* of 32768: quieter than this is silence */
+#define HP_THRESHOLD        150         /* of 32768: quieter than this is silence (k88: was 600) */
 #define HP_TAIL_MS          15          /* quiet this long after the last loud sample: stop */
 #define HP_MAX_MS           2000        /* the longest play at once; then as long a rest */
 
@@ -372,18 +372,28 @@ hp_devwrite(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 				loud = i + 1;
 			}
 		}
-		{	/* what comes, the first times */
-			static unsigned writes;
+		{	/* k88: every burst of non-silent writes, when it ends: how many, how loud, when it began */
+			static unsigned bursts, burst_writes;
+			static int burst_peak;
+			static uint64_t burst_began;
 			int peak = 0;
 
 			for (uint32_t i = 0; i < n; i++) {
 				int v = samples[i] < 0 ? -samples[i] : samples[i];
 				peak = v > peak ? v : peak;
 			}
-			if (writes < 40 && (loud != 0 || writes < 5)) {
-				writes++;
-				printf("LAPIS HAPTIC: write of %u samples, peak %d%s (plays %u)\n", n, peak,
-				    loud != 0 ? ": felt" : "", hp_plays);
+			if (peak > 0) {
+				if (burst_writes++ == 0) {
+					burst_began = mach_absolute_time();
+				}
+				burst_peak = peak > burst_peak ? peak : burst_peak;
+			} else if (burst_writes != 0) {
+				if (bursts++ < 300) {
+					printf("LAPIS HAPTIC: burst at %llu: %u writes, peak %d%s (plays %u)\n", burst_began, burst_writes,
+					    burst_peak, burst_peak > HP_THRESHOLD ? "" : ": UNDER THE THRESHOLD, not felt", hp_plays);
+				}
+				burst_writes = 0;
+				burst_peak = 0;
 			}
 		}
 		if (loud != 0 && hp_ok) {

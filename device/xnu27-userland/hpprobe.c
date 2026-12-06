@@ -78,7 +78,7 @@ main(void)
 		fprintf(stderr, "hpprobe: no AudioToolbox (%s)\n", dlerror());
 		return 1;
 	}
-	for (int round = 0; round < 5; round++) {
+	for (int round = 0; round < 1; round++) {
 		for (unsigned i = 0; i < sizeof(sounds) / sizeof(sounds[0]); i++) {
 			uint64_t t0 = mach_absolute_time();
 
