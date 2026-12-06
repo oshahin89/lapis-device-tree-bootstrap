@@ -68,3 +68,39 @@ the words that differ, then runs the same scan. No writes.
 
 - `artifacts/.wifi-block-diff/wifi-block-diff.img`
 - SHA-256 `e04dadf8159f18bc47edd69bb902639f1a4ab042fd2dd42034cea4ae3d0a4dd8`
+
+## Block diff on hardware
+
+[Capture](../../captures/lapis_wifi_block_diff_2026-12-06.txt). 384 words
+compared just before SCAN_REQ_V2, 17 differed. Using the stock register
+map (MiCode `lapis-v-oss`, `connv2/platform/mt6878/include/CODA/conn_rf_spi_mst_reg.h`):
+
+| Address | Shim | Android | Meaning |
+| --- | --- | --- | --- |
+| `0x18003120` | `0x11` | `0x10` | A-die top clock still on (stock turns it off after A-die cfg) |
+| `0x18003128` | `0` | `1` | WT_SLP (unknown field) |
+| `0x18041020` | `0x6dd42d36` | `0x6dd40d33` | AFE, small field differences |
+| `0x18042050` | `0xb080` | `0xb084` | last TOP SPI address (live) |
+| `0x18042060/64` | `0xafff`/`0` | `0xa084`/`0xffffffff` | SPI_SLP_ADDR / SLP_WDAT |
+| `0x18042078` | `0x64051326` | `0x64051426` | THM_RDAT (thermal, live) |
+| `0x18042094` | `0x00080000` | `0x08000000` | SPI_STA1 |
+| `0x18042300–0x320` | all 0 | table, CTL `0x1ff` | SPI_MCU_RECORD (last 4 MCU SPI writes; debug) |
+
+The recorder is only a debug aid, but it is set by stock
+`connsys_low_power_setting_mt6878_gen` (MiCode `mt6878_pos_gen.c`), whose
+other writes the shim never did: CFG_ON PWRCTRL0/OSC/RC_CTL, bus timeouts
+and DCM, the RF-SPI clock source (CLKGEN `0x18012038`: BPLL/13) and the
+rfspi_2 SW clock mode (`0x18012034`), and a 1024-word **cmdbt** sleep/wake
+program copied to SYSRAM `0x18050000` with fetch start `0x18050200`
+(`0x18011050`). Then it puts conn_infra under hardware sleep control.
+
+## Next: low-power-setting and cmdbt diff (read-only)
+
+[Android values](../../captures/lapis_wifi_android_low_power_regs_2026-12-06.txt)
+for the 26 written registers and CLKGEN `0x18012000–0x94` (64 words).
+`LAPIS_WIFI_LPS_DIFF` (on the block-diff image) compares those 64 words
+with Android and the 1024 SYSRAM words with the stock cmdbt array just
+before SCAN_REQ_V2. No writes.
+
+- `artifacts/.wifi-lps-diff/wifi-lps-diff.img`
+- SHA-256 `59adafba1d165a010e68dd3d3ae3dfe607f7e048f1509e94ba0972ba67742801`
