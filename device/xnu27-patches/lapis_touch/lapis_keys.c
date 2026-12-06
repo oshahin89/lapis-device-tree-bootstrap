@@ -14,6 +14,7 @@
 #include <sys/systm.h>
 #include <kern/clock.h>
 #include <kern/thread.h>
+#include <kern/locks.h>
 #include <kern/sched_prim.h>
 #include <machine/machine_routines.h>
 #include <pexpert/pexpert.h>
@@ -84,11 +85,19 @@ pmif_wait(uint32_t fsm)
 	return false;
 }
 
+/*
+ * PMIF SWINF channel 2 is shared with lapis_wifi.c, which turns the consys rails on through it at boot: one
+ * transaction at a time (a read of ours between its address and data writes would send its write elsewhere).
+ */
+static LCK_GRP_DECLARE(lapis_pmif_group, "lapis-pmif");
+LCK_MTX_DECLARE(lapis_pmif_lock, &lapis_pmif_group);
+
 /* One PMIC byte (extended register long read, 16-bit address). */
 static bool
 pmic_read_sid(uint32_t sid, uint32_t addr, uint8_t *out)
 {
 	bool ok = false;
+	lck_mtx_lock(&lapis_pmif_lock);
 	if (!pmif_wait(0)) {
 		keys.pmic_errors++;
 		goto done;
@@ -103,6 +112,7 @@ pmic_read_sid(uint32_t sid, uint32_t addr, uint8_t *out)
 	keys_wr(keys.pmif, KEYS_SW + SW_VLDCLR, 1);
 	ok = true;
 done:
+	lck_mtx_unlock(&lapis_pmif_lock);
 	return ok;
 }
 

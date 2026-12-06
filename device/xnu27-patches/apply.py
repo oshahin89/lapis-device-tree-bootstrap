@@ -175,6 +175,12 @@ def main(root):
     # already in this repository), as a header. Started from touch_controller_init with boot-arg lapisnt=1.
     lapis_touch(root)
 
+    # 20: the Wi-Fi (lapis_touch/lapis_wifi.c, boot-arg lapiswifi=1): the shim's bring-up that first completed a scan,
+    # made a kernel file by tools/lapis_wifi_port.py (lapis_touch/lapis_wifi_bringup.c), then scans for Settings
+    # through hakios's station side and en0 as a radio. The device's own data (NVRAM, PHY and power tables captured
+    # from its Android) stays out of git, in device/xnu27-patches/lapis_wifi_private; without it the driver says so.
+    lapis_wifi(root)
+
     # 11: the panel's brightness on lapis (boot-arg lapisbl=1): hakios's backlight (the slider, automatic brightness,
     # the display's power) with its "dcs" backend sent through the MediaTek DSI0 instead of a Qualcomm controller --
     # DCS long write 0x51 <hi> <lo> (14 bits) by VM_CMD in the video stream's front porch, as tools/lapis_shim/tbl.c
@@ -700,6 +706,40 @@ lapis_mtk_send(uint32_t raw)
 '''
 
 NVT_FW_SHA256 = 'df22cff3490d1aa50a5cde5b2476fdf75daae90f768dca867db620b3eee965d0'
+
+
+LAPIS_WIFI_PRIVATE = ('wifi_phy_probe_data.h', 'wifi_nvram_probe_data.h', 'wifi_rf_policy_probe_data.h',
+                      'wifi_stock_rrm.h', 'wifi_stock_scan_features.h')
+LAPIS_WIFI_SHARED = ('wifi_android_lps.h', 'wifi_android_blocks.h')
+
+
+def lapis_wifi(root):
+    import shutil
+    here = os.path.dirname(os.path.abspath(__file__))
+    repo = os.path.dirname(os.path.dirname(here))
+    board = os.path.join(root, 'bsd/dev/board')
+    for name in ('lapis_wifi.c', 'lapis_wifi_bringup.c'):
+        shutil.copyfile(os.path.join(here, 'lapis_touch', name), os.path.join(board, name))
+    for name in LAPIS_WIFI_SHARED:
+        shutil.copyfile(os.path.join(repo, 'device/experiments/wifi-adie-sleep-top-2026-12-06', name),
+                        os.path.join(board, name))
+    private = os.path.join(here, 'lapis_wifi_private')
+    have = all(os.path.isfile(os.path.join(private, n)) for n in LAPIS_WIFI_PRIVATE)
+    if have:
+        for name in LAPIS_WIFI_PRIVATE:
+            shutil.copyfile(os.path.join(private, name), os.path.join(board, name))
+    with open(os.path.join(board, 'lapis_wifi_data.h'), 'w') as out:
+        out.write('/* lapis: written by device/xnu27-patches/apply.py 20 */\n')
+        out.write(f'#define LAPIS_WIFI_HAVE_DATA {1 if have else 0}\n')
+    print(f'apply.py: bsd/dev/board: the Wi-Fi driver copied, {"with" if have else "WITHOUT"} the device\'s data')
+    edit(root, 'bsd/conf/files', 'bsd/dev/board/goodix.c\tstandard\n',
+         '# lapis: the Wi-Fi (apply.py 20)\n'
+         'bsd/dev/board/lapis_wifi.c\tstandard\n', before=False)
+    edit(root, 'bsd/dev/board/drivers.c', '\thakios_net_init();             /* en0, if something carries its frames */\n',
+         '\t{\t/* lapis: the Wi-Fi, boot-arg lapiswifi=1 (apply.py 20) */\n'
+         '\t\textern void hakios_lapis_wifi_init(void);\n'
+         '\t\thakios_lapis_wifi_init();\n'
+         '\t}\n', before=False)
 
 
 def lapis_touch(root):
