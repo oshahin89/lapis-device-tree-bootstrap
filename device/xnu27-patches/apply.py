@@ -1031,6 +1031,18 @@ def lapis_touch(root):
          '\t\t}\n'
          '\t}\n')
 
+    # k72: Safari's pages never drew: com.apple.WebKit.GPU aborts in CA::CG::IOSurfaceDrawable::copy_cgimage on
+    # "IOSurfaceGetAllocSize (_surface) >= data_size" (cg-iosurface-drawable.cpp:180), data_size = (h - 1) * the
+    # surface's bytesPerRow + CoreAnimation's bytes a pixel for its format * w. Its table has 5 for RGB10A8 ('b3a8',
+    # a colour plane and an alpha plane, what WebKit draws in for a wide-gamut screen) and 8 for the half-float
+    # ones; the surfaces here are one plane of BGRA ('b3a8' made so above) and exactly rows x height. Two rows to
+    # spare after the pixels: room for every format CoreAnimation counts up to three times what was made.
+    edit(root, 'iokit/Kernel/MiniIOSurface.cpp', '\tif (wrapped == NULL) {\n\t\talloc = alignUp(alloc, (uint32_t) PAGE_SIZE);\n',
+         '\tif (wrapped == NULL && (uint64_t) alloc < needed + 2 * (uint64_t) bpr &&\n'
+         '\t    needed + 2 * (uint64_t) bpr <= MINISURF_MAX_ALLOC) {\t/* lapis: rows to spare, for CoreAnimation (apply.py 20) */\n'
+         '\t\talloc = (uint32_t) (needed + 2 * (uint64_t) bpr);\n'
+         '\t}\n')
+
     # 17: the display draws an XR10 layer: with metal=1 the window server's surfaces are BGRA10_XR ('&w4a', 8 bytes
     # a pixel) and show() draws 4-byte layers alone -- g4c..g4e: every frame drawn by the GPU, a black panel
     fb = 'iokit/Kernel/MiniIOMobileFramebuffer.cpp'
