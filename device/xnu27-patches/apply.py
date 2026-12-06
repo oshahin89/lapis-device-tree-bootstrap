@@ -241,6 +241,7 @@ def main(root):
          '\n'
          '\tif (stage == 0) {\n'
          '\t\tlapis_bl_test_was = user_level;\n'
+         '\t\tautomatic = 0;\t/* (automatic ignores the level) */\n'
          '\t}\n'
          '\tuser_level = stage == 0 ? 50 : stage == 1 ? 1000 : lapis_bl_test_was;\n'
          '\tprintf("backlight: lapis test %lu: level %u\\n", (unsigned long)stage, user_level);\n'
@@ -250,6 +251,71 @@ def main(root):
          '\t\tthread_call_enter1_delayed(lapis_bl_test_call, (thread_call_param_t)(stage + 1), deadline);\n'
          '\t}\n'
          '}\n')
+    # k76: the panel takes every 0x51 (the test went unseen: backboardd had switched to automatic, which ignores the
+    # level), and Darwin 27 never writes hw.backlight.level: its slider (BKSDisplayBrightnessSet -> CoreBrightness ->
+    # CA::WindowServer::IOMFBDisplay::swap_brightness) ends in IOMobileFramebuffer's kern_SwapSetBrightness, which
+    # keeps a double at the framebuffer object's 0x376 and a flag at 0x36c -- in the swap request (selector 5, 0x6e0
+    # bytes from object + 0x18) at 0x35e and 0x354. MiniIOMobileFramebuffer hands that number here: a level of its own,
+    # by hand (0..1 as the slider's fraction; above 1, nits, 500 = full until the log says what Darwin sends).
+    edit(root, bl, '/* ---- sysctl hw.backlight ------------------------------------------------------------------------ */\n',
+         '/* lapis: the brightness Darwin 27 puts in its swaps, a double\'s bits (MiniIOMobileFramebuffer, apply.py 11) */\n'
+         'void hakios_backlight_lapis_swap(uint64_t bits);\n'
+         '\n'
+         'static uint64_t\n'
+         'lapis_double_milli(uint64_t bits)\n'
+         '{\n'
+         '\tint exponent = (int)((bits >> 52) & 0x7ff) - 1075;\n'
+         '\tuint64_t mantissa = (bits & ((1ULL << 52) - 1)) | (1ULL << 52);\n'
+         '\n'
+         '\tif ((bits >> 63) != 0 || ((bits >> 52) & 0x7ff) == 0 || ((bits >> 52) & 0x7ff) == 0x7ff) {\n'
+         '\t\treturn 0;\t/* (negative, zero or tiny, not a number) */\n'
+         '\t}\n'
+         '\tif (exponent >= 0) {\n'
+         '\t\treturn UINT32_MAX;\t/* (2^52 and more) */\n'
+         '\t}\n'
+         '\treturn -exponent >= 64 ? 0 : (mantissa * 1000) >> -exponent;\n'
+         '}\n'
+         '\n'
+         'void\n'
+         'hakios_backlight_lapis_swap(uint64_t bits)\n'
+         '{\n'
+         '\tstatic uint64_t last = ~0ULL;\n'
+         '\tstatic unsigned said;\n'
+         '\tuint64_t milli;\n'
+         '\tuint32_t level;\n'
+         '\n'
+         '\tif (bits == last || profile.backend == BL_NONE) {\n'
+         '\t\treturn;\n'
+         '\t}\n'
+         '\tlast = bits;\n'
+         '\tmilli = lapis_double_milli(bits);\n'
+         '\tlevel = milli <= 1000 ? (uint32_t)milli : milli >= 500000 ? 1000 : (uint32_t)(milli / 500);\n'
+         '\tif (said++ < 60) {\n'
+         '\t\tprintf("backlight: lapis: Darwin\'s swap brightness %llu.%03llu (%#llx): level %u\\n", milli / 1000, milli % 1000,\n'
+         '\t\t    bits, level);\n'
+         '\t}\n'
+         '\tautomatic = 0;\t/* (no light sensor here: the slider is the light) */\n'
+         '\tuser_level = level;\n'
+         '\tbl_poke();\n'
+         '}\n'
+         '\n')
+    fbk = 'iokit/Kernel/MiniIOMobileFramebuffer.cpp'
+    edit(root, fbk, '#define SWAP26_SHIFT            0x48                    /* ... with these fields that much further on */\n',
+         '#define LAPIS_SWAP27_SIZE       0x6e0\t/* lapis: Darwin 27\'s request, with the brightness in it (apply.py 11) */\n'
+         '#define LAPIS_SWAP27_BRIGHT_SET 0x354\n'
+         '#define LAPIS_SWAP27_BRIGHTNESS 0x35e\t/* a double, unaligned */\n'
+         'extern "C" void hakios_backlight_lapis_swap(uint64_t bits);\n', before=False)
+    edit(root, fbk, '\t\tif (args->structureInputSize >= SWAP26_SIZE) {\n',
+         '\t\tif (args->structureInputSize >= LAPIS_SWAP27_SIZE) {\t/* lapis: the slider\'s brightness (apply.py 11) */\n'
+         '\t\t\tconst uint8_t * in27 = (const uint8_t *) args->structureInput;\n'
+         '\n'
+         '\t\t\tif (in27[LAPIS_SWAP27_BRIGHT_SET] != 0) {\n'
+         '\t\t\t\tuint64_t bits;\n'
+         '\n'
+         '\t\t\t\tmemcpy(&bits, in27 + LAPIS_SWAP27_BRIGHTNESS, sizeof(bits));\n'
+         '\t\t\t\thakios_backlight_lapis_swap(bits);\n'
+         '\t\t\t}\n'
+         '\t\t}\n')
     edit(root, bl, '\tif (kernel_thread_start(bl_thread, NULL, &thread) == KERN_SUCCESS) {\n',
          '\t{\t/* lapis: the test the eye sees (apply.py 11) */\n'
          '\t\tuint32_t test = 0;\n'
