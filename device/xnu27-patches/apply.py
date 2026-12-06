@@ -1132,6 +1132,35 @@ def lapis_touch(root):
          '\t\tlapis_ca_fix();\n'
          '\t}\n', before=False)
 
+    # k74: no more crashes, but Safari's pages stay blank: WebContent's JavaScript JIT writes arm64e code, and its PAC
+    # branches and returns (BLRAA, RETAA...) are not instructions on this phone's cores (ARMv8.2): every one traps to
+    # a64emu -- over a million in one page load. No JIT for WebKit's processes, as for a process without the
+    # dynamic-codesigning entitlement: JavaScriptCore's ExecutableAllocator finds no pool and runs JavaScript in its
+    # interpreter (the shared cache's own code). Boot-arg lapisjit=1 gives the JIT back.
+    edit(root, 'bsd/kern/kern_mman.c', '\t/* Entitlement check against code signing monitor */\n\tif ((flags & MAP_JIT) && (vm_map_csm_allow_jit(user_map) != KERN_SUCCESS)) {\n',
+         '\tif (flags & MAP_JIT) {\t/* lapis: no JIT for WebKit, whose arm64e code traps here (apply.py 20) */\n'
+         '\t\tstatic int jit = -1;\n'
+         '\t\tstatic unsigned said;\n'
+         '\n'
+         '\t\tif (jit < 0 && !PE_parse_boot_argn("lapisjit", &jit, sizeof(jit))) {\n'
+         '\t\t\tjit = 0;\n'
+         '\t\t}\n'
+         '\t\tif (jit == 0 && strncmp(proc_best_name(p), "com.apple.WebKit", 16) == 0) {\n'
+         '\t\t\tif (said++ < 4) {\n'
+         '\t\t\t\tprintf("lapis: %s[%d] asks for JIT memory: refused, JavaScript runs in the interpreter\\n",\n'
+         '\t\t\t\t    proc_best_name(p), proc_pid(p));\n'
+         '\t\t\t}\n'
+         '\t\t\treturn EPERM;\n'
+         '\t\t}\n'
+         '\t}\n')
+    # The exits by a signal and the aborts with a reason went to the loader's log only: to the console too (sweetlog).
+    edit(root, 'bsd/kern/kern_exit.c', '\t\tloader_log_line(line);\n\t}\n\n\tKERNEL_DEBUG_CONSTANT(BSDDBG_CODE(DBG_BSD_PROC, BSD_PROC_EXITREASON_CREATE)',
+         '\t\tprintf("%s", line);\t/* lapis: the abort\'s reason in sweetlog too (apply.py 20) */\n')
+    edit(root, 'bsd/kern/kern_mman.c', '#include <os/overflow.h>\n',
+         '#include <pexpert/pexpert.h>\t/* lapis: PE_parse_boot_argn, for lapisjit (apply.py 20) */\n')
+    edit(root, 'bsd/kern/kern_exit.c', '\t\tloader_log_line(line);\n\t}\n\n#if DEVELOPMENT || DEBUG\n',
+         '\t\tprintf("%s", line);\t/* lapis: in sweetlog too (apply.py 20) */\n')
+
     # 17: the display draws an XR10 layer: with metal=1 the window server's surfaces are BGRA10_XR ('&w4a', 8 bytes
     # a pixel) and show() draws 4-byte layers alone -- g4c..g4e: every frame drawn by the GPU, a black panel
     fb = 'iokit/Kernel/MiniIOMobileFramebuffer.cpp'
