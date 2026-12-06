@@ -3540,3 +3540,531 @@ does not show where the earlier full scan failed. The next
 isolated comparison can submit exactly once and request the
 same reset immediately, without any Wi-Fi status or RX reads
 after the doorbell. Do not resume the full wait yet.
+
+### USB-witnessed scan dispatch reset checkpoint
+
+The follow-up uses the same witnessed scan setup and pre-submit
+diagnostics. It records a pstore-only marker after preparing the
+CID `0x03` descriptor, writes the TX15 doorbell once, and records
+a second pstore-only marker once the write and its barrier return.
+It then requests a warm reset without reading Wi-Fi status or RX.
+The markers distinguish reaching the doorbell from returning from
+the write. They cannot show firmware processing or a scan result.
+
+A host mock verified the descriptor, single write and reset ordering.
+The build with the checkpoint disabled matched the previous witnessed
+scan image byte-for-byte. The dispatch image was pack-verified with
+the existing Android fallback.
+
+- `artifacts/.xnu27-wifi-dispatch-reset.igh0Zc/wifi-dispatch-reset.img`
+- SHA-256 `9cb22b8e4a99c3dac7a49732d366ef810f853a5826cf1823b4cd3800b47d3fc7`
+
+[Dispatch checkpoint on hardware](captures/lapis_wifi_dispatch_reset_2026-12-03.txt).
+The host observed the USB entry witness for about 11.6 seconds.
+Pstore recorded the setup checkpoints, both CID `0x03` markers
+and the requested warm reset. Therefore the doorbell write and
+its barrier returned before Android recovered. This run includes
+neither TX descriptor polling nor RX polling. Stock `boot_a` was
+restored and hash-verified.
+
+### USB-witnessed scan TX descriptor checkpoint
+
+The next matched image retains the dispatch checkpoint and polls
+only the CID `0x03` TX descriptor in host DMA memory for up to 100 ms.
+It logs the descriptor word and warm-resets before RX or Wi-Fi MMIO
+status reads. A completed descriptor records DMA consumption and
+does not establish firmware acceptance or scan completion. The
+dispatch-only raw image remained byte-for-byte identical with this
+option disabled.
+
+- `artifacts/.xnu27-wifi-dispatch-tx.wKiYKL/wifi-dispatch-tx.img`
+- SHA-256 `53cde9e275ec1cf3f4f27573e93faf855b3c011a17493638a4c30455399da715`
+
+[TX descriptor checkpoint on hardware](captures/lapis_wifi_dispatch_tx_2026-12-03.txt).
+The host observed the USB entry marker for about 11.6 seconds.
+The matching pstore captured the returned doorbell write and
+descriptor `0xc4e80000` (DDONE set, 1256 bytes). This proves DMA
+completion for CID `0x03` in the same witnessed build that reached
+the pre-scan boundary. The phone warm-reset and stock `boot_a`
+was restored and hash-verified. The checkpoint did not sample
+RX or observe scan completion.
+
+Resume with a short, bounded RX descriptor-only window after TX
+completion, preserving the known automatic reset. Keep Wi-Fi MMIO
+and the original ten-second instrumentation outside that comparison.
+
+### USB-witnessed three-second RX descriptor checkpoint
+
+[Capture](captures/lapis_wifi_dispatch_rx_2026-12-03.txt).
+CID `0x03` again completed DMA (`0xc4e80000`). No RX descriptors
+were occupied at submission. In three seconds, RX2 slot 0 was
+the only new completion. The 40-byte frame had event ID `0x07`
+(SleepyNotify). No `SCAN_DONE` was observed. The monitor left RX
+descriptors and Wi-Fi MMIO untouched. Android recovered and stock
+`boot_a` was restored and hash-verified.
+
+This checkpoint bypassed the normal post-scan BSS 0 resume path.
+A matching follow-up adds the stock zeroed 68-byte CID `0x58`
+resume using the common TX helper at about 29 ms, and checks
+its DDONE in DMA memory. It then repeats the RX window without
+recycling descriptors or reading Wi-Fi MMIO.
+
+[BSS resume and RX checkpoint on hardware](captures/lapis_wifi_dispatch_resume_2026-12-03.txt).
+The USB witness and all seven setup checkpoints matched. Scan
+DMA completed (`0xc4e80000`), and the BSS 0 resume descriptor also
+completed (`0xc0840000`). RX2 slot 0 was already occupied at scan
+submission. No new RX descriptor completed in the following
+three-second window. In the earlier scan without resume, the
+same slot completed after the submission snapshot with
+SleepyNotify. The timing difference prevents attributing that
+notification to scan or resume. Neither run produced SCAN_DONE.
+Both warm-reset, restored stock `boot_a` and verified its hash.
+The RX-only build matched byte-for-byte with the new option off.
+
+Observe WM liveness next on the now-recoverable scan-plus-resume
+path. Start with a single verified PC register sample bracketed
+by pstore markers, then compare against an otherwise matched
+window without CID `0x03`. Keep the ten-second diagnostic path
+out of this comparison.
+
+- `artifacts/.xnu27-wifi-dispatch-resume.RuWBxS/wifi-dispatch-resume.img`
+- SHA-256 `b7437af1aba8d3745b0b70866aaa2eb40c2d668d6fb87a93f142df7baf9db180`
+
+### USB-witnessed WM PC read checkpoint
+
+The next variant keeps the scan, BSS 0 resume and three-second
+RX descriptor window. After that window it writes a pstore marker,
+reads `WFSYS_PC_LOG` once, records the returned value, and warm-resets.
+The previous resume image built byte-for-byte with this option off.
+A single returned PC value tests register accessibility, while
+liveness requires a comparison over time or against the idle path.
+
+- `artifacts/.xnu27-wifi-dispatch-pc.zDRBXl/wifi-dispatch-pc.img`
+- SHA-256 `8368d7dfb0bdd0556141422b9569d5807886ac975bd30780eed596894f681a92`
+
+[WM PC checkpoint on hardware](captures/lapis_wifi_dispatch_pc_2026-12-03.txt).
+The pre-submit PC was `0xf038cf5c`. The single read after scan
+TX, BSS 0 resume and the RX window returned `0xf03848b6` without
+blocking. RX2 showed one SleepyNotify with state 1, and no scan
+completion. The changed PC establishes a transition across the
+window; it does not show whether the PC continued changing.
+The phone warm-reset and stock `boot_a` was restored and verified.
+
+[Matched idle WM PC checkpoint](captures/lapis_wifi_dispatch_pc_idle_2026-12-03.txt).
+The first launch showed neither the USB witness nor a matching
+pstore banner, so it was excluded. The retry verified entry,
+omitted CID `0x03`, and sent the same BSS 0 resume on the next
+physical slot with the same wire sequence as the scan build.
+It recorded PC `0x00901424` before the window and on the single
+read after it. Six new RX2 frames appeared: two SleepyNotify
+events and four `0x27` firmware debug events.
+
+The scan run returned a different PC and one new RX event. It
+did not produce the idle run's debug events or SCAN_DONE. Since
+the starting PCs also differed, use repeated bounded PC samples
+or correlated firmware log metadata before assigning a stall
+location. Both verified runs warm-reset and stock `boot_a` was
+restored and hash-checked.
+
+### Matched three-second WM PC sampling
+
+Both images run the same USB witness, WLAN setup and scheduled
+BSS 0 resume. The scan build submits CID `0x03`. The idle control
+skips it and retains the resume command's wire sequence number.
+During the existing three-second RX descriptor window, each
+variant takes up to 12 WM PC reads at nominal 250 ms intervals
+with pstore markers around each read. A final read still follows
+the RX report. The host does not recycle RX descriptors.
+The single-read scan image rebuilt byte-for-byte with sampling off.
+
+- Scan SHA-256 `f16a48e7a8fb58751aa50de9d3b0aa7bc9f7211dfaa31e3c2286db2f9d537147`
+- Idle SHA-256 `54f319ee77e53544789c55fd6b71701db95c9a207035da427dd0147b9a0c5edc`
+
+[Repeated PC samples with scan](captures/lapis_wifi_dispatch_pc_series_scan_2026-12-03.txt)
+and [matched idle samples](captures/lapis_wifi_dispatch_pc_series_idle_2026-12-03.txt).
+All 12 reads and the final sample returned in both USB-witnessed
+runs. The scan run returned `0x00902886` first. From 250 ms
+through the three-second exit, its PC values stayed within
+`0xf03848b0–0xf03848c0` and varied within that range. No RX
+descriptor completed after the submission snapshot. The idle
+run returned `0xf038b41e` first, then `0x00901424` at every
+remaining sample. Six new RX2 frames arrived in idle, including
+four firmware debug events. Scan and resume TX completed,
+both runs warm-reset, and stock `boot_a` was restored and verified.
+
+The scan-specific PC range corresponds to offsets
+`0x48b0–0x48c0` relative to the known WM EMI image base
+`0xf0380000`. The on-disk Wi-Fi image matched the known CRC32
+`0x18685c43`. The observations localize the sampled behavior
+but do not identify the dependency that keeps WM in that range.
+[Stock Android PC samples around a successful scan](captures/lapis_wifi_android_scan_pc_series_2026-12-03.txt).
+Stock completed a 26-channel CID `0x03` scan in 2599 ms. The
+read-only CONNSYS diagnostics sampled the same PC register
+100 times around the request. None of the 28 samples during the
+scan hit the shim's `0xf03848b0–0xf03848c0` range. The scan
+samples included nine values, most often `0x00901424` (20 reads).
+Transient visits to the shim range between stock reads remain
+possible. The contrast is with the sustained sampled concentration
+seen on the shim. No reboot or Wi-Fi toggle was used for the stock
+comparison. The temporary tracing instance and probes were removed.
+
+### Offline analysis of the WM loop after scan submission
+
+GNU NDS32 disassembly of the Lapis WLAN firmware identifies the loop
+seen in the shim scan run. The analyzed bytes start at file offset
+`0x200` in `artifacts/.xnu27-wifi-firmware/wifi-a-prefix.bin`,
+span `0x1741f8` bytes, and have CRC32 `0x18685c43`, matching the
+device-side load check. The WM load address is `0xf0380000`.
+The disassembler was built from [GNU Binutils](https://ftp.gnu.org/gnu/binutils/).
+Prior [MediaTek WLAN firmware research](https://github.com/hauke/mtk-fw-re)
+documents the NDS32 instruction set and mixed endianness.
+
+```text
+f03848a4  push25
+f03848a6  sethi r1, 0xf068f
+f03848aa  swi   r0, [r1 + 0xc1c]
+f03848ae  movi  r0, 0
+f03848b0  sethi r1, 0xf068f
+f03848b4  sbi   r0, [r1 + 0xca8]
+f03848b8  sethi r1, 0xf068f
+f03848bc  sbi   r0, [r1 + 0xca9]
+f03848c0  j8    0xf03848b0
+```
+
+The back edge is unconditional and covers the full range sampled
+from 250 ms through the three-second shim scan window. WM keeps
+zeroing two fixed bytes. At entry the routine saves its first
+argument at WM `0xf068fc1c`. Its meaning and the immediate caller
+remain unknown. The image contains a little-endian pointer to
+`0xf03848a4` at image offset `0x3d76c` among other code pointers.
+This gives a table reference for further analysis.
+
+The next hardware comparison can read the saved word before CID
+`0x03` and after the PC enters the loop, with the same reads in
+the idle control. Applying the known CONNSYS EMI offset convention
+gives candidate AP address `0x8648fc1c`. Validate its alias against
+the board's EMI reservation and observed mapping before relying on
+the value. Treat any new value as the entry argument until it can
+be correlated with the caller or a decoded firmware report. No new
+hardware test was run during this analysis.
+
+A November 2026 bring-up report for another MT6878 phone also
+reached NIC capability and reported a firmware domain-command
+assertion with that project's command layouts. The report gives
+another example of firmware reaching command processing on this
+SoC. The Lapis loop has no confirmed link to that assertion.
+[Lava Agni 3 MT6878 bring-up report](https://lore-kernel.gnuweeb.org/phone-devel/20261125200438.1586907-1-venkat.yadlapati@yahoo.com/).
+
+### Phone-only WM entry-word probe
+
+The matched variants read the candidate AP word at `0x8648fc1c`
+at the CID `0x03` submission boundary and after the three-second RX
+window and final PC sample. Both reads use the existing WFDMA path,
+which first validates the CONNSYS EMI reservation and the MMU and
+cache state. Each read has separate pstore markers before access and
+after return. The address-to-WM alias and the meaning of the value
+still require confirmation on hardware.
+
+Volume Down selects the probe and Android is the default. The
+phone-only variants omit the host USB witness. The existing USB scan
+image reproduced byte-for-byte with the new option disabled.
+The Termux bundle is `artifacts/lapis-wifi-wm-word-mobile.tar.gz`.
+`start.sh scan` or `start.sh idle` checks the stock image, installs
+the selected test image and reboots. `finish.sh` with the same mode
+saves any matching pstore log to Download, then restores and verifies
+stock `boot_a`. The host rehearsal uses a regular file as the boot
+partition.
+
+[Phone-only scan capture](captures/lapis_wifi_wm_word_scan_2026-12-03.txt).
+Scan TX and BSS 0 resume both completed. WM entered the same
+`0xf03848b0–0xf03848c0` loop by the 250 ms sample. RX2 delivered
+one SleepyNotify and no SCAN_DONE. The candidate entry word read
+zero at both checkpoints. The Termux readback verified stock
+`boot_a` after the test.
+
+WM startup code at `0xf03b9b20` copies the table beginning at
+`0xf03bd58c` to `gp + 0x2e0`. This puts the pointer from
+`0xf03bd76c` in slot `gp + 0x4c0`. An internal message
+dispatcher branches on the message halfword at offset 2. Its
+`0x14` branch loads that slot at `0xf03851c0`, sets `r0 = 0`,
+and calls it at `0xf03851c6`, giving expected return address
+`0xf03851c8`. The internal message ID has no confirmed link to
+an AP command ID. Zero is consistent with this path and does
+not establish that it ran or validate the AP alias.
+
+The next Termux image takes the vendor N10 core register snapshot
+when the final PC is in the loop. It saves and restores the host
+debug selectors and logs each selector before reading its value.
+The raw register dump can test the expected return address
+without injecting a command into WM or modifying the firmware.
+[MediaTek soc7_0 diagnostic implementation](https://github.com/riverqh/moto-6878_mediatek_kernel_modules_connectivity_wlan_core_gen4m/blob/lineage-23.0/chips/soc7_0/soc7_0.c#L2434).
+The bundle is `artifacts/lapis-wifi-wm-caller-mobile.tar.gz`.
+
+[Phone-only N10 snapshot](captures/lapis_wifi_wm_caller_scan_2026-12-03.txt).
+The final live PC was `0xf03848be`. N10 selectors `0x1e`,
+`0x22` and `0x25` gave `0x00901216`, `0x0090289e` and
+`0x0090289e`, respectively. The selector settings and stock boot
+partition were restored and verified.
+
+WM boot copies firmware image offset `0x392e0` to runtime
+`0x00900000`, up to `0x00903fcc` exclusive. In that mapping,
+`0x00901216` is the link immediately after an indirect call in an
+exception handler, before the context restoration sequence. The call
+loads `gp + 0x36c`. The firmware table initializes that slot to
+`0xf0382798`, matching N10 selector `0x02`. The target saves
+the NDS32 exception registers EVA, IPC, ITYPE and MERR. The observed
+link does not match the hypothesized internal message `0x14` call.
+Both copies of `0x0090289e` are immediately after a read using the
+RF-SPI register block at WM `0x7c042000`. The snapshot suggests an
+exception in that area, with the cause and fault address still to
+be confirmed from the explicit exception record.
+
+The hardware-specific stock `conninfra.ko` lists Wi-Fi coredump
+offset `0xb30000` in the MT6878 platform configuration. Its host
+CSR conversion maps `0x7c042010` to `0x18042010`. The firmware
+routines at `0xf03813e6–0xf03814ea` copy exception type, saved PC
+and fault address to coredump offsets `0x80`, `0x84` and `0x88`.
+The Termux exception build logs these slots, adjacent metadata and
+the existing bus timeout latches before submission and after the
+RX window. It reads the reserved dump region through the validated
+CONNSYS EMI mapping. The next phone log can separate a fresh record
+from cold-boot contents. The bundle is
+`artifacts/lapis-wifi-wm-exception-mobile.tar.gz`.
+
+The phone returned to Android and verified the stock boot partition.
+The collection command found no `console-ramoops-0`. This leaves the
+scan and exception record unverified for that boot. Android's boot
+receiver can copy the previous kernel log to `SYSTEM_LAST_KMSG`.
+[Android BootReceiver](https://android.googlesource.com/platform/frameworks/base/+/master/services/core/java/com/android/server/BootReceiver.java).
+
+The screen variant keeps the scan checkpoint and reads only the
+coredump state, ITYPE, IPC and EVA after the RX window. It displays
+the live PC before the dump reads and leaves the values on screen
+for 20 seconds before the same warm reset. It removes the added
+pre-submit coredump reads and bus latch reads from the first
+exception build. The Termux finish script looks for the matching
+banner in pstore, `/proc/last_kmsg` and Android's DropBox log, then
+restores and verifies the stock boot partition. If the Android log
+is unavailable, the display provides the independent capture path.
+The completed bundle is `artifacts/lapis-wifi-wm-screen-mobile.tar.gz`.
+
+The screen build completed the RX window at live PC `0xf03848b8`.
+The coredump state, ITYPE, IPC and EVA all read zero. Termux saved
+the log and verified the stock partition after the probe. The EMI
+header supplied no affirmative exception record in that run.
+
+The current scan flags include the DDR sleep setting but omit the
+previously verified `LAPIS_WIFI_RF_CLOCK_PROBE` settings. The
+[phone-only caller capture](captures/lapis_wifi_wm_caller_scan_2026-12-03.txt)
+and the [Android platform baseline](captures/lapis_wifi_android_platform_2026-12-02.txt)
+show that the shim's LK handoff values differ from working Android:
+
+| Register | LK handoff | Android |
+| --- | --- | --- |
+| `0x18003070` WLAN clock address | `0x0af40a04` | `0x0fff0a04` |
+| `0x18003074` WLAN wake address | `0x00a00090` | `0x0fff0080` |
+| `0x18041008` AFE digital enable | `0x00006600` | `0x00004400` |
+| `0x1804100c` AFE digital top | `0x00000000` | `0x00068000` |
+| `0x1804115c` AFE digital enable | `0x80000000` | `0x00000000` |
+
+The Android RF-clock trial enables those five existing masked
+settings on the screen build before WFSYS power-on. It uses the
+same firmware, command sequence and RX window. The earlier RF-clock
+trial was a ROM startup test, before the current firmware-ready
+scan path was available. This test checks whether the Android
+settings eliminate the terminal loop and yield a matched
+SCAN_DONE. The package is
+`artifacts/lapis-wifi-rf-android-mobile.tar.gz`.
+
+[Android RF-clock settings on Lapis](captures/lapis_wifi_rf_android_scan_2026-12-03.txt).
+All five requested fields read back at the Android values. Scan
+TX and BSS 0 resume completed. The same terminal loop appeared
+by 250 ms and no RX descriptor completed after the submission
+snapshot. The EMI dump fields remained zero. Termux verified the
+restored stock boot partition.
+
+The stock `conninfra.ko` shows that first-user
+`connsys_spi_master_cfg_mt6878` selects the MT6631 routine
+`connsys_wt_slp_top_ctrl_adie6631_mt6878_gen`. Besides the two
+clock/wake words already tested, it updates seven more words in
+`0x18003078–0x18003090`. The module's MT6878 SPI operation table
+also lists offset `0x10` as the command address register in the
+first two entries of the RF-SPI block. Its value in working Android
+and the additional seven top-control words have not been captured
+in the previous platform baseline.
+
+`tools/lapis_android_wifi_rf_baseline.sh` collects these registers,
+the active peripheral mapping and A-die ID, and the vendor's saved
+bus error registers while stock Android Wi-Fi is on. It makes only
+register reads through the installed Android diagnostic interface
+and needs no boot image change. A host rehearsal verified filtering
+after the dmesg anchor and that unrelated register lines are excluded.
+
+[Stock Android RF-SPI and bus capture](captures/lapis_wifi_rf_stock_2026-12-03.txt).
+All 21 reads succeeded. Stock reported MT6631 ID `0x66318b01`,
+the expected WLAN peripheral remap `0x1000`, and a readable RF-SPI
+command address word at `0x18042010`. The latter is a live
+transaction register. Its sampled value `0x1cac` is evidence of
+readability only.
+
+The MT6631 scan build includes the remaining seven settings from
+the stock sleep-top routine at `0x18003078–0x18003090`. Each value
+was checked against the capture using the vendor function's mask.
+The probe logs the incoming values alongside the verified active
+values, so the same run establishes whether the original shim
+values differed. The scan, RX window and result screen use the
+same sequence as the RF-clock-only trial. The package is
+`artifacts/lapis-wifi-mt6631-spi-mobile.tar.gz`.
+
+[MT6631 sleep-top profile on Lapis](captures/lapis_wifi_mt6631_spi_scan_2026-12-03.txt).
+Six of the seven added fields differed at handoff. All seven read
+back at the stock Android values after the probe applied them.
+Scan and resume TX both completed, no new RX descriptor completed
+in the window, and the final WM PC was `0xf03848b4`. The Wi-Fi
+coredump header still read zero. Termux restored and verified the
+stock boot partition.
+
+The exception formatter's first destination for ITYPE, IPC and
+EVA is WM SRAM `0x00402c80` through `0x00402c88`. The installed
+WLAN module's `soc7_0_bus2chip_cr_mapping` maps those addresses
+to AP `0x18482c80` through `0x18482c88`. The new build reads those
+three words only after validating the WLAN FDT aperture. It also
+reads the candidate alias for the exception handler's original
+scratch at WM `0xf068ef84` through `0xf068ef8c`, where the
+handler saves the first exception before calling the formatter.
+The AP alias for this scratch has yet to be confirmed on hardware.
+The screen and pstore show each source separately. The scan setup
+matches the prior MT6631 test. The bundle is
+`artifacts/lapis-wifi-wm-sram-mobile.tar.gz`.
+
+Termux verified restoration of stock `boot_a` after the SRAM build
+was installed. Collection found no matching banner in pstore,
+`/proc/last_kmsg`, or Android's `SYSTEM_LAST_KMSG`. No screen
+values accompanied the report. The boot result leaves the SRAM and
+scratch accesses unverified. The display checkpoint before each
+read group can distinguish a failure on a register load from a boot
+that never reached the report.
+
+The user subsequently reported that the display went black after
+text appeared and that Power was needed to return to Android. The
+last visible line was unavailable, so the failed stage within the
+report remains unknown. The shared-memory build uses the MT6631
+scan baseline and omits the direct WLAN SRAM access. After the
+normal dump header it samples the candidate EMI aliases for the
+first exception (`0x8648ef84–0x8648ef8c`) and nested exception
+(`0x8648ef74–0x8648ef7c`). The second set lets a single run test
+whether a fault inside the handler accounts for the empty main
+record. The build displays the two sets separately and performs
+the existing timed Android reboot. The package is
+`artifacts/lapis-wifi-wm-shared-mobile.tar.gz`.
+
+[Shared-memory exception capture on Lapis](captures/lapis_wifi_wm_shared_scan_2026-12-03.txt).
+The probe completed and Android recovered the log. WM again ended
+in the loop with no new RX completion. The header and both
+candidate scratch copies read zero. Termux restored and verified
+the stock partition. The reads did not recover a usable exception
+record.
+
+The same capture shows an A-die identity of `0x6b14f5bf` before
+WFSYS setup. The previous MT6631 trial recorded `0x2e11f43f`.
+Working Android repeatedly reports `0x66318b01`. WM boot calls
+`0xf0385836` from `0xf0383288`. The function reads the shared
+identity at WM `0x7c053800` and stores its two 16-bit fields in
+its own state. This establishes a firmware consumer for the stock
+identity value. The earlier SYSRAM experiment used that value
+before WM startup worked and could not test a scan.
+
+The identity comparison adds the captured MT6631 ID at AP
+`0x18053800` through the existing verified platform setup,
+before releasing WM reset. It keeps the previously tested
+MT6631 clock and sleep-top fields and uses the proven ordinary
+result screen. The bundle is
+`artifacts/lapis-wifi-mt6631-id-mobile.tar.gz`.
+
+[Stock MT6631 identity on Lapis](captures/lapis_wifi_mt6631_id_scan_2026-12-03.txt).
+The identity register verified as `0x66318b01` before WM startup.
+The phone log records both TX completions, the terminal loop at
+the first 250 ms sample, no new RX completion, and a zero dump
+header. The identity change did not resolve the scan in this run.
+
+The installed module's `connsys_adie_top_ck_en_ctl_mt6878_gen`
+uses CONNSYS resource index five, register offset `0x120`. The
+runtime FDT identifies that resource as `0x18003000`. The module
+sets bit 0 at `0x18003120` and waits for bit 1 to clear when it
+needs the A-die clock enabled. This is separate from the RF-SPI
+sleep-table clock and wake addresses already tested.
+
+The next build adds that request to the identity run, records
+the raw value before and after, and verifies both the enable bit
+and completion of the clock transition before proceeding. It
+keeps the request active through the same scan window. The
+existing platform restore path handles early exits. The scan
+checkpoint returns through the existing Android warm reset.
+The package is `artifacts/lapis-wifi-adie-clock-mobile.tar.gz`.
+
+[A-die top-clock comparison on Lapis](captures/lapis_wifi_adie_clock_scan_2026-12-03.txt).
+The clock request was already enabled and its busy bit was clear
+at the setup checkpoint (`0x11` before and after). Both TX
+descriptors completed and the same WM loop returned with no new
+RX completion. The experiment did not exercise an off-to-on
+transition. The report still read zero.
+
+The bus comparison keeps this baseline and samples the existing
+vendor WFSYS AHB/APB and CONN2AP latches immediately before CID
+`0x03` and on the visible post-window screen. It takes one WM
+PC sample just before the CID `0x58` resume doorbell, retaining
+the normal 29 ms target and logging the sample after the resume
+submission. This can reveal a fresh bus address and establish
+whether the terminal loop already existed before resume. The
+package is `artifacts/lapis-wifi-wm-bus-stop-mobile.tar.gz`.
+
+[Bus test stopped at preflight](captures/lapis_wifi_wm_bus_stop_preflight_2026-12-03.txt).
+This boot reached the expected bus-test banner. CONNSYS power
+control was `0x02000012`, with no power ACK, AP reset asserted,
+isolation set and the bus clock off. The existing safety gate
+skipped WFSYS register access and no scan or bus measurements
+were taken. The preceding successful-entry capture had
+`0xc200000d`, both power ACK bits and AP reset deasserted.
+Retry the same image from a normal warm Android restart with
+Wi-Fi enabled and confirm the handoff state in the next log.
+
+The retry's Termux attachment mixed older DropBox exception
+reports with the new test banner. It contained no matched bus
+measurements. The retry photos independently show an active
+CONNSYS handoff and a live WM PC of `0xf03848bc` on the result
+screen. After the screen announced the bus latch reads, the host
+took an ARM64 data abort at `FAR 0x184f0444`. The displayed
+`ESR 0x96000010` decodes as a synchronous external read abort.
+`ELR 0x40005104` maps to the load from that address in the
+packaged shim's `log_wfsys_bus_status`. This is a host error in
+the post-window diagnostic. The firmware had already entered
+the loop before that host read.
+
+The next variant uses the prior top-clock scan setup and omits
+the post-scan BSS resume and the extra bus latch reads. It records
+the repeated WM PC samples and RX window beginning after scan TX
+completion. If it reaches the same loop, the BSS resume is not
+required to reproduce it. The Termux collector accepts direct
+records with the exact probe banner and measurements. If using
+Android DropBox, it reads only the latest record and accepts
+measurements only after that record's exact banner. The package
+is `artifacts/lapis-wifi-no-resume-mobile.tar.gz`.
+
+[No-resume scan on Lapis](captures/lapis_wifi_no_resume_scan_2026-12-03.txt).
+CID `0x03` completed TX and the probe omitted BSS resume. The
+first PC sample was `0xf038fdbe` in a firmware word-copy helper.
+The 250 ms sample and the rest of the window stayed in the
+terminal loop. RX2 produced one SleepyNotify and no SCAN_DONE.
+This reproduces the loop without the resume command. Termux
+verified restoration of stock boot.
+
+The link-history probe keeps this scan baseline. Only when the
+final PC is in the loop, it reads the host CSR link history via
+the vendor GPR log selector. It records the head and 32 physical
+slots and attempts to restore and verify both mux registers. The
+next analysis can correlate valid historical link addresses with
+the RF-SPI path and exception entry. It uses the host CSR aperture
+used by the earlier successful N10 capture.
+[MediaTek soc7_0 link log implementation](https://github.com/riverqh/moto-6878_mediatek_kernel_modules_connectivity_wlan_core_gen4m/blob/lineage-23.0/chips/soc7_0/soc7_0.c#L2399).
+The package is `artifacts/lapis-wifi-wm-link-mobile.tar.gz`.
+- k61 (2026-12-06, on boot_a after the user's OTA to OS4.0.11.0; dual images now built with LAPIS_STOCK=device/os4011_readback/boot.img): the big domain took LUT 0 (perf 0, 2600 MHz). The measuring thread never printed: it bound itself to cpu0, a small core hakios parks while the big ones have room, and never ran again -- the heat loop behind it with it. k62: measures cpu4 and cpu7 only.

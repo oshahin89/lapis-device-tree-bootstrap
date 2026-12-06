@@ -16,8 +16,9 @@
  *
  * Heat: there is no SoC sensor of ours yet, so the battery's (lapis_battery.c, bq28z610, every few seconds) steps the
  * big domain down -- from 40 C to LUT 6 (2000 MHz), from 44 C to LUT 10 (1600 MHz) -- and back up a degree under each
- * (lapisbig_heat=0: no steps). A thread also measures what the cores really run at: bound to cpu4 and then cpu0, a
- * loop of one-cycle iterations timed against the kernel's clock (said at the start and after each step).
+ * (lapisbig_heat=0: no steps). A thread also measures what the big cores really run at: a
+ * loop of one-cycle iterations timed against the kernel's clock, on cpu4 and cpu7 (said at the start and after each
+ * step; not on the small cores: hakios parks them, and a thread bound to a parked core never runs).
  */
 #include <sys/param.h>
 #include <sys/systm.h>
@@ -145,8 +146,10 @@ cf_big_set(int index, const char *why)
 	cf_wr(CF_DOM1 + CF_PERF, (uint32_t)index);
 	cf_big_now = index;
 	delay(2000);
-	printf("LAPIS CPUFREQ: big: LUT %d (%u MHz) %s; measured cpu4 %u MHz, cpu0 %u MHz\n", index,
-	    cf_rd(CF_DOM1 + CF_LUT + (uint32_t)index * 4) & 0xfffu, why, cf_measure(4), cf_measure(0));
+	/* (big cores only: hakios parks the small ones while the big have room, and a thread bound to a parked core never
+	 * runs -- k61's measurement and heat loop stopped there) */
+	printf("LAPIS CPUFREQ: big: LUT %d (%u MHz) %s; measured cpu4 %u MHz, cpu7 %u MHz\n", index,
+	    cf_rd(CF_DOM1 + CF_LUT + (uint32_t)index * 4) & 0xfffu, why, cf_measure(4), cf_measure(7));
 }
 
 /* every 3 s: the big domain's row by the battery's temperature, with a degree of hysteresis */
