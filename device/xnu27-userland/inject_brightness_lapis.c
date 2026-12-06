@@ -114,13 +114,79 @@ trace_key(const char *what, int which, CFTypeRef key, CFTypeRef value)
 	say(line);
 }
 
+/*
+ * lapis: iOS 27 hands DisplayBrightness over as a dictionary, not a number: its entries said (the first few
+ * times), and the brightness taken from the first number under one of these keys.
+ */
+static int lapis_dicts_said;
+
+static void
+lapis_say_entry(const void *key, const void *value, void *context)
+{
+	char k[64] = "?", v[96] = "?", line[220];
+	double number;
+
+	(void)context;
+	if (key != NULL && CFGetTypeID(key) == CFStringGetTypeID()) {
+		CFStringGetCString((CFStringRef)key, k, sizeof(k), kCFStringEncodingUTF8);
+	}
+	if (number_of((CFTypeRef)value, &number)) {
+		snprintf(v, sizeof(v), "%.6g", number);
+	} else if (value != NULL && CFGetTypeID(value) == CFStringGetTypeID()) {
+		CFStringGetCString((CFStringRef)value, v, sizeof(v), kCFStringEncodingUTF8);
+	} else if (value != NULL) {
+		CFStringRef type = CFCopyTypeIDDescription(CFGetTypeID(value));
+		if (type != NULL) {
+			CFStringGetCString(type, v, sizeof(v), kCFStringEncodingUTF8);
+			CFRelease(type);
+		}
+	}
+	snprintf(line, sizeof(line), "hakios-brightness: lapis: %s:   %s = %s\n", process, k, v);
+	say(line);
+}
+
+static bool
+lapis_number_in(CFTypeRef value, double *out)
+{
+	static const char *const keys[] = { "value", "Value", "Brightness", "brightness", "DisplayBrightness", "Level",
+		"level", "Slider", "UserBrightness", "Nits" };
+
+	if (value == NULL || CFGetTypeID(value) != CFDictionaryGetTypeID()) {
+		return false;
+	}
+	if (__atomic_fetch_add(&lapis_dicts_said, 1, __ATOMIC_RELAXED) < 12) {
+		char line[120];
+
+		snprintf(line, sizeof(line), "hakios-brightness: lapis: %s: DisplayBrightness is a dictionary of %ld:\n",
+		    process, (long)CFDictionaryGetCount((CFDictionaryRef)value));
+		say(line);
+		CFDictionaryApplyFunction((CFDictionaryRef)value, lapis_say_entry, NULL);
+	}
+	for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+		CFStringRef k = CFStringCreateWithCString(kCFAllocatorDefault, keys[i], kCFStringEncodingUTF8);
+		CFTypeRef v = k ? CFDictionaryGetValue((CFDictionaryRef)value, k) : NULL;
+		bool found = number_of(v, out);
+
+		if (k != NULL) {
+			CFRelease(k);
+		}
+		if (found) {
+			if (strcmp(keys[i], "Nits") == 0) {
+				*out = *out / 500.0;	/* (500 nits, all of this panel) */
+			}
+			return true;
+		}
+	}
+	return false;
+}
+
 /* What the kernel is told, for a property of ours (any other is not looked at). */
 static void
 to_kernel(CFTypeRef key, CFTypeRef value)
 {
 	double number;
 
-	if (!number_of(value, &number)) {
+	if (!number_of(value, &number) && !(key_is(key, CFSTR("DisplayBrightness")) && lapis_number_in(value, &number))) {
 		return;
 	}
 	if (key_is(key, CFSTR("DisplayBrightness"))) {
