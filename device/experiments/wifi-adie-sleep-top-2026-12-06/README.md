@@ -130,3 +130,28 @@ just before SCAN_REQ_V2.
 
 - `artifacts/.wifi-lps-apply/wifi-lps-apply.img`
 - SHA-256 `1ad093c350c8609eaa58ce751fcdcb32041eb5c086b9ca16729e7caf142c7570`
+
+## Low-power setting replay on hardware: first SCAN_DONE
+
+[Capture](../../captures/lapis_wifi_lps_apply_scan_done_2026-12-06.txt).
+All 64 replay steps ran; the cmdbt program verified (0 mismatches), RF-SPI
+clock `0x18012038` = `0x05050050`, CMDBT fetch `0x00050200`. Fresh PHY
+calibration `0x81`. Before SCAN_REQ_V2 the low-power diff was down to 5
+words (PWRCTRL0 bits 6/0 left out on purpose, RGU_ON bit 7, light-security
+bit 7, debug AO high half, CLKGEN `0x1801200c` bit 0 -- later runtime
+changes) and the cmdbt diff to 0.
+
+**The passive channel-6 scan completed**: six new RX completions, a matched
+SCAN_DONE (state `0x00040701`, 5 beacons), WM stayed at the idle PC
+`0x00901424` with no exception, and the delayed `0x8a` query matched with 25
+elements (late SCAN_DONE also seen). This is the first completed Wi-Fi scan
+from the shim. No network names or addresses were logged.
+
+The missing piece was stock `connsys_low_power_setting_mt6878_gen`
+(most likely the RF-SPI clock source / cmdbt sleep-wake program the WM
+firmware's RF-SPI access depends on); it is not yet isolated to a single
+write. Stock boot_a was restored and hash-verified; Android Wi-Fi enabled.
+
+Working set for the scan (on the `wifi-no-bss0-pair` baseline): stock A-die
+pinmux, MT6631 ID + eFuse + PART2, sleep-top table, low-power setting
+(without the hardware deep-sleep bits), fresh PHY calibration.
