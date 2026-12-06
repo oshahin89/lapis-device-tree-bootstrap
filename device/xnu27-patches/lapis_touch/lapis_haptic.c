@@ -28,6 +28,20 @@
 extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
 
 void hakios_lapis_haptic_init(void);
+extern void HakiosHapticsReady(void);   /* iokit/Kernel/BoardHaptics.cpp: AHSFirmwareReadyNotifier */
+
+/*
+ * k84: iOS's haptic server (audiomxd's com.apple.audio.hapticd) starts only once an IOKit service of the class
+ * AHSFirmwareReadyNotifier is registered (Apple's Taptic Engine driver publishes it); hakios's haptic.c does it as its
+ * motor thread starts, this driver did not: every haptic of iOS went nowhere and the Actuator was never started.
+ * Published from a thread call a little after the drivers start, when IOKit's platform is there.
+ */
+static void
+hp_ready_fn(thread_call_param_t p0 __unused, thread_call_param_t p1 __unused)
+{
+	HakiosHapticsReady();
+	printf("LAPIS HAPTIC: AHSFirmwareReadyNotifier published for iOS's haptic server\n");
+}
 
 #define HP_THRESHOLD        600         /* of 32768: quieter than this is silence */
 #define HP_TAIL_MS          15          /* quiet this long after the last loud sample: stop */
@@ -426,6 +440,16 @@ hakios_lapis_haptic_init(void)
 		return;
 	}
 	printf("LAPIS HAPTIC: AW86927 ready (%u read-only/differing regs, i2c errors %u): /dev/hakios-haptic\n", bad, hp_errors);
+	{
+		static thread_call_t ready_call;
+		uint64_t deadline;
+
+		ready_call = thread_call_allocate(hp_ready_fn, NULL);
+		clock_interval_to_deadline(2, NSEC_PER_SEC, &deadline);
+		if (ready_call != NULL) {
+			(void)thread_call_enter_delayed(ready_call, deadline);
+		}
+	}
 	/* a buzz at the start: the chip answers and the motor turns */
 	{
 		uint64_t extra;
