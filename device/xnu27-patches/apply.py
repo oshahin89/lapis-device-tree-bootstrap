@@ -718,7 +718,7 @@ def lapis_wifi(root):
     here = os.path.dirname(os.path.abspath(__file__))
     repo = os.path.dirname(os.path.dirname(here))
     board = os.path.join(root, 'bsd/dev/board')
-    for name in ('lapis_wifi.c', 'lapis_wifi_bringup.c'):
+    for name in ('lapis_wifi.c', 'lapis_wifi_bringup.c', 'lapis_wifi_crypto.h'):
         shutil.copyfile(os.path.join(here, 'lapis_touch', name), os.path.join(board, name))
     for name in LAPIS_WIFI_SHARED:
         shutil.copyfile(os.path.join(repo, 'device/experiments/wifi-adie-sleep-top-2026-12-06', name),
@@ -740,6 +740,16 @@ def lapis_wifi(root):
          '\t\textern void hakios_lapis_wifi_init(void);\n'
          '\t\thakios_lapis_wifi_init();\n'
          '\t}\n', before=False)
+    # wifid asked for the last deauthentication (DEAUTH, 29) after a scan on k64, was refused, and no join (ASSOCIATE) followed
+    edit(root, 'bsd/dev/board/apple80211.c', '\tcase 106: {\n',
+         '\tcase 29: {                              /* lapis: the last deauthentication: none (apply.py 20) */\n'
+         '\t\tstruct {\n'
+         '\t\t\tuint32_t version, reason;\n'
+         '\t\t\tuint8_t address[6], unused[2];\n'
+         '\t\t} answer = { .version = 1 };\n'
+         '\n'
+         '\t\treturn give(request, &answer, sizeof(answer));\n'
+         '\t}\n')
 
 
 def lapis_touch(root):

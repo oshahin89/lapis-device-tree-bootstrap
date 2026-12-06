@@ -3013,6 +3013,7 @@ static void probe_wfdma_dma(void)
 	prepare_wfdma_memory();
 	set_wfdma_ring(WFDMA_TX15, WFDMA_TEST_TX, WFDMA_TEST_COUNT, 0);
 	write_control(WFDMA_TX15_PREFETCH, 0x02c00004u);
+	lw_tx0_setup();	/* lapis_wifi.c: the data ring */
 	wfdma_setup_ok = read_status(WFDMA_TX15_PREFETCH) == 0x02c00004u &&
 	    wfdma_ring_matches(WFDMA_TX15, WFDMA_TEST_TX, WFDMA_TEST_COUNT, 0);
 	for (unsigned i = 0; i < WFDMA_RX_RINGS; i++) {

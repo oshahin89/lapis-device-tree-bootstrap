@@ -1,0 +1,265 @@
+# Lapis stock Wi-Fi join trace 2026-12-06; reconnect_ok=1. No SSIDs, addresses or keys.
+t_ms=362 cmd cid=0x70 ext=0x0 mode=1 seq=6 len=348
+t_ms=362 cmd cid=0x8a ext=0x0 mode=0 seq=7 len=64
+t_ms=364 cmd cid=0x2 ext=0x0 mode=1 seq=8 len=76
+t_ms=368 cmd cid=0x5a ext=0x0 mode=1 seq=9 len=108
+t_ms=368 cmd cid=0xf ext=0x0 mode=1 seq=10 len=128
+t_ms=368 cmd cid=0xf ext=0x0 mode=1 seq=11 len=128
+t_ms=368 cmd cid=0x48 ext=0x0 mode=1 seq=12 len=1564
+t_ms=368 cmd cid=0x48 ext=0x0 mode=1 seq=13 len=1564
+t_ms=368 cmd cid=0x48 ext=0x0 mode=1 seq=14 len=1564
+t_ms=368 cmd cid=0x48 ext=0x0 mode=1 seq=15 len=1564
+t_ms=368 cmd cid=0x48 ext=0x0 mode=1 seq=16 len=1564
+t_ms=368 cmd cid=0x48 ext=0x0 mode=1 seq=17 len=1564
+t_ms=368 cmd cid=0x48 ext=0x0 mode=1 seq=18 len=1564
+t_ms=368 cmd cid=0x48 ext=0x0 mode=1 seq=19 len=1564
+t_ms=368 cmd cid=0x48 ext=0x0 mode=1 seq=20 len=1564
+t_ms=368 cmd cid=0x48 ext=0x0 mode=1 seq=21 len=1564
+t_ms=368 cmd cid=0x48 ext=0x0 mode=1 seq=22 len=1564
+t_ms=368 cmd cid=0x48 ext=0x0 mode=1 seq=23 len=1564
+t_ms=368 cmd cid=0x48 ext=0x0 mode=1 seq=24 len=1564
+t_ms=368 cmd cid=0x48 ext=0x0 mode=1 seq=25 len=1564
+t_ms=368 cmd cid=0x48 ext=0x0 mode=1 seq=26 len=1564
+t_ms=368 cmd cid=0x48 ext=0x0 mode=1 seq=27 len=1564
+t_ms=368 cmd cid=0x48 ext=0x0 mode=1 seq=28 len=1564
+t_ms=368 cmd cid=0x48 ext=0x0 mode=1 seq=29 len=1564
+t_ms=368 cmd cid=0x48 ext=0x0 mode=1 seq=30 len=1564
+t_ms=368 cmd cid=0x48 ext=0x0 mode=1 seq=31 len=1564
+t_ms=368 cmd cid=0x48 ext=0x0 mode=1 seq=32 len=1564
+t_ms=368 cmd cid=0x48 ext=0x0 mode=1 seq=33 len=1564
+t_ms=368 cmd cid=0x48 ext=0x0 mode=1 seq=34 len=1564
+t_ms=368 cmd cid=0x49 ext=0x0 mode=1 seq=35 len=1536
+t_ms=368 cmd cid=0x49 ext=0x0 mode=1 seq=36 len=1536
+t_ms=368 cmd cid=0x49 ext=0x0 mode=1 seq=37 len=1536
+t_ms=368 cmd cid=0x49 ext=0x0 mode=1 seq=38 len=1536
+t_ms=368 cmd cid=0x49 ext=0x0 mode=1 seq=39 len=1536
+t_ms=368 cmd cid=0x49 ext=0x0 mode=1 seq=40 len=1536
+t_ms=368 cmd cid=0x49 ext=0x0 mode=1 seq=41 len=1536
+t_ms=368 cmd cid=0x49 ext=0x0 mode=1 seq=42 len=1536
+t_ms=368 cmd cid=0x49 ext=0x0 mode=1 seq=43 len=1536
+t_ms=368 cmd cid=0xca ext=0x0 mode=1 seq=44 len=392
+t_ms=368 cmd cid=0x28 ext=0x0 mode=1 seq=45 len=100
+t_ms=369 cmd cid=0x2 ext=0x0 mode=1 seq=46 len=76
+t_ms=369 cmd cid=0x70 ext=0x0 mode=1 seq=47 len=348
+t_ms=369 cmd cid=0x70 ext=0x0 mode=1 seq=48 len=348
+t_ms=369 cmd cid=0x70 ext=0x0 mode=1 seq=49 len=348
+t_ms=369 cmd cid=0x70 ext=0x0 mode=1 seq=50 len=348
+t_ms=369 cmd cid=0x70 ext=0x0 mode=1 seq=51 len=348
+t_ms=369 cmd cid=0x70 ext=0x0 mode=1 seq=52 len=348
+t_ms=369 cmd cid=0x70 ext=0x0 mode=1 seq=53 len=348
+t_ms=369 cmd cid=0x70 ext=0x0 mode=1 seq=54 len=348
+t_ms=369 cmd cid=0x70 ext=0x0 mode=1 seq=55 len=348
+t_ms=369 cmd cid=0x70 ext=0x0 mode=1 seq=56 len=348
+t_ms=369 cmd cid=0xed ext=0x23 mode=1 seq=57 len=84
+t_ms=369 cmd cid=0xed ext=0x23 mode=1 seq=58 len=84
+t_ms=369 cmd cid=0xed ext=0x23 mode=1 seq=59 len=68
+t_ms=369 cmd cid=0xed ext=0x23 mode=1 seq=60 len=68
+t_ms=369 cmd cid=0xed ext=0x23 mode=1 seq=61 len=68
+t_ms=369 cmd cid=0xed ext=0x23 mode=1 seq=62 len=68
+t_ms=369 cmd cid=0xed ext=0x23 mode=1 seq=63 len=68
+t_ms=369 cmd cid=0xed ext=0x23 mode=1 seq=64 len=84
+t_ms=369 cmd cid=0xed ext=0x23 mode=1 seq=65 len=68
+t_ms=369 cmd cid=0xed ext=0x23 mode=1 seq=66 len=68
+t_ms=369 cmd cid=0xed ext=0x23 mode=1 seq=67 len=68
+t_ms=369 cmd cid=0xed ext=0x23 mode=1 seq=68 len=68
+t_ms=369 cmd cid=0xed ext=0x23 mode=1 seq=69 len=68
+t_ms=369 cmd cid=0xed ext=0x23 mode=1 seq=70 len=84
+t_ms=369 cmd cid=0x70 ext=0x0 mode=1 seq=71 len=348
+t_ms=369 cmd cid=0x93 ext=0x0 mode=1 seq=72 len=148
+t_ms=369 cmd cid=0x93 ext=0x0 mode=1 seq=73 len=148
+t_ms=369 cmd cid=0x11 ext=0x0 mode=1 seq=74 len=76 payload=04010104 00000000 00000400 
+t_ms=369 cmd cid=0x11 ext=0x0 mode=1 seq=75 len=76 payload=04000104 00000000 00000400 
+t_ms=369 cmd cid=0x11 ext=0x0 mode=1 seq=76 len=76 payload=04010104 00000000 00000400 
+t_ms=369 cmd cid=0x11 ext=0x0 mode=1 seq=77 len=76 payload=04000104 00000000 00000400 
+t_ms=468 cmd cid=0x5 ext=0x0 mode=1 seq=78 len=68 payload=00020000 
+t_ms=471 cmd cid=0xa ext=0x0 mode=1 seq=79 len=132 payload=0c000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+t_ms=472 cmd cid=0xc1 ext=0x0 mode=1 seq=80 len=264
+t_ms=765 cmd cid=0xf ext=0x0 mode=1 seq=81 len=128
+t_ms=765 cmd cid=0xf ext=0x0 mode=1 seq=82 len=128
+t_ms=765 cmd cid=0x49 ext=0x0 mode=1 seq=83 len=1536
+t_ms=765 cmd cid=0x49 ext=0x0 mode=1 seq=84 len=1536
+t_ms=765 cmd cid=0x49 ext=0x0 mode=1 seq=85 len=1536
+t_ms=765 cmd cid=0x49 ext=0x0 mode=1 seq=86 len=1536
+t_ms=765 cmd cid=0x49 ext=0x0 mode=1 seq=87 len=1536
+t_ms=765 cmd cid=0x49 ext=0x0 mode=1 seq=88 len=1536
+t_ms=765 cmd cid=0x49 ext=0x0 mode=1 seq=89 len=1536
+t_ms=765 cmd cid=0x49 ext=0x0 mode=1 seq=90 len=1536
+t_ms=765 cmd cid=0x49 ext=0x0 mode=1 seq=91 len=1536
+t_ms=775 cmd cid=0xa ext=0x0 mode=1 seq=92 len=132 payload=0a000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+t_ms=775 cmd cid=0xc1 ext=0x0 mode=1 seq=93 len=264
+t_ms=777 cmd cid=0x10 ext=0x0 mode=1 seq=94 len=68
+t_ms=777 cmd cid=0x4b ext=0x0 mode=1 seq=95 len=68
+t_ms=779 cmd cid=0x58 ext=0x0 mode=1 seq=96 len=132
+t_ms=779 cmd cid=0x10 ext=0x0 mode=1 seq=97 len=68
+t_ms=780 cmd cid=0x4b ext=0x0 mode=1 seq=98 len=68
+t_ms=781 cmd cid=0x58 ext=0x0 mode=1 seq=99 len=132
+t_ms=801 cmd cid=0x11 ext=0x0 mode=1 seq=100 len=76 payload=00010000 00000000 00000500 
+t_ms=801 cmd cid=0x3 ext=0x0 mode=1 seq=101 len=1256
+t_ms=806 cmd cid=0xa ext=0x0 mode=1 seq=102 len=132 payload=0a000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+t_ms=808 cmd cid=0xa ext=0x0 mode=1 seq=103 len=132 payload=0a000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+t_ms=808 cmd cid=0xa ext=0x0 mode=1 seq=104 len=132 payload=0a000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+t_ms=809 cmd cid=0xa ext=0x0 mode=1 seq=105 len=132 payload=0a000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+t_ms=832 cmd cid=0xa ext=0x0 mode=1 seq=106 len=132 payload=0e000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+t_ms=833 cmd cid=0xc1 ext=0x0 mode=1 seq=107 len=264
+t_ms=834 cmd cid=0x10 ext=0x0 mode=1 seq=108 len=68
+t_ms=835 cmd cid=0x4b ext=0x0 mode=1 seq=109 len=68
+t_ms=835 cmd cid=0x58 ext=0x0 mode=1 seq=110 len=132
+t_ms=837 cmd cid=0x10 ext=0x0 mode=1 seq=111 len=68
+t_ms=837 cmd cid=0x4b ext=0x0 mode=1 seq=112 len=68
+t_ms=839 cmd cid=0x58 ext=0x0 mode=1 seq=113 len=132
+t_ms=1892 cmd cid=0x11 ext=0x0 mode=1 seq=114 len=76 payload=00000000 00000000 00000500 
+t_ms=1892 cmd cid=0x14 ext=0x0 mode=1 seq=115 len=68
+t_ms=1951 cmd cid=0xa ext=0x0 mode=1 seq=116 len=132 payload=0c000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+t_ms=1951 cmd cid=0x5 ext=0x0 mode=1 seq=117 len=68 payload=00020000 
+t_ms=1952 cmd cid=0xc1 ext=0x0 mode=1 seq=118 len=264
+t_ms=1952 cmd cid=0xa ext=0x0 mode=1 seq=119 len=132 payload=0c000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+t_ms=1953 cmd cid=0xc1 ext=0x0 mode=1 seq=120 len=264
+t_ms=1976 cmd cid=0x9 ext=0x0 mode=1 seq=121 len=64 payload=
+t_ms=1977 call nicUpdateBss
+t_ms=1977 call cnmChMngrRequestPrivilege
+t_ms=1980 cmd cid=0x17 ext=0x0 mode=1 seq=122 len=68
+t_ms=1980 cmd cid=0x12 ext=0x0 mode=1 seq=123 len=180 payload=00010000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 fe000000 00070600 0000ff00 00000000 00000000 00010100 00000000 00000000 00000000 00000000 01010403 00010000 f03f0000 00000000 00000000 00000000 00000000 
+t_ms=1980 cmd cid=0x14 ext=0x0 mode=1 seq=124 len=68
+t_ms=1980 cmd cid=0x11 ext=0x0 mode=1 seq=125 len=76 payload=00010000 00000000 00000500 
+t_ms=1980 cmd cid=0x1c ext=0x0 mode=1 seq=126 len=88 payload=00010028 0302012a 00000400 a00f0000 00000000 00000000 
+t_ms=2017 call cnmChMngrHandleChEvent
+t_ms=2017 sta_state=0
+t_ms=2018 sta_state=0
+t_ms=2018 call authSendAuthFrame
+t_ms=2018 cmd cid=0x13 ext=0x0 mode=1 seq=127 len=268 payload=00410000 00000000 00000000 00000000 00000000 00000001 00000000 00000000 00000000 00000000 00000000 00000000 00000000 000006ff 00000000 00000000 00000000 03000000 00000000 01010000 00000000 00000000 10000000 40400000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 01010000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+t_ms=2018 cmd cid=0x13 ext=0x0 mode=1 seq=128 len=268 payload=00410000 00000000 00000000 0078c03f 40050101 00000001 00000000 00000000 00000000 00000000 00000000 00000000 00009500 000006ff 00000000 00000000 00000000 03000000 00004b00 01010000 00000000 00000000 10000000 00010001 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 01010000 be2c0000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+t_ms=2018 cmd cid=0x13 ext=0x0 mode=1 seq=129 len=268 payload=00410000 00000000 00000000 0078c03f 40050101 00000001 00000000 00000000 00000000 00000000 00000000 00000000 00009500 000006ff 00000000 00000000 00000000 03000000 00004b00 01010000 00000000 00000000 10000000 00010001 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 01010000 be2c0000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+t_ms=2018 mgmt type=0 subtype=11 txd_len=32 frame_len=30 txd=0x2110003e 0x80026406 0x801e020b 0x800ef000 0x0 0x220 0x4b0000 0xb0000 auth_alg_seq=0x10000 status=0x0
+t_ms=2034 call saaFsmRunEventRxAuth
+t_ms=2034 sta_state=1
+t_ms=2034 call assocSendReAssocReqFrame
+t_ms=2035 mgmt type=0 subtype=0 txd_len=32 frame_len=249 txd=0x21100119 0x80026406 0x801e0200 0x800ff000 0x0 0x221 0x4b0000 0x0 cap_listen=0xa1111
+t_ms=2039 call saaFsmRunEventRxAssoc
+t_ms=2039 call nicUpdateBss
+t_ms=2040 sta_state=2
+t_ms=2041 cmd cid=0x1d ext=0x0 mode=1 seq=130 len=108 payload=0f00ff03 00000300 00000f00 ff030000 07000000 07000f00 5e000200 00000300 07002f00 02000000 00000000 
+t_ms=2041 cmd cid=0xb0 ext=0x0 mode=1 seq=131 len=136
+t_ms=2041 cmd cid=0xca ext=0x0 mode=1 seq=132 len=392
+t_ms=2041 cmd cid=0xb1 ext=0x0 mode=1 seq=133 len=124
+t_ms=2041 cmd cid=0x7f ext=0x0 mode=1 seq=134 len=70
+t_ms=2041 cmd cid=0x12 ext=0x0 mode=1 seq=135 len=180 payload=00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000100 c03f4005 00004b00 03070678 00000500 00000000 00000000 00022803 00010101 00001500 07010101 2a004005 01010400 00010000 e43f003c fcff0000 00000000 00000000 00000000 
+t_ms=2041 cmd cid=0x13 ext=0x0 mode=1 seq=136 len=268 payload=00410000 00000000 02000a00 0078c03f 40050101 02ff0001 ffff0000 00000000 00000000 01000000 ef000000 00000000 03009501 000006ff b2788903 faffcf03 faffcf23 03120000 00004b00 01010000 00000000 00000000 10000000 00010001 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 01010000 be2c0000 0108080e 0058042f 4ec96fc9 27de018f 00000000 fefffaff ffffffff ffffffff 00000000 00000000 00000000 00000000 00000000 00000000 
+t_ms=2041 cmd cid=0x30 ext=0x0 mode=1 seq=137 len=88
+t_ms=2043 cmd cid=0x81 ext=0x0 mode=0 seq=138 len=64
+t_ms=2065 data len=205 frame_len=141 wmm=0 txd=0x60a00ad 0x80608406 0x80000000 0x1000f000 0x0 0x201 0x4b0000 0x30000000 
+t_ms=2074 data len=177 frame_len=113 wmm=0 txd=0x60a0091 0x80608406 0x80000000 0x1000f000 0x0 0x202 0x4b0000 0x30000000 
+t_ms=2074 call wlanoidSetAddKey
+t_ms=2074 cmd cid=0x7 seq=139 len=128 head16=01010100 00000000 00000004 00100600 (key material not printed)
+t_ms=2076 call wlanoidSetAddKey
+t_ms=2076 cmd cid=0x7 seq=140 len=128 head16=01000000 00000000 00000004 01100500 (key material not printed)
+t_ms=2077 call wlanoidSetAddKey
+t_ms=2077 cmd cid=0x7 seq=141 len=128 head16=01000000 00000000 00000006 03100000 (key material not printed)
+t_ms=2079 cmd cid=0x1c ext=0x0 mode=1 seq=142 len=88 payload=00010100 00000000 00000400 00000000 00000000 00000000 
+t_ms=2079 cmd cid=0x5 ext=0x0 mode=1 seq=143 len=68 payload=00020000 
+t_ms=2079 cmd cid=0xca ext=0x0 mode=1 seq=144 len=392
+t_ms=2079 cmd cid=0x90 ext=0x0 mode=1 seq=145 len=68
+t_ms=2080 cmd cid=0x3d ext=0x0 mode=1 seq=146 len=128
+t_ms=2112 call nicPmIndicateBssConnected
+t_ms=2112 cmd cid=0x16 ext=0x0 mode=1 seq=147 len=76 payload=00010200 64000000 01000000 
+t_ms=2112 cmd cid=0xb0 ext=0x0 mode=1 seq=148 len=136
+t_ms=2120 cmd cid=0x81 ext=0x0 mode=0 seq=149 len=64
+t_ms=2156 cmd cid=0xa ext=0x0 mode=1 seq=150 len=132 payload=0c000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+t_ms=2156 data len=150 frame_len=86 wmm=0 txd=0x20a0076 0x80008406 0x0 0x1000f002 0x0 0x203 0x0 0x30000000 
+t_ms=2161 cmd cid=0xc1 ext=0x0 mode=1 seq=151 len=264
+t_ms=2162 cmd cid=0xa ext=0x0 mode=1 seq=152 len=132 payload=0c000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+t_ms=2162 cmd cid=0xc1 ext=0x0 mode=1 seq=153 len=264
+t_ms=2163 cmd cid=0xa2 ext=0x0 mode=1 seq=154 len=1564
+t_ms=2164 cmd cid=0xa2 ext=0x0 mode=1 seq=155 len=1564
+t_ms=2165 cmd cid=0xa2 ext=0x0 mode=1 seq=156 len=1564
+t_ms=2166 cmd cid=0xa2 ext=0x0 mode=1 seq=157 len=1564
+t_ms=2166 data len=154 frame_len=90 wmm=0 txd=0x20a007a 0x80008406 0x0 0xf002 0x0 0x0 0x0 0x30000000 
+t_ms=2167 cmd cid=0x5 ext=0x0 mode=1 seq=158 len=68 payload=00000000 
+t_ms=2170 data len=422 frame_len=358 wmm=0 txd=0x20a0186 0x80008406 0x80000000 0x1000f002 0x0 0x204 0x4b0000 0x30000000 
+t_ms=2236 cmd cid=0x5 ext=0x0 mode=1 seq=159 len=68 payload=00020000 
+t_ms=2237 cmd cid=0x10 ext=0x0 mode=1 seq=160 len=76
+t_ms=2238 cmd cid=0x4b ext=0x0 mode=1 seq=161 len=84
+t_ms=2251 cmd cid=0xa2 ext=0x0 mode=1 seq=162 len=1564
+t_ms=2281 cmd cid=0x49 ext=0x0 mode=1 seq=163 len=1536
+t_ms=2281 cmd cid=0x49 ext=0x0 mode=1 seq=164 len=1536
+t_ms=2281 cmd cid=0x49 ext=0x0 mode=1 seq=165 len=1536
+t_ms=2281 cmd cid=0x49 ext=0x0 mode=1 seq=166 len=1536
+t_ms=2281 cmd cid=0x49 ext=0x0 mode=1 seq=167 len=1536
+t_ms=2281 cmd cid=0x49 ext=0x0 mode=1 seq=168 len=1536
+t_ms=2281 cmd cid=0x49 ext=0x0 mode=1 seq=169 len=1536
+t_ms=2281 cmd cid=0x49 ext=0x0 mode=1 seq=170 len=1536
+t_ms=2281 cmd cid=0x49 ext=0x0 mode=1 seq=171 len=1536
+t_ms=2287 data len=106 frame_len=42 wmm=0 txd=0x20a004a 0x80008406 0x80000000 0x1000f002 0x0 0x205 0x4b0000 0x30000000 
+t_ms=2289 data len=137 frame_len=73 wmm=0 txd=0x20a0069 0x80008406 0x0 0x1000f002 0x0 0x206 0x0 0x30000000 
+t_ms=2289 data len=153 frame_len=89 wmm=0 txd=0x20a0079 0x80008406 0x0 0xf002 0x0 0x0 0x0 0x30000000 
+t_ms=2303 data len=451 frame_len=387 wmm=0 txd=0x20a01a3 0x80008406 0x0 0xf002 0x0 0x0 0x0 0x30000000 
+t_ms=2303 data len=431 frame_len=367 wmm=0 txd=0x20a018f 0x80008406 0x0 0xf002 0x0 0x0 0x0 0x30000000 
+t_ms=2303 data len=451 frame_len=387 wmm=0 txd=0x20a01a3 0x80008406 0x0 0xf002 0x0 0x0 0x0 0x30000000 
+t_ms=2303 data len=431 frame_len=367 wmm=0 txd=0x20a018f 0x80008406 0x0 0xf002 0x0 0x0 0x0 0x30000000 
+t_ms=2304 cmd cid=0xa ext=0x0 mode=1 seq=172 len=132 payload=0c000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+t_ms=2304 cmd cid=0xc1 ext=0x0 mode=1 seq=173 len=264
+t_ms=2304 data len=451 frame_len=387 wmm=0 txd=0x20a01a3 0x80008406 0x0 0xf002 0x0 0x0 0x0 0x30000000 
+t_ms=2304 data len=431 frame_len=367 wmm=0 txd=0x20a018f 0x80008406 0x0 0xf002 0x0 0x0 0x0 0x30000000 
+t_ms=2305 data len=165 frame_len=101 wmm=0 txd=0x20a0085 0x80008406 0x0 0xf002 0x0 0x0 0x0 0x30000000 
+t_ms=2305 data len=145 frame_len=81 wmm=0 txd=0x20a0071 0x80008406 0x0 0xf002 0x0 0x0 0x0 0x30000000 
+t_ms=2314 data len=118 frame_len=54 wmm=0 txd=0x60a0056 0x80608406 0x0 0xf002 0x0 0x0 0x0 0x30000000 
+t_ms=2314 data len=174 frame_len=110 wmm=0 txd=0x20a008e 0x80008406 0x0 0xf002 0x0 0x0 0x0 0x30000000 
+t_ms=2316 data len=106 frame_len=42 wmm=0 txd=0x20a004a 0x80008406 0x80000000 0xf002 0x0 0x0 0x4b0000 0x30000000 
+t_ms=2350 data len=138 frame_len=74 wmm=0 txd=0x20a006a 0x80008406 0x0 0xf002 0x0 0x0 0x0 0x30000400 
+t_ms=2359 data len=138 frame_len=74 wmm=0 txd=0x20a006a 0x80008406 0x0 0xf002 0x0 0x0 0x0 0x30000400 
+t_ms=2359 data len=138 frame_len=74 wmm=0 txd=0x20a006a 0x80008406 0x0 0xf002 0x0 0x0 0x0 0x30000400 
+t_ms=2363 data len=146 frame_len=82 wmm=0 txd=0x20a0072 0x80008406 0x0 0xf002 0x0 0x0 0x0 0x30000400 
+t_ms=2364 data len=166 frame_len=102 wmm=0 txd=0x20a0086 0x80008406 0x0 0xf002 0x0 0x0 0x0 0x30000400 
+t_ms=2366 data len=167 frame_len=103 wmm=0 txd=0x20a0087 0x80008406 0x0 0xf002 0x0 0x0 0x0 0x30000400 
+t_ms=2367 data len=187 frame_len=123 wmm=0 txd=0x20a009b 0x80008406 0x0 0xf002 0x0 0x0 0x0 0x30000400 
+t_ms=2367 data len=183 frame_len=119 wmm=0 txd=0x20a0097 0x80008406 0x0 0xf002 0x0 0x0 0x0 0x30000400 
+t_ms=2367 data len=203 frame_len=139 wmm=0 txd=0x20a00ab 0x80008406 0x0 0xf002 0x0 0x0 0x0 0x30000400 
+t_ms=2421 data len=118 frame_len=54 wmm=0 txd=0x20a0056 0x80008406 0x0 0xf002 0x0 0x0 0x0 0x30000400 
+t_ms=2423 data len=118 frame_len=54 wmm=0 txd=0x20a0056 0x80008406 0x0 0xf002 0x0 0x0 0x0 0x30000400 
+t_ms=2426 data len=906 frame_len=842 wmm=0 txd=0x20a036a 0x80008406 0x0 0xf002 0x0 0x0 0x0 0x30000400 
+t_ms=2426 data len=212 frame_len=148 wmm=0 txd=0x20a00b4 0x80008406 0x0 0xf002 0x0 0x0 0x0 0x30000400 
+t_ms=2426 data len=232 frame_len=168 wmm=0 txd=0x20a00c8 0x80008406 0x0 0xf002 0x0 0x0 0x0 0x30000400 
+t_ms=2427 data len=922 frame_len=858 wmm=0 txd=0x20a037a 0x80008406 0x0 0xf002 0x0 0x0 0x0 0x30000400 
+t_ms=2446 data len=118 frame_len=54 wmm=0 txd=0x20a0056 0x80008406 0x0 0xf002 0x0 0x0 0x0 0x30000400 
+t_ms=2446 data len=345 frame_len=281 wmm=0 txd=0x20a0139 0x80008406 0x0 0xf002 0x0 0x0 0x0 0x30000400 
+t_ms=2531 data len=118 frame_len=54 wmm=0 txd=0x20a0056 0x80008406 0x0 0xf002 0x0 0x0 0x0 0x30000400 
+t_ms=2531 data len=118 frame_len=54 wmm=0 txd=0x20a0056 0x80008406 0x0 0xf002 0x0 0x0 0x0 0x30000400 
+t_ms=2531 data len=118 frame_len=54 wmm=0 txd=0x20a0056 0x80008406 0x0 0xf002 0x0 0x0 0x0 0x30000400 
+t_ms=2531 data len=118 frame_len=54 wmm=0 txd=0x20a0056 0x80008406 0x0 0xf002 0x0 0x0 0x0 0x30000400 
+t_ms=2923 cmd cid=0xa2 ext=0x0 mode=1 seq=174 len=1564
+t_ms=2925 cmd cid=0xa ext=0x0 mode=1 seq=175 len=132 payload=0c000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+t_ms=2925 cmd cid=0xc1 ext=0x0 mode=1 seq=176 len=264
+t_ms=2927 cmd cid=0xa2 ext=0x0 mode=1 seq=177 len=1564
+t_ms=2947 cmd cid=0xa2 ext=0x0 mode=1 seq=178 len=1564
+t_ms=3075 cmd cid=0x7e ext=0x0 mode=1 seq=179 len=376
+t_ms=3075 cmd cid=0x85 ext=0x0 mode=0 seq=180 len=92
+t_ms=3075 cmd cid=0x82 ext=0x0 mode=0 seq=181 len=76
+t_ms=3693 cmd cid=0xa2 ext=0x0 mode=1 seq=182 len=1564
+t_ms=3959 cmd cid=0xa1 ext=0x0 mode=1 seq=183 len=72
+t_ms=3963 cmd cid=0xa1 ext=0x0 mode=1 seq=184 len=72
+t_ms=3964 cmd cid=0xa1 ext=0x0 mode=1 seq=185 len=72
+t_ms=3973 cmd cid=0xa1 ext=0x0 mode=1 seq=186 len=72
+t_ms=3975 cmd cid=0xa1 ext=0x0 mode=1 seq=187 len=72
+t_ms=3978 cmd cid=0xa1 ext=0x0 mode=1 seq=188 len=72
+t_ms=3979 cmd cid=0xa1 ext=0x0 mode=1 seq=189 len=72
+t_ms=3982 cmd cid=0xa1 ext=0x0 mode=1 seq=190 len=72
+t_ms=3983 cmd cid=0xa1 ext=0x0 mode=1 seq=191 len=72
+t_ms=3987 cmd cid=0xa1 ext=0x0 mode=1 seq=192 len=72
+t_ms=3988 cmd cid=0xa1 ext=0x0 mode=1 seq=193 len=72
+t_ms=4097 cmd cid=0x7e ext=0x0 mode=1 seq=194 len=376
+t_ms=4097 cmd cid=0x85 ext=0x0 mode=0 seq=195 len=92
+t_ms=4097 cmd cid=0x82 ext=0x0 mode=0 seq=196 len=76
+t_ms=5126 cmd cid=0x7e ext=0x0 mode=1 seq=197 len=376
+t_ms=5126 cmd cid=0x85 ext=0x0 mode=0 seq=198 len=92
+t_ms=5126 cmd cid=0x82 ext=0x0 mode=0 seq=199 len=76
+t_ms=5172 cmd cid=0x81 ext=0x0 mode=0 seq=200 len=64
+t_ms=6150 cmd cid=0x7e ext=0x0 mode=1 seq=201 len=376
+t_ms=6150 cmd cid=0x85 ext=0x0 mode=0 seq=202 len=92
+t_ms=6150 cmd cid=0x82 ext=0x0 mode=0 seq=203 len=76
+t_ms=7174 cmd cid=0x7e ext=0x0 mode=1 seq=204 len=376
+t_ms=7174 cmd cid=0x85 ext=0x0 mode=0 seq=205 len=92
+t_ms=7174 cmd cid=0x82 ext=0x0 mode=0 seq=206 len=76
+t_ms=8200 cmd cid=0x7e ext=0x0 mode=1 seq=207 len=376
+t_ms=8200 cmd cid=0x85 ext=0x0 mode=0 seq=208 len=92
+t_ms=8200 cmd cid=0x82 ext=0x0 mode=0 seq=209 len=76
+t_ms=8201 cmd cid=0x81 ext=0x0 mode=0 seq=210 len=64
+commands=202 key_commands=3 mgmt_frames=2 data_tx=241 data_rx=148 tx_done_events=13

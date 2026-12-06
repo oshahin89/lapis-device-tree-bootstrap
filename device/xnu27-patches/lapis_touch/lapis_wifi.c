@@ -15,9 +15,15 @@
  *   - the station side of hakios (sys/board/sta.h) is ours: a scan is one SCAN_REQ_V2 (CID 0x03) over the channels
  *     asked for, the beacons and probe responses it hears come up RX ring 2 as 802.11 frames behind a CONNAC2X RX
  *     descriptor and are kept as hakios_sta_bss, and the firmware's SCAN_DONE (event 0x0d with our sequence) ends
- *     it. Darwin's Settings shows what the last scan heard. Joining is not done yet (EOPNOTSUPP).
+ *     it. Darwin's Settings shows what the last scan heard.
+ *   - a join is stock Android's, as traced (device/captures/lapis_wifi_stock_join_2026-12-06.txt): BSS info, a
+ *     channel request, the access point's record, open authentication and the association request as management
+ *     frames through TX15 behind a TXD, then the BSS connected and the record complete; with WPA2 the 4-way
+ *     handshake in here (lapis_wifi_crypto.h), its EAPOL frames through the data ring, and the keys to the
+ *     firmware. 802.11n at 20 MHz at most; WPA2-PSK with CCMP (and a TKIP group) or open; no PMF, no SAE.
  *   - en0 is made on a link of ours (sys/board/net.h), a radio, so that wifid and Settings find a Wi-Fi interface
- *     (iokit/Kernel/BoardWLAN.cpp does the rest); frames do not pass yet.
+ *     (iokit/Kernel/BoardWLAN.cpp does the rest); joined, frames pass as Ethernet both ways, the firmware
+ *     translating (TX ring 0, cut-through, out; the RX rings in).
  *
  * Nothing about the networks heard goes to the log (names, addresses): only counts and the descriptors' layout.
  *
@@ -175,6 +181,7 @@ lw_stop(int line)
 static int wlan_ccif_aperture_valid = 1;
 
 static void lw_ready(unsigned next_rx[4]) __attribute__((noreturn));
+static void lw_tx0_setup(void);		/* the data ring, set up by the bring-up with the others */
 
 /* the PMIF channel's transactions, one at a time with lapis_keys.c's (the wrappers follow the include) */
 extern lck_mtx_t lapis_pmif_lock;
@@ -205,13 +212,34 @@ pmic_wr(uint32_t sid, uint32_t addr, uint32_t value)
 
 /* ---- the radio, once the bring-up has handed it over ---- */
 
-#define LW_CMD_BASE     WLAN_DMA_POOL_BASE      /* our commands: a 4 KB buffer per TX slot, the pool's first 32 KB */
+#include <sys/random.h>
+#include "lapis_wifi_crypto.h"
+
+#define LW_CMD_BASE     WLAN_DMA_POOL_BASE      /* TX15's buffers: 4 KB per slot, the pool's first 32 KB */
 #define LW_SCAN_PAYLOAD 1192u                   /* CMD_SCAN_REQ_V2 */
 #define LW_BSS_MOST     64u
 #define LW_FRAME_MOST   WFDMA_RX_BUFFER
 
+/*
+ * The data ring, TX ring 0 (soc7_0's "AP DATA0"): CONNAC2X cut-through, as gen4m's halWpdmaWriteMsdu. The DMA
+ * descriptor covers the TXD (32 bytes) and the TXP after it (32: the MSDU token and the frame's address and length);
+ * the hardware fetches the frame itself from the address in the TXP. Each slot's buffer holds the three: TXD, TXP,
+ * the Ethernet frame at +64 (the firmware translates it to 802.11: the TXD says "802.3").
+ */
+#define LW_TX0_COUNT    32u
+#define LW_TX0_DESC     (WLAN_DMA_POOL_BASE + 0x10000u)
+#define LW_TX0_BUF      (WLAN_DMA_POOL_BASE + 0x20000u)
+#define LW_TX0_STRIDE   0x800u
+#define LW_TX0_PREFETCH 0x02000004u             /* soc7_0asicConnac2xWfdmaManualPrefetch: after RX0-7's, TX15's 0x02c00004 */
+#define WFDMA_TX0_PREFETCH (WFSYS_HOST_WFDMA + 0x600)
+
+/* the station's entries in the firmware's tables: as stock Android's join (device/captures/lapis_wifi_stock_join_2026-12-06.txt) */
+#define LW_WLAN_STA     6u                      /* the access point's WTBL entry */
+#define LW_WLAN_BMC     5u                      /* BSS 0's broadcast entry (the bring-up's BSS activation) */
+
 static LCK_GRP_DECLARE(lw_lock_group, "lapis-wifi");
 static LCK_MTX_DECLARE(lw_lock, &lw_lock_group);
+static LCK_MTX_DECLARE(lw_tx_lock, &lw_lock_group);
 
 static volatile int lw_up;              /* the radio is ours */
 static bool lw_powered = true;          /* as Darwin last asked (the radio itself stays on) */
@@ -221,6 +249,10 @@ static unsigned lw_rx_next[WFDMA_RX_RINGS];
 static unsigned lw_tx_slot;
 static uint8_t lw_seq = 0x40;
 static uint8_t lw_address[6];
+static int lw_tx0_ok;
+static unsigned lw_tx0_cidx;
+static uint16_t lw_token;
+static uint8_t lw_pid = 0x20;
 
 static volatile int lw_scanning;
 static volatile int lw_scan_done;
@@ -235,8 +267,27 @@ struct lw_bss {
 static struct lw_bss lw_new[LW_BSS_MOST], lw_heard[LW_BSS_MOST];
 static unsigned lw_new_count, lw_heard_count;
 
+/* the join: what the station is doing, and what the RX thread hands the joining thread */
+static volatile int lw_phase = HAKIOS_STA_IDLE;
+static volatile int lw_last_error;
+static volatile int lw_link_up;         /* frames pass (en0's link is up) */
+static volatile int lw_secure;          /* the keys are in: data frames go out protected */
+static struct hakios_sta_bss lw_bss_joined;
+static uint8_t lw_bssid[6];
+static volatile int lw_ch_granted, lw_ch_status;
+static uint8_t lw_ch_token;
+static volatile unsigned lw_mgmt_length;
+static uint8_t lw_mgmt[512];
+#define LW_EAPOL_SLOTS  4u
+#define LW_EAPOL_MOST   600u
+static uint8_t lw_eapol[LW_EAPOL_SLOTS][LW_EAPOL_MOST];
+static unsigned lw_eapol_length[LW_EAPOL_SLOTS];
+static volatile unsigned lw_eapol_in, lw_eapol_out;
+
 /* counts for the log */
 static unsigned lw_rx_events, lw_rx_frames, lw_rx_beacons, lw_rx_other, lw_layout_logged;
+static unsigned lw_rx_data, lw_rx_data_raw, lw_rx_eapol, lw_data_logged, lw_events_logged;
+static unsigned lw_tx_data, lw_tx_dropped;
 
 static uint32_t
 lw_le32(const uint8_t *p)
@@ -250,40 +301,64 @@ lw_le16(const uint8_t *p)
 	return (uint16_t)(p[0] | p[1] << 8);
 }
 
+static void
+lw_put32(uint8_t *p, uint32_t v)
+{
+	p[0] = (uint8_t)v;
+	p[1] = (uint8_t)(v >> 8);
+	p[2] = (uint8_t)(v >> 16);
+	p[3] = (uint8_t)(v >> 24);
+}
+
+static void
+lw_put16(uint8_t *p, uint16_t v)
+{
+	p[0] = (uint8_t)v;
+	p[1] = (uint8_t)(v >> 8);
+}
+
+/* the data ring, set up by the bring-up with TX15 and the RX rings, before the DMA is switched on */
+static void
+lw_tx0_setup(void)
+{
+	volatile uint32_t *d = (volatile uint32_t *)lw_va(LW_TX0_DESC);
+
+	for (unsigned i = 0; i < LW_TX0_COUNT; i++) {
+		d[4 * i] = 0;
+		d[4 * i + 1] = WFDMA_DESC_DONE;        /* (as halWpdmaInitTxRing: the CPU's) */
+		d[4 * i + 2] = 0;
+		d[4 * i + 3] = 0;
+	}
+	set_wfdma_ring(WFDMA_TX0, LW_TX0_DESC, LW_TX0_COUNT, 0);
+	write_control(WFDMA_TX0_PREFETCH, LW_TX0_PREFETCH);
+	lw_tx0_ok = wfdma_ring_matches(WFDMA_TX0, LW_TX0_DESC, LW_TX0_COUNT, 0) &&
+	    read_status(WFDMA_TX0_PREFETCH) == LW_TX0_PREFETCH;
+	printf("LAPIS WIFI: data ring (TX0): %s\n", lw_tx0_ok ? "set up" : "NOT SET UP (no frames will be sent)");
+}
+
 /*
- * One command through TX ring 15, as wfdma_submit_set() builds them: the CONNAC2X command header (length, the
- * port/queue word, the length after the TXD, sequence, "set", CID) and the payload after the 64-byte header. Returns
- * when the device has taken it (its DIDX past the slot); the firmware's answer, if any, comes up RX ring 2.
+ * `length` bytes, as they are (a command with its header, or a management frame behind its TXD), through TX ring 15.
+ * Returns when the device has taken them (its DIDX past the slot). With lw_tx_lock held.
  */
 static int
-lw_cmd(uint8_t cid, const uint8_t *payload, uint32_t size)
+lw_tx15(const uint8_t *data, uint32_t length, unsigned what)
 {
 	unsigned slot = lw_tx_slot;
-	uint32_t length = 64u + size;
 	uint32_t buffer = LW_CMD_BASE + slot * 0x1000u;
 
 	if (length > 0x1000u) {
 		return EINVAL;
 	}
 	if (!wait_status_ms(WFDMA_TX15 + 12, UINT32_MAX, slot, 200)) {
-		printf("LAPIS WIFI: TX15 busy before CID %#x (DIDX %u, slot %u)\n", cid, read_status(WFDMA_TX15 + 12), slot);
+		printf("LAPIS WIFI: TX15 busy before %#x (DIDX %u, slot %u)\n", what, read_status(WFDMA_TX15 + 12), slot);
 		return EBUSY;
 	}
-	volatile uint8_t *b = (volatile uint8_t *)lw_va(buffer);
-	for (unsigned i = 0; i < 64; i++) {
-		b[i] = 0;
+	volatile uint32_t *b = (volatile uint32_t *)lw_va(buffer);
+	for (unsigned i = 0; i < (length + 3u) / 4u; i++) {
+		uint32_t v = 0;
+		memcpy(&v, data + 4 * i, MIN(4u, length - 4 * i));
+		b[i] = v;
 	}
-	for (unsigned i = 0; i < size; i++) {
-		b[64 + i] = payload[i];
-	}
-	volatile uint32_t *cmd = (volatile uint32_t *)lw_va(buffer);
-	if (++lw_seq == 0) {
-		lw_seq = 1;
-	}
-	cmd[0] = 0x01000000u | length;
-	cmd[1] = 0x00010000u;
-	cmd[8] = length - 32u;
-	cmd[9] = ((uint32_t)lw_seq << 24) | 0x0001a000u | cid;
 	volatile uint32_t *tx = (volatile uint32_t *)lw_va(WFDMA_TEST_TX + slot * 16u);
 	tx[0] = buffer;
 	tx[1] = WFDMA_DESC_LAST | (length << 16);
@@ -292,9 +367,133 @@ lw_cmd(uint8_t cid, const uint8_t *payload, uint32_t size)
 	write_control(WFDMA_TX15 + 8, lw_tx_slot);
 	if (!wait_status_ms((uintptr_t)&tx[1], WFDMA_DESC_DONE, WFDMA_DESC_DONE, 1000) ||
 	    !wait_status_ms(WFDMA_TX15 + 12, UINT32_MAX, lw_tx_slot, 200)) {
-		printf("LAPIS WIFI: CID %#x not taken (TX %08x DIDX %u)\n", cid, tx[1], read_status(WFDMA_TX15 + 12));
+		printf("LAPIS WIFI: %#x not taken (TX %08x DIDX %u)\n", what, tx[1], read_status(WFDMA_TX15 + 12));
 		return EIO;
 	}
+	return 0;
+}
+
+/*
+ * One command, as wfdma_submit_set() builds them: the CONNAC2X command header (length, the port/queue word, the
+ * length after the TXD, sequence, "set", CID) and the payload after the 64-byte header. The firmware's answer, if
+ * any, comes up RX ring 2.
+ */
+static int
+lw_cmd(uint8_t cid, const uint8_t *payload, uint32_t size)
+{
+	static uint8_t c[0x1000];
+	uint32_t length = 64u + size;
+	int error;
+
+	if (length > sizeof(c)) {
+		return EINVAL;
+	}
+	lck_mtx_lock(&lw_tx_lock);
+	memset(c, 0, 64);
+	memcpy(c + 64, payload, size);
+	if (++lw_seq == 0) {
+		lw_seq = 1;
+	}
+	lw_put32(c, 0x01000000u | length);
+	lw_put32(c + 4, 0x00010000u);
+	lw_put32(c + 32, length - 32u);
+	lw_put32(c + 36, ((uint32_t)lw_seq << 24) | 0x0001a000u | cid);
+	error = lw_tx15(c, length, cid);
+	lck_mtx_unlock(&lw_tx_lock);
+	return error;
+}
+
+/*
+ * A management frame (authentication, association request) through TX ring 15 behind its TXD: CONNAC2X keeps
+ * management frames off the data rings (gen4m CFG_TX_MGMT_BY_DATA_Q 0: nicTxCmd, COMMAND_TYPE_MANAGEMENT_FRAME). The
+ * TXD is stock Android's for the same frames (the capture above): queue ALTX0, 802.11 header, the access point's
+ * WTBL entry, fixed rate 0x4b, a TX status asked for (PID).
+ */
+static int
+lw_mgmt_tx(const uint8_t *frame, unsigned length, uint32_t dw3)
+{
+	static uint8_t m[32 + 512];
+	unsigned subtype = (frame[0] >> 4) & 0xfu;
+	int error;
+
+	if (length > 512u) {
+		return EINVAL;
+	}
+	lck_mtx_lock(&lw_tx_lock);
+	if (++lw_pid >= 0x7f) {
+		lw_pid = 0x20;
+	}
+	lw_put32(m, 0x21100000u | (32u + length));
+	lw_put32(m + 4, 0x80026400u | LW_WLAN_STA);
+	lw_put32(m + 8, 0x801e0200u | subtype);
+	lw_put32(m + 12, dw3);
+	lw_put32(m + 16, 0);
+	lw_put32(m + 20, 0x200u | lw_pid);
+	lw_put32(m + 24, 0x004b0000u);
+	lw_put32(m + 28, subtype << 16);
+	memcpy(m + 32, frame, length);
+	error = lw_tx15(m, 32u + length, 0x100u | (subtype << 4));
+	lck_mtx_unlock(&lw_tx_lock);
+	return error;
+}
+
+/*
+ * An Ethernet frame through the data ring. The TXDs are stock Android's: EAPOL at a fixed rate with a TX status
+ * (queue 3, TID 6), other frames plain (queue 1), protected once the keys are in. Does not wait for the frame to go;
+ * a full ring drops it. With lw_tx_lock held.
+ */
+static int
+lw_data_tx(const uint8_t *frame, unsigned length, bool eapol)
+{
+	if (!lw_tx0_ok || length < 14u || length > HAKIOS_NET_FRAME_MAX) {
+		return EINVAL;
+	}
+	unsigned slot = lw_tx0_cidx, next = (slot + 1u) % LW_TX0_COUNT;
+	if (next == read_status(WFDMA_TX0 + 12) % LW_TX0_COUNT) {
+		lw_tx_dropped++;
+		return ENOBUFS;
+	}
+	uint32_t buffer = LW_TX0_BUF + slot * LW_TX0_STRIDE;
+	uint32_t w[16];
+	memset(w, 0, sizeof(w));
+	if (eapol) {
+		if (++lw_pid >= 0x7f) {
+			lw_pid = 0x20;
+		}
+		w[0] = 0x060a0000u | (32u + length);
+		w[1] = 0x80608400u | LW_WLAN_STA;
+		w[2] = 0x80000000u;
+		w[3] = 0x1000f000u;
+		w[5] = 0x200u | lw_pid;
+		w[6] = 0x004b0000u;
+	} else {
+		w[0] = 0x020a0000u | (32u + length);
+		w[1] = 0x80008400u | LW_WLAN_STA;
+		w[3] = 0x0000f000u | (lw_secure ? 2u : 0u);
+	}
+	w[7] = 0x30000000u;
+	lw_token = (uint16_t)((lw_token + 1u) & 0xffu);
+	w[8] = 0x8000u | lw_token;                     /* TXP: au2MsduId[0], valid */
+	w[10] = buffer + 64u;                          /* arPtrLen[0]: u4Ptr0 */
+	w[11] = (length & 0xfffu) | 0x8000u;           /* u2Len0, "MSDU last" (fillTxDescAppendByHostV2) */
+	volatile uint32_t *b = (volatile uint32_t *)lw_va(buffer);
+	for (unsigned i = 0; i < 16; i++) {
+		b[i] = w[i];
+	}
+	for (unsigned i = 0; i < (length + 3u) / 4u; i++) {
+		uint32_t v = 0;
+		memcpy(&v, frame + 4 * i, MIN(4u, length - 4 * i));
+		b[16 + i] = v;
+	}
+	volatile uint32_t *d = (volatile uint32_t *)lw_va(LW_TX0_DESC + slot * 16u);
+	d[0] = buffer;
+	d[2] = 0;
+	d[3] = 0;
+	d[1] = WFDMA_DESC_LAST | (64u << 16);
+	__asm__ volatile ("dsb sy" ::: "memory");
+	lw_tx0_cidx = next;
+	write_control(WFDMA_TX0 + 8, next);
+	lw_tx_data++;
 	return 0;
 }
 
@@ -308,6 +507,15 @@ lw_frequency(unsigned channel)
 		return 2484u;
 	}
 	return 5000u + 5u * channel;
+}
+
+static unsigned
+lw_channel_of(unsigned frequency)
+{
+	if (frequency == 2484u) {
+		return 14;
+	}
+	return frequency < 5000u ? (frequency - 2407u) / 5u : (frequency - 5000u) / 5u;
 }
 
 /* a beacon or a probe response: into the scan's list, by its BSSID (nothing of it to the log) */
@@ -371,6 +579,64 @@ lw_rx_beacon(const uint8_t *f, unsigned length, unsigned rxd_channel, int rssi)
 	lck_mtx_unlock(&lw_lock);
 }
 
+static void lw_lost(int error, const char *why);
+
+/* an authentication or association answer, a deauthentication or disassociation: from our access point, to us */
+static void
+lw_rx_mgmt(const uint8_t *f, unsigned length)
+{
+	unsigned subtype = (f[0] >> 4) & 0xfu;
+
+	if (length < 24u || memcmp(f + 4, lw_address, 6) != 0 || memcmp(f + 10, lw_bssid, 6) != 0) {
+		return;
+	}
+	if (subtype == 0xc || subtype == 0xa) {
+		unsigned reason = length >= 26u ? lw_le16(f + 24) : 0;
+		printf("LAPIS WIFI: the access point %s us (reason %u)\n", subtype == 0xc ? "DEAUTHENTICATES" : "DISASSOCIATES",
+		    reason);
+		if (lw_phase == HAKIOS_STA_JOINED) {
+			lw_lost(ECONNRESET, "deauthenticated");
+		}
+		lck_mtx_lock(&lw_lock);
+		lw_mgmt_length = MIN(length, sizeof(lw_mgmt));
+		memcpy(lw_mgmt, f, lw_mgmt_length);
+		lck_mtx_unlock(&lw_lock);
+		return;
+	}
+	if (subtype == 0xb || subtype == 0x1 || subtype == 0x3) {
+		lck_mtx_lock(&lw_lock);
+		lw_mgmt_length = MIN(length, sizeof(lw_mgmt));
+		memcpy(lw_mgmt, f, lw_mgmt_length);
+		lck_mtx_unlock(&lw_lock);
+	}
+}
+
+/* an Ethernet frame the firmware has translated: EAPOL to the handshake, the rest to en0 once frames pass */
+static void
+lw_rx_ethernet(const uint8_t *e, unsigned length)
+{
+	if (length < 14u) {
+		return;
+	}
+	unsigned type = (unsigned)e[12] << 8 | e[13];
+	lw_rx_data++;
+	if (type == 0x888eu) {
+		lw_rx_eapol++;
+		lck_mtx_lock(&lw_lock);
+		if (lw_eapol_in - lw_eapol_out < LW_EAPOL_SLOTS && length <= LW_EAPOL_MOST) {
+			unsigned slot = lw_eapol_in % LW_EAPOL_SLOTS;
+			memcpy(lw_eapol[slot], e, length);
+			lw_eapol_length[slot] = length;
+			lw_eapol_in++;
+		}
+		lck_mtx_unlock(&lw_lock);
+		return;
+	}
+	if (lw_link_up) {
+		hakios_net_input(e, length);
+	}
+}
+
 /*
  * One RX buffer. CONNAC2X RX descriptor (gen4m nic_connac2x_rx.h): DW0 byte count [15:0], packet type [31:27] (7:
  * the firmware's own, events; 2: a received frame); DW1 group valid [15:11]; DW2 header offset [15:14] (x2), header
@@ -395,20 +661,32 @@ lw_rx_buffer(unsigned ring, uint32_t pa, unsigned length)
 	    dw3 = lw_le32(lw_frame + 12);
 
 	if (((dw0 >> 16) & 0x380fu) == 0x3800u) {
-		/* an event: header (length, packet type), id, ..., sequence at +12 */
+		/* an event: header (length, packet type), id at +4, sequence at +5, its payload from +12 */
+		const uint8_t *event = lw_frame + WFDMA_RX_HEADER;
 		lw_rx_events++;
-		if (length >= WFDMA_RX_HEADER + 24u && lw_frame[WFDMA_RX_HEADER + 4] == 0x0du &&
-		    lw_frame[WFDMA_RX_HEADER + 12] == lw_scan_seq && lw_scanning) {
-			lw_scan_state = lw_le32(lw_frame + WFDMA_RX_HEADER + 16);
-			lw_scan_count = lw_le32(lw_frame + WFDMA_RX_HEADER + 20);
+		if (length < WFDMA_RX_HEADER + 16u) {
+			return;
+		}
+		if (lw_phase == HAKIOS_STA_JOINING && lw_events_logged < 24) {
+			lw_events_logged++;
+			printf("LAPIS WIFI: event %#x (seq %u, %u bytes) while joining\n", event[4], event[5], length);
+		}
+		if (event[4] == 0x0du && length >= WFDMA_RX_HEADER + 24u && event[12] == lw_scan_seq && lw_scanning) {
+			lw_scan_state = lw_le32(event + 16);
+			lw_scan_count = lw_le32(event + 20);
 			lw_scan_done = 1;
+		} else if (event[4] == 0x10u) {
+			/* EVENT_CH_PRIVILEGE: BSS, token, status (0: granted), channel ... (where it starts: checked by the log) */
+			printf("LAPIS WIFI: channel event: %02x %02x %02x %02x %02x %02x (token asked %u)\n", event[12], event[13],
+			    event[14], event[15], event[16], event[17], lw_ch_token);
+			lw_ch_status = event[12 + 2];
+			lw_ch_granted = 1;
 		}
 		return;
 	}
 	/*
 	 * a frame: received data (type 2), or a management frame the firmware passes up (type 7 with the SW type 0x3801,
-	 * as gen4m's nicRxProcessPacketType: beacons and probe responses come this way -- k63 counted them as "other",
-	 * the same number as SCAN_DONE's), with the same descriptor either way
+	 * as gen4m's nicRxProcessPacketType), with the same descriptor either way
 	 */
 	if ((dw0 >> 27) != 2u && ((dw0 >> 16) & 0x380fu) != 0x3801u) {
 		lw_rx_other++;
@@ -440,12 +718,29 @@ lw_rx_buffer(unsigned ring, uint32_t pa, unsigned length)
 		printf("LAPIS WIFI RX: ring %u len %u DW0 %08x DW1 %08x DW2 %08x DW3 %08x groups %#x frame at %u fc %#06x\n",
 		    ring, length, dw0, dw1, dw2, dw3, groups, at, fc);
 	}
-	if ((dw2 & (1u << 13)) || at >= bytes) {
-		return;         /* (translated to Ethernet: a data frame, not for the scan) */
+	if (at >= bytes) {
+		return;
+	}
+	if (dw2 & (1u << 13)) {
+		/* translated to Ethernet: destination, source, type (the type and length only to the log) */
+		if (lw_data_logged < 8) {
+			lw_data_logged++;
+			printf("LAPIS WIFI RX data: ring %u DW1 %08x DW2 %08x groups %#x at %u length %u type %02x%02x\n", ring,
+			    dw1, dw2, groups, at, bytes - at, bytes - at >= 14u ? lw_frame[at + 12] : 0,
+			    bytes - at >= 14u ? lw_frame[at + 13] : 0);
+		}
+		lw_rx_ethernet(lw_frame + at, bytes - at);
+		return;
+	}
+	if ((fc & 0x0cu) == 0x08u) {
+		lw_rx_data_raw++;       /* (an 802.11 data frame the firmware did not translate: not handled) */
+		return;
 	}
 	if ((fc & 0xfcu) == 0x80u || (fc & 0xfcu) == 0x50u) {
 		lw_rx_beacons++;
 		lw_rx_beacon(lw_frame + at, bytes - at, (dw3 >> 8) & 0xffu, rssi);
+	} else if ((fc & 0x0cu) == 0 && lw_phase != HAKIOS_STA_IDLE) {
+		lw_rx_mgmt(lw_frame + at, bytes - at);
 	}
 }
 
@@ -481,9 +776,14 @@ lw_rx_ring(unsigned ring)
 static const uint8_t lw_channels_2g[] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13 };
 static const uint8_t lw_channels_5g[] = { 36, 40, 44, 48, 149, 153, 157, 161, 165 };
 
+static int lw_leave(void);
+
 static int
 lw_power(bool on)
 {
+	if (!on && lw_phase != HAKIOS_STA_IDLE) {
+		(void)lw_leave();
+	}
 	lw_powered = on;
 	if (!on) {
 		lck_mtx_lock(&lw_lock);
@@ -501,6 +801,12 @@ lw_scan(const struct hakios_sta_scan *what)
 
 	if (!lw_powered) {
 		return ENETDOWN;
+	}
+	if (lw_phase == HAKIOS_STA_JOINED) {
+		return 0;               /* (no scans while joined: the radio stays on the network's channel; the last list stands) */
+	}
+	if (lw_phase != HAKIOS_STA_IDLE) {
+		return EBUSY;
 	}
 	memset(p, 0, sizeof(p));
 	if (what->frequency_count) {
@@ -602,17 +908,786 @@ lw_heard_each(void (*each)(const struct hakios_sta_bss *bss, void *context), voi
 	}
 }
 
+/* ---- the join ---- */
+
+/* what the access point's beacon says, as far as the join needs it */
+struct lw_ap {
+	unsigned channel, band;                 /* band: 1 2.4 GHz, 2 5 GHz (CMD_CH_PRIVILEGE's) */
+	const uint8_t *rates, *ext_rates, *ht_cap, *ht_op, *rsn;
+	unsigned rates_length, ext_rates_length;
+	bool wmm, erp_protect;
+	uint16_t rate_set, basic_set;           /* gen4m's RATE_SET_BIT_* */
+	uint8_t group_cipher;                   /* 00-0F-AC-n: 2 TKIP, 4 CCMP */
+	bool rsn_ok, mfp_required;
+	unsigned dtim;
+};
+
+static void
+lw_rates(struct lw_ap *ap, const uint8_t *r, unsigned n)
+{
+	static const struct { uint8_t rate, bit; } map[] = {
+		{ 2, 0 }, { 4, 1 }, { 11, 2 }, { 22, 3 }, { 12, 6 }, { 18, 7 }, { 24, 8 }, { 36, 9 }, { 48, 10 }, { 72, 11 },
+		{ 96, 12 }, { 108, 13 },
+	};
+	for (unsigned i = 0; i < n; i++) {
+		for (unsigned j = 0; j < sizeof(map) / sizeof(map[0]); j++) {
+			if ((r[i] & 0x7fu) == map[j].rate) {
+				ap->rate_set |= (uint16_t)(1u << map[j].bit);
+				if (r[i] & 0x80u) {
+					ap->basic_set |= (uint16_t)(1u << map[j].bit);
+				}
+			}
+		}
+	}
+}
+
+static int
+lw_suite_listed(const uint8_t *list, unsigned count, unsigned bytes_left, uint8_t type)
+{
+	for (unsigned i = 0; i < count && 4u * (i + 1u) <= bytes_left; i++) {
+		if (list[4 * i] == 0x00 && list[4 * i + 1] == 0x0f && list[4 * i + 2] == 0xac && list[4 * i + 3] == type) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+static void
+lw_parse_ap(const struct hakios_sta_bss *b, struct lw_ap *ap)
+{
+	memset(ap, 0, sizeof(*ap));
+	ap->channel = lw_channel_of(b->frequency);
+	ap->band = ap->channel <= 14u ? 1u : 2u;
+	ap->dtim = 1;
+	for (unsigned at = 0; at + 2u <= b->elements_length;) {
+		const uint8_t *e = b->elements + at;
+		unsigned id = e[0], len = e[1];
+		if (at + 2u + len > b->elements_length) {
+			break;
+		}
+		if (id == 1) {
+			ap->rates = e;
+			ap->rates_length = len;
+			lw_rates(ap, e + 2, len);
+		} else if (id == 50) {
+			ap->ext_rates = e;
+			ap->ext_rates_length = len;
+			lw_rates(ap, e + 2, len);
+		} else if (id == 3 && len == 1) {
+			ap->channel = e[2];
+		} else if (id == 5 && len >= 2) {
+			ap->dtim = e[3] ? e[3] : 1;
+		} else if (id == 42 && len >= 1) {
+			ap->erp_protect = (e[2] & 2u) != 0;
+		} else if (id == 45 && len >= 26) {
+			ap->ht_cap = e;
+		} else if (id == 61 && len >= 22) {
+			ap->ht_op = e;
+		} else if (id == 48 && len >= 2) {
+			ap->rsn = e;
+		} else if (id == 221 && len >= 7 && e[2] == 0x00 && e[3] == 0x50 && e[4] == 0xf2 && e[5] == 2 && e[6] == 0) {
+			ap->wmm = true;
+		}
+		at += 2u + len;
+	}
+	if (ap->rsn) {
+		/* version, group, pairwise list, AKM list, capabilities: WPA2 with a passphrase and CCMP is what is built */
+		const uint8_t *r = ap->rsn + 2;
+		unsigned left = ap->rsn[1];
+		if (left >= 8 && lw_le16(r) == 1 && r[2] == 0x00 && r[3] == 0x0f && r[4] == 0xac) {
+			ap->group_cipher = r[5];
+			unsigned pairwise = lw_le16(r + 6);
+			if (left >= 8u + 4u * pairwise + 2u) {
+				bool ccmp = lw_suite_listed(r + 8, pairwise, left - 8u, 4);
+				const uint8_t *a = r + 8 + 4 * pairwise;
+				unsigned akms = lw_le16(a), akm_left = left - 8u - 4u * pairwise - 2u;
+				bool psk = lw_suite_listed(a + 2, akms, akm_left, 2);
+				ap->rsn_ok = ccmp && psk && (ap->group_cipher == 4 || ap->group_cipher == 2);
+				if (akm_left >= 4u * akms + 2u) {
+					uint16_t caps = lw_le16(a + 2 + 4 * akms);
+					ap->mfp_required = (caps & 0x40u) != 0;
+				}
+			}
+		}
+	}
+	if (ap->band == 2u) {
+		ap->rate_set &= 0x3fc0u;        /* (OFDM only on 5 GHz) */
+		ap->basic_set &= 0x3fc0u;
+	}
+	if (ap->basic_set == 0) {
+		ap->basic_set = ap->band == 2u ? 0x0150u : 0x000fu;
+	}
+}
+
+/* our RSN element: WPA2, the access point's group cipher, CCMP, PSK, no capabilities (no PMF) */
+static unsigned
+lw_rsn_element(const struct lw_ap *ap, uint8_t *e)
+{
+	static const uint8_t rsn[] = { 48, 20, 1, 0, 0x00, 0x0f, 0xac, 4, 1, 0, 0x00, 0x0f, 0xac, 4, 1, 0, 0x00, 0x0f, 0xac, 2,
+		                       0, 0 };
+	memcpy(e, rsn, sizeof(rsn));
+	e[7] = ap->group_cipher;
+	return sizeof(rsn);
+}
+
+/* the station's record of the access point (CMD_UPDATE_STA_RECORD, 204 bytes as stock's): 802.11n at 20 MHz at most */
+static void
+lw_sta_record(uint8_t *p, const struct lw_ap *ap, unsigned state, unsigned aid, int rssi)
+{
+	memset(p, 0, 204);
+	p[0] = 0;                       /* ucStaIndex */
+	p[1] = 0x41;                    /* STA_TYPE_LEGACY_AP */
+	memcpy(p + 2, lw_bssid, 6);
+	lw_put16(p + 8, (uint16_t)aid);
+	lw_put16(p + 10, 10);           /* listen interval */
+	p[12] = 0;                      /* BSS 0 */
+	p[13] = (uint8_t)((ap->band == 2u ? 0x08u : 0x03u) | (ap->ht_cap ? 0x10u : 0u));    /* OFDM / HR-DSSS+ERP, HT */
+	lw_put16(p + 14, ap->rate_set);
+	lw_put16(p + 16, ap->basic_set);
+	p[18] = ap->wmm ? 1 : 0;        /* ucIsQoS */
+	p[20] = (uint8_t)state;
+	p[23] = 1;                      /* ucVersion */
+	if (ap->ht_cap) {
+		const uint8_t *h = ap->ht_cap + 2;
+		p[21] = 0xff;           /* ucMcsSet */
+		p[24] = h[3];           /* aucRxMcsBitmask: the access point's, one or two streams */
+		p[25] = h[4];
+		lw_put16(p + 40, (uint16_t)(lw_le16(h) & ~0x0042u));     /* u2HtCapInfo, without 40 MHz */
+		p[48] = h[2];           /* ucAmpduParam */
+	}
+	int rcpi = (rssi + 110) * 2;
+	p[50] = (uint8_t)(rcpi < 0 ? 0 : rcpi > 220 ? 220 : rcpi);
+	p[51] = 1;                      /* ucNeedResp */
+	p[54] = LW_WLAN_STA;
+	p[55] = 0xff;                   /* ucBMCWlanIndex */
+	p[72] = 3;                      /* ucRtsPolicy */
+	lw_put16(p + 78, 0x004b);       /* u2HwDefaultFixedRateCode */
+	p[80] = ap->ht_cap ? 1 : 0;     /* ucTxAmpdu */
+	p[81] = ap->ht_cap ? 1 : 0;     /* ucRxAmpdu */
+	lw_put32(p + 92, 0x10);         /* u4Flags */
+	p[96] = 0x40;                   /* BA sizes: 64 */
+	p[97] = 0x40;
+}
+
+/* the BSS (CMD_SET_BSS_INFO, 116 bytes as stock's) */
+static void
+lw_bss_info(uint8_t *p, const struct lw_ap *ap, const struct hakios_sta_bss *b, bool connected, bool secured)
+{
+	memset(p, 0, 116);
+	p[0] = 0;
+	p[1] = connected ? 0 : 1;       /* MEDIA_STATE_CONNECTED / DISCONNECTED */
+	p[2] = 0;                       /* infrastructure */
+	p[3] = b->ssid_length;
+	memcpy(p + 4, b->ssid, b->ssid_length);
+	memcpy(p + 36, lw_bssid, 6);
+	p[42] = ap->wmm ? 1 : 0;        /* ucIsQBSS */
+	lw_put16(p + 44, ap->rate_set);
+	lw_put16(p + 46, ap->basic_set);
+	p[48] = connected ? 0 : 0xfe;   /* ucStaRecIdxOfAP */
+	lw_put16(p + 50, 0x004b);
+	p[52] = ap->band == 2u ? 3 : 1; /* ucNonHTBasicPhyType: OFDM / ERP */
+	p[53] = secured ? 7 : 0;        /* AUTH_MODE_WPA2_PSK / OPEN */
+	p[54] = secured ? 6 : 1;        /* ENUM_ENCRYPTION3_ENABLED / DISABLED */
+	p[55] = (uint8_t)((ap->band == 2u ? 0x08u : 0x03u) | (ap->ht_cap ? 0x10u : 0u));
+	p[58] = LW_WLAN_BMC;
+	/* CMD_SET_BSS_RLM_PARAM at 68: 20 MHz */
+	p[68] = 0;
+	p[69] = (uint8_t)ap->band;
+	p[70] = (uint8_t)ap->channel;
+	p[71] = 0;                      /* no secondary channel */
+	p[72] = ap->erp_protect ? 1 : 0;
+	if (ap->ht_op) {
+		const uint8_t *o = ap->ht_op + 2;
+		p[73] = o[2] & 3u;      /* HT protection */
+		lw_put16(p + 76, lw_le16(o + 5));   /* u2HtOpInfo3 */
+		lw_put16(p + 78, lw_le16(o + 3));   /* u2HtOpInfo2 */
+	}
+	p[81] = 1;                      /* short preamble */
+	p[82] = ap->band == 2u || (b->capability & 0x0400u) ? 1 : 0;   /* short slot time */
+	p[88] = 1;                      /* TX and RX streams */
+	p[89] = 1;
+	p[90] = 4;                      /* ucDBDCBand: auto */
+	p[93] = 1;                      /* ucNss */
+}
+
+static int
+lw_wait_flag(volatile int *flag, unsigned ms)
+{
+	for (unsigned waited = 0; !*flag && waited < ms; waited += 5) {
+		lw_sleep_ms(5);
+	}
+	return *flag;
+}
+
+/* the next management answer of the given subtype (auth 0xb, association response 1 or 3), or 0 */
+static unsigned
+lw_wait_mgmt(unsigned subtype, unsigned ms, uint8_t *out, unsigned most)
+{
+	for (unsigned waited = 0; waited <= ms; waited += 5) {
+		unsigned n = 0;
+		lck_mtx_lock(&lw_lock);
+		if (lw_mgmt_length && (((lw_mgmt[0] >> 4) & 0xfu) == subtype || ((lw_mgmt[0] >> 4) & 0xfu) == 0xcu ||
+		    ((lw_mgmt[0] >> 4) & 0xfu) == 0xau)) {
+			n = MIN(lw_mgmt_length, most);
+			memcpy(out, lw_mgmt, n);
+			lw_mgmt_length = 0;
+		}
+		lck_mtx_unlock(&lw_lock);
+		if (n) {
+			return n;
+		}
+		lw_sleep_ms(5);
+	}
+	return 0;
+}
+
+/* the next EAPOL frame from the access point (Ethernet, as received), or 0 */
+static unsigned
+lw_wait_eapol(unsigned ms, uint8_t *out)
+{
+	for (unsigned waited = 0; waited <= ms; waited += 5) {
+		unsigned n = 0;
+		lck_mtx_lock(&lw_lock);
+		if (lw_eapol_out != lw_eapol_in) {
+			unsigned slot = lw_eapol_out % LW_EAPOL_SLOTS;
+			n = lw_eapol_length[slot];
+			memcpy(out, lw_eapol[slot], n);
+			lw_eapol_out++;
+		}
+		lck_mtx_unlock(&lw_lock);
+		if (n) {
+			return n;
+		}
+		lw_sleep_ms(5);
+	}
+	return 0;
+}
+
+static void
+lw_mac_header(uint8_t *f, uint16_t fc)
+{
+	memset(f, 0, 24);
+	lw_put16(f, fc);
+	memcpy(f + 4, lw_bssid, 6);
+	memcpy(f + 10, lw_address, 6);
+	memcpy(f + 16, lw_bssid, 6);
+}
+
+/* EAPOL-Key (802.11 12.7.2), the descriptor at e = the frame's EAPOL header */
+#define LW_KEY_INFO     5
+#define LW_KEY_REPLAY   9
+#define LW_KEY_NONCE    17
+#define LW_KEY_RSC      65
+#define LW_KEY_MIC      81
+#define LW_KEY_DATA_LEN 97
+#define LW_KEY_DATA     99
+
+static int
+lw_eapol_send(uint8_t *frame, unsigned eapol_length, const uint8_t kck[16])
+{
+	uint8_t *e = frame + 14;
+	uint8_t mic[20];
+
+	memcpy(frame, lw_bssid, 6);
+	memcpy(frame + 6, lw_address, 6);
+	frame[12] = 0x88;
+	frame[13] = 0x8e;
+	memset(e + LW_KEY_MIC, 0, 16);
+	lwc_hmac_sha1(kck, 16, e, eapol_length, NULL, 0, NULL, 0, mic);
+	memcpy(e + LW_KEY_MIC, mic, 16);
+	lck_mtx_lock(&lw_tx_lock);
+	int error = lw_data_tx(frame, 14u + eapol_length, true);
+	lck_mtx_unlock(&lw_tx_lock);
+	return error;
+}
+
+static int
+lw_mic_ok(const uint8_t *e, unsigned eapol_length, const uint8_t kck[16])
+{
+	static uint8_t copy[LW_EAPOL_MOST];
+	uint8_t mic[20];
+	unsigned diff = 0;
+
+	if (eapol_length > sizeof(copy)) {
+		return 0;
+	}
+	memcpy(copy, e, eapol_length);
+	memset(copy + LW_KEY_MIC, 0, 16);
+	lwc_hmac_sha1(kck, 16, copy, eapol_length, NULL, 0, NULL, 0, mic);
+	for (unsigned i = 0; i < 16; i++) {
+		diff |= mic[i] ^ e[LW_KEY_MIC + i];
+	}
+	return diff == 0;
+}
+
+/* CMD_802_11_KEY (64 bytes): the pairwise key to the access point's entry, the group key to the broadcast one */
+static int
+lw_add_key(bool pairwise, uint8_t cipher, unsigned key_id, const uint8_t *key, unsigned key_length, const uint8_t *rsc)
+{
+	uint8_t p[64];
+
+	memset(p, 0, sizeof(p));
+	p[0] = 1;                       /* add */
+	p[1] = pairwise ? 1 : 0;        /* TX key */
+	p[2] = pairwise ? 1 : 0;        /* pairwise */
+	memcpy(p + 4, lw_bssid, 6);
+	p[10] = 0;                      /* BSS 0 */
+	p[11] = cipher == 2 ? 2 : 4;    /* CIPHER_SUITE_TKIP / CCMP, as stock's 4 */
+	p[12] = (uint8_t)key_id;
+	p[13] = (uint8_t)key_length;
+	p[14] = pairwise ? LW_WLAN_STA : LW_WLAN_BMC;
+	memcpy(p + 16, key, key_length);
+	if (rsc) {
+		memcpy(p + 48, rsc, 8);
+	}
+	int error = lw_cmd(0x07, p, sizeof(p));
+	memset(p, 0, sizeof(p));
+	return error;
+}
+
+/*
+ * WPA2's 4-way handshake (802.11 12.7.6) with key descriptor version 2 (HMAC-SHA1 MICs, AES key wrap): messages 1 and
+ * 3 from the access point, 2 and 4 from us through the data ring, then the keys to the firmware.
+ */
+static int
+lw_handshake(const struct lw_ap *ap, const uint8_t pmk[32], const uint8_t *rsn, unsigned rsn_length)
+{
+	static uint8_t in[LW_EAPOL_MOST], out[256], key_data[512];
+	uint8_t snonce[32], anonce[32], ptk[48], data[76], replay[8];
+	bool have_ptk = false;
+	int error = ETIMEDOUT;
+
+	read_random(snonce, sizeof(snonce));
+	for (unsigned frames = 0; frames < 8; frames++) {
+		unsigned n = lw_wait_eapol(frames == 0 ? 3000 : 2000, in);
+		if (n == 0) {
+			printf("LAPIS WIFI: handshake: no %s from the access point\n", have_ptk ? "message 3" : "message 1");
+			break;
+		}
+		const uint8_t *e = in + 14;
+		unsigned eapol_length = n - 14u;
+		if (eapol_length < LW_KEY_DATA || e[1] != 3 || (e[4] != 2 && e[4] != 254)) {
+			continue;
+		}
+		unsigned body = (unsigned)e[2] << 8 | e[3];
+		eapol_length = MIN(eapol_length, 4u + body);
+		unsigned info = (unsigned)e[LW_KEY_INFO] << 8 | e[LW_KEY_INFO + 1];
+		unsigned data_length = (unsigned)e[LW_KEY_DATA_LEN] << 8 | e[LW_KEY_DATA_LEN + 1];
+		if ((info & 7u) != 2u) {
+			printf("LAPIS WIFI: handshake: key descriptor version %u (only 2, HMAC-SHA1 and AES, is done)\n", info & 7u);
+			error = EOPNOTSUPP;
+			break;
+		}
+		if (LW_KEY_DATA + data_length > eapol_length || !(info & 0x0008u) || !(info & 0x0080u)) {
+			continue;       /* (not a pairwise message from the authenticator) */
+		}
+		if (!(info & 0x0100u)) {
+			/* message 1: the access point's nonce; the keys of both nonces; message 2 with our RSN element */
+			memcpy(anonce, e + LW_KEY_NONCE, 32);
+			memcpy(replay, e + LW_KEY_REPLAY, 8);
+			bool we_first = memcmp(lw_address, lw_bssid, 6) < 0;
+			memcpy(data, we_first ? lw_address : lw_bssid, 6);
+			memcpy(data + 6, we_first ? lw_bssid : lw_address, 6);
+			bool snonce_first = memcmp(snonce, anonce, 32) < 0;
+			memcpy(data + 12, snonce_first ? snonce : anonce, 32);
+			memcpy(data + 44, snonce_first ? anonce : snonce, 32);
+			lwc_prf(pmk, 32, "Pairwise key expansion", data, sizeof(data), ptk, sizeof(ptk));
+			have_ptk = true;
+			uint8_t *m = out + 14;
+			memset(out, 0, sizeof(out));
+			m[0] = e[0] == 2 ? 1 : e[0];   /* (802.1X-2001's version, as most supplicants) */
+			m[1] = 3;
+			m[4] = 2;
+			m[LW_KEY_INFO] = 0x01;          /* MIC, pairwise, version 2 */
+			m[LW_KEY_INFO + 1] = 0x0a;
+			memcpy(m + LW_KEY_REPLAY, replay, 8);
+			memcpy(m + LW_KEY_NONCE, snonce, 32);
+			m[LW_KEY_DATA_LEN] = 0;
+			m[LW_KEY_DATA_LEN + 1] = (uint8_t)rsn_length;
+			memcpy(m + LW_KEY_DATA, rsn, rsn_length);
+			unsigned length = LW_KEY_DATA + rsn_length;
+			m[2] = (uint8_t)((length - 4u) >> 8);
+			m[3] = (uint8_t)(length - 4u);
+			error = lw_eapol_send(out, length, ptk);
+			printf("LAPIS WIFI: handshake: message 1 in, message 2 %s\n", error ? "NOT SENT" : "out");
+			if (error) {
+				break;
+			}
+			continue;
+		}
+		if (!have_ptk) {
+			continue;
+		}
+		/* message 3: checked, the group key out of its key data, message 4, the keys in */
+		if (!lw_mic_ok(e, eapol_length, ptk)) {
+			printf("LAPIS WIFI: handshake: message 3's MIC is wrong: the passphrase is not the network's\n");
+			error = EAUTH;
+			break;
+		}
+		if (memcmp(e + LW_KEY_NONCE, anonce, 32) != 0 || !(info & 0x1000u) || data_length < 24u ||
+		    data_length > sizeof(key_data) + 8u) {
+			printf("LAPIS WIFI: handshake: message 3 is not one we can use (info %#x, key data %u)\n", info,
+			    data_length);
+			error = EPROTO;
+			break;
+		}
+		if (!lwc_aes_unwrap(ptk + 16, e + LW_KEY_DATA, data_length, key_data)) {
+			printf("LAPIS WIFI: handshake: message 3's key data does not unwrap\n");
+			error = EPROTO;
+			break;
+		}
+		const uint8_t *gtk = NULL;
+		unsigned gtk_length = 0, gtk_id = 0;
+		for (unsigned at = 0; at + 2u <= data_length - 8u;) {
+			const uint8_t *k = key_data + at;
+			if (k[0] == 0xdd && k[1] == 0) {
+				break;  /* (padding) */
+			}
+			if (at + 2u + k[1] > data_length - 8u) {
+				break;
+			}
+			if (k[0] == 0xdd && k[1] >= 6u + 16u && k[2] == 0x00 && k[3] == 0x0f && k[4] == 0xac && k[5] == 1) {
+				gtk_id = k[6] & 3u;
+				gtk = k + 8;
+				gtk_length = k[1] - 6u;
+			}
+			at += 2u + k[1];
+		}
+		uint8_t *m = out + 14;
+		memset(out, 0, sizeof(out));
+		m[0] = e[0] == 2 ? 1 : e[0];
+		m[1] = 3;
+		m[4] = 2;
+		m[LW_KEY_INFO] = 0x03;          /* secure, MIC, pairwise, version 2 */
+		m[LW_KEY_INFO + 1] = 0x0a;
+		memcpy(m + LW_KEY_REPLAY, e + LW_KEY_REPLAY, 8);
+		unsigned length = LW_KEY_DATA;
+		m[2] = (uint8_t)((length - 4u) >> 8);
+		m[3] = (uint8_t)(length - 4u);
+		error = lw_eapol_send(out, length, ptk);
+		printf("LAPIS WIFI: handshake: message 3 in (group key %s, id %u), message 4 %s\n", gtk ? "found" : "MISSING",
+		    gtk_id, error ? "NOT SENT" : "out");
+		if (error) {
+			break;
+		}
+		lw_sleep_ms(20);        /* (message 4 goes out before the pairwise key is in, unprotected) */
+		error = lw_add_key(true, 4, 0, ptk + 32, 16, NULL);
+		if (!error && gtk) {
+			error = lw_add_key(false, ap->group_cipher, gtk_id, gtk, MIN(gtk_length, 32u), e + LW_KEY_RSC);
+		}
+		printf("LAPIS WIFI: handshake: keys %s\n", error ? "NOT TAKEN" : "in");
+		break;
+	}
+	memset(ptk, 0, sizeof(ptk));
+	memset(key_data, 0, sizeof(key_data));
+	return error;
+}
+
+static int lw_join_steps(const struct hakios_sta_join *what, const struct hakios_sta_bss *b);
+
 static int
 lw_join(const struct hakios_sta_join *what)
 {
-	(void)what;
-	printf("LAPIS WIFI: join asked for; not done yet\n");
-	return EOPNOTSUPP;
+	static struct hakios_sta_bss chosen;
+	bool found = false;
+	bool any_bssid = !(what->bssid[0] | what->bssid[1] | what->bssid[2] | what->bssid[3] | what->bssid[4] |
+	    what->bssid[5]);
+
+	if (!lw_powered) {
+		return ENETDOWN;
+	}
+	if (lw_phase != HAKIOS_STA_IDLE) {
+		(void)lw_leave();
+	}
+	/* the access point: the one asked for, or the network's heard best by the last scan */
+	lck_mtx_lock(&lw_lock);
+	for (unsigned i = 0; i < lw_heard_count; i++) {
+		const struct hakios_sta_bss *b = &lw_heard[i].bss;
+		if (b->ssid_length != what->ssid_length || memcmp(b->ssid, what->ssid, what->ssid_length) != 0) {
+			continue;
+		}
+		if (!any_bssid && memcmp(b->bssid, what->bssid, 6) != 0) {
+			continue;
+		}
+		if (!found || b->rssi > chosen.rssi) {
+			chosen = *b;
+			found = true;
+		}
+	}
+	lck_mtx_unlock(&lw_lock);
+	if (!found) {
+		printf("LAPIS WIFI: join: the network was not heard by the last scan\n");
+		lw_last_error = ENOENT;
+		return ENOENT;
+	}
+	lw_phase = HAKIOS_STA_JOINING;
+	lw_bss_joined = chosen;
+	memcpy(lw_bssid, chosen.bssid, 6);
+	lw_events_logged = 0;
+	int error = lw_join_steps(what, &chosen);
+	lw_last_error = error;
+	if (error) {
+		uint8_t p[116];
+		struct lw_ap ap;
+		lw_parse_ap(&chosen, &ap);
+		uint8_t abort[24];
+		memset(abort, 0, sizeof(abort));
+		abort[1] = lw_ch_token;
+		abort[2] = 1;           /* abort the channel request */
+		abort[10] = 4;
+		(void)lw_cmd(0x1c, abort, sizeof(abort));
+		lw_bss_info(p, &ap, &chosen, false, false);
+		(void)lw_cmd(0x12, p, sizeof(p));
+		memset(lw_bssid, 0, 6);
+		lw_phase = HAKIOS_STA_IDLE;
+		printf("LAPIS WIFI: join: FAILED (%d)\n", error);
+	}
+	return error;
+}
+
+static int
+lw_join_steps(const struct hakios_sta_join *what, const struct hakios_sta_bss *b)
+{
+	static uint8_t p[256], frame[512];
+	static uint8_t pmk[32];
+	struct lw_ap ap;
+	uint8_t rsn[24];
+	unsigned rsn_length = 0, aid = 0;
+	bool secured = what->security == HAKIOS_STA_WPA2_PSK;
+	int error;
+
+	lw_parse_ap(b, &ap);
+	printf("LAPIS WIFI: join: channel %u (%s GHz), RSSI %d, %s%s%s, %s\n", ap.channel, ap.band == 2u ? "5" : "2.4",
+	    b->rssi, ap.ht_cap ? "802.11n" : "legacy", ap.wmm ? ", WMM" : "", ap.rsn ? ", RSN" : "",
+	    secured ? "WPA2 with a passphrase" : "open");
+	if (ap.band == 2u && !lw_5g) {
+		return EOPNOTSUPP;
+	}
+	if (secured) {
+		if (!ap.rsn || !ap.rsn_ok) {
+			printf("LAPIS WIFI: join: the network does not offer WPA2-PSK with CCMP (RSN %s)\n", ap.rsn ? "other" :
+			    "absent");
+			return EOPNOTSUPP;
+		}
+		if (ap.mfp_required) {
+			printf("LAPIS WIFI: join: the network requires protected management frames, which are not done\n");
+			return EOPNOTSUPP;
+		}
+		rsn_length = lw_rsn_element(&ap, rsn);
+		if (what->passphrase_length) {
+			uint64_t start = mach_absolute_time(), ns;
+			lwc_pbkdf2_psk(what->passphrase, what->passphrase_length, what->ssid, what->ssid_length, pmk);
+			absolutetime_to_nanoseconds(mach_absolute_time() - start, &ns);
+			printf("LAPIS WIFI: join: the passphrase's key made in %llu ms\n", ns / 1000000ULL);
+		} else {
+			memcpy(pmk, what->pmk, 32);
+		}
+	} else if (b->capability & 0x0010u) {
+		printf("LAPIS WIFI: join: the network is protected and no passphrase was given\n");
+		return EINVAL;
+	}
+
+	/* what stock Android sends, in its order: RX filter, BSS (disconnected), a channel, the record, auth, assoc */
+	memset(p, 0, 68);
+	p[0] = 0x0c;
+	(void)lw_cmd(0x0a, p, 68);
+	lw_bss_info(p, &ap, b, false, secured);
+	if ((error = lw_cmd(0x12, p, 116)) != 0) {
+		return error;
+	}
+	if (++lw_ch_token == 0) {
+		lw_ch_token = 1;
+	}
+	memset(p, 0, 24);
+	p[0] = 0;
+	p[1] = lw_ch_token;
+	p[2] = 0;                       /* request */
+	p[3] = (uint8_t)ap.channel;
+	p[4] = 0;                       /* 20 MHz: no secondary channel */
+	p[5] = (uint8_t)ap.band;
+	p[6] = 0;
+	p[7] = (uint8_t)ap.channel;
+	p[10] = 4;                      /* DBDC: auto */
+	lw_put32(p + 12, 4000);         /* ms */
+	lw_ch_granted = 0;
+	if ((error = lw_cmd(0x1c, p, 24)) != 0) {
+		return error;
+	}
+	if (!lw_wait_flag(&lw_ch_granted, 1500) || lw_ch_status != 0) {
+		printf("LAPIS WIFI: join: the channel %s\n", lw_ch_granted ? "was refused" : "was not granted (no event)");
+		return ETIMEDOUT;
+	}
+	lw_sta_record(p, &ap, 0, 0, b->rssi);
+	if ((error = lw_cmd(0x13, p, 204)) != 0) {
+		return error;
+	}
+
+	/* open system authentication: sequence 1, and the answer's status */
+	unsigned n = 0;
+	for (unsigned attempt = 0; attempt < 3 && n == 0; attempt++) {
+		lw_mac_header(frame, 0x00b0);
+		memset(frame + 24, 0, 6);
+		frame[26] = 1;          /* sequence 1 */
+		lck_mtx_lock(&lw_lock);
+		lw_mgmt_length = 0;
+		lck_mtx_unlock(&lw_lock);
+		if ((error = lw_mgmt_tx(frame, 30, 0x800ef000u)) != 0) {
+			return error;
+		}
+		n = lw_wait_mgmt(0xb, 300, frame, sizeof(frame));
+	}
+	if (n < 30u || ((frame[0] >> 4) & 0xfu) != 0xb || lw_le16(frame + 28) != 0) {
+		printf("LAPIS WIFI: join: authentication %s (status %u)\n", n ? "REFUSED" : "NOT ANSWERED",
+		    n >= 30u ? lw_le16(frame + 28) : 0);
+		return n ? ECONNREFUSED : ETIMEDOUT;
+	}
+	printf("LAPIS WIFI: join: authenticated\n");
+
+	/* association: capabilities, listen interval, the name, rates, RSN, HT, WMM */
+	unsigned at = 24;
+	lw_mac_header(frame, 0x0000);
+	lw_put16(frame + at, (uint16_t)(0x0001u | (secured ? 0x0010u : 0u) | (ap.band == 1u ? 0x0020u : 0u) |
+	    (b->capability & 0x0400u)));
+	lw_put16(frame + at + 2, 10);
+	at += 4;
+	frame[at++] = 0;
+	frame[at++] = b->ssid_length;
+	memcpy(frame + at, b->ssid, b->ssid_length);
+	at += b->ssid_length;
+	if (ap.rates) {
+		memcpy(frame + at, ap.rates, 2u + ap.rates_length);
+		at += 2u + ap.rates_length;
+	}
+	if (ap.ext_rates) {
+		memcpy(frame + at, ap.ext_rates, 2u + ap.ext_rates_length);
+		at += 2u + ap.ext_rates_length;
+	}
+	if (secured) {
+		memcpy(frame + at, rsn, rsn_length);
+		at += rsn_length;
+	}
+	if (ap.ht_cap) {
+		uint8_t *h = frame + at;
+		memset(h, 0, 28);
+		h[0] = 45;
+		h[1] = 26;
+		lw_put16(h + 2, 0x002c);        /* SM power save off, short GI at 20 MHz; 20 MHz only */
+		h[4] = 0x17;                    /* A-MPDU: 64 KB, 4 us spacing */
+		h[5] = 0xff;                    /* MCS 0-7 */
+		at += 28;
+	}
+	if (ap.wmm) {
+		static const uint8_t wmm[] = { 221, 7, 0x00, 0x50, 0xf2, 2, 0, 1, 0 };
+		memcpy(frame + at, wmm, sizeof(wmm));
+		at += sizeof(wmm);
+	}
+	n = 0;
+	for (unsigned attempt = 0; attempt < 3 && n == 0; attempt++) {
+		lck_mtx_lock(&lw_lock);
+		lw_mgmt_length = 0;
+		lck_mtx_unlock(&lw_lock);
+		if ((error = lw_mgmt_tx(frame, at, 0x800ff000u)) != 0) {
+			return error;
+		}
+		n = lw_wait_mgmt(1, 500, p, sizeof(p));
+		if (n == 0) {
+			n = lw_wait_mgmt(3, 0, p, sizeof(p));
+		}
+	}
+	unsigned subtype = n ? (p[0] >> 4) & 0xfu : 0;
+	if (n < 30u || (subtype != 1 && subtype != 3) || lw_le16(p + 26) != 0) {
+		printf("LAPIS WIFI: join: association %s (status %u)\n", n ? "REFUSED" : "NOT ANSWERED",
+		    n >= 30u && (subtype == 1 || subtype == 3) ? lw_le16(p + 26) : 0);
+		return n ? ECONNREFUSED : ETIMEDOUT;
+	}
+	aid = lw_le16(p + 28) & 0x3fffu;
+	printf("LAPIS WIFI: join: associated (AID %u)\n", aid);
+
+	/* the BSS connected, the record complete: as stock's after the association answer */
+	if (ap.wmm) {
+		static const uint8_t wmm_params[44] = {
+			0x0f, 0x00, 0xff, 0x03, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x0f, 0x00, 0xff, 0x03, 0x00, 0x00,
+			0x07, 0x00, 0x00, 0x00, 0x07, 0x00, 0x0f, 0x00, 0x5e, 0x00, 0x02, 0x00, 0x00, 0x00, 0x03, 0x00,
+			0x07, 0x00, 0x2f, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		};
+		(void)lw_cmd(0x1d, wmm_params, sizeof(wmm_params));
+	}
+	lw_bss_info(p, &ap, b, true, secured);
+	if ((error = lw_cmd(0x12, p, 116)) != 0) {
+		return error;
+	}
+	lw_sta_record(p, &ap, 2, aid, b->rssi);
+	if ((error = lw_cmd(0x13, p, 204)) != 0) {
+		return error;
+	}
+	if (secured) {
+		error = lw_handshake(&ap, pmk, rsn, rsn_length);
+		memset(pmk, 0, sizeof(pmk));
+		if (error) {
+			return error;
+		}
+		lw_secure = 1;
+	}
+	/* the channel is the BSS's now; the power manager told; no power saving (CAM) */
+	memset(p, 0, 24);
+	p[1] = lw_ch_token;
+	p[2] = 1;
+	p[10] = 4;
+	(void)lw_cmd(0x1c, p, 24);
+	memset(p, 0, 12);
+	p[1] = (uint8_t)ap.dtim;
+	lw_put16(p + 2, (uint16_t)aid);
+	lw_put16(p + 4, b->beacon_interval);
+	(void)lw_cmd(0x16, p, 12);
+	memset(p, 0, 4);
+	(void)lw_cmd(0x05, p, 4);
+	lw_phase = HAKIOS_STA_JOINED;
+	lw_link_up = 1;
+	hakios_net_link_state(true);
+	printf("LAPIS WIFI: join: JOINED; frames pass (TX0 DIDX %u)\n", read_status(WFDMA_TX0 + 12));
+	return 0;
+}
+
+/* the network is gone (deauthenticated, disassociated) or left */
+static void
+lw_lost(int error, const char *why)
+{
+	if (lw_link_up) {
+		lw_link_up = 0;
+		hakios_net_link_state(false);
+	}
+	lw_secure = 0;
+	lw_phase = HAKIOS_STA_IDLE;
+	lw_last_error = error;
+	if (error) {
+		printf("LAPIS WIFI: the network is lost: %s\n", why);
+		hakios_sta_lost(error);
+	}
 }
 
 static int
 lw_leave(void)
 {
+	static uint8_t p[116];
+
+	if (lw_phase == HAKIOS_STA_IDLE) {
+		return 0;
+	}
+	struct lw_ap ap;
+	lw_parse_ap(&lw_bss_joined, &ap);
+	if (lw_phase == HAKIOS_STA_JOINED) {
+		uint8_t f[26];
+		lw_mac_header(f, 0x00c0);
+		lw_put16(f + 24, 3);    /* deauthenticated: leaving */
+		(void)lw_mgmt_tx(f, sizeof(f), 0x800ef000u);
+	}
+	lw_lost(0, "left");
+	lw_bss_info(p, &ap, &lw_bss_joined, false, false);
+	(void)lw_cmd(0x12, p, sizeof(p));
+	memset(p, 0, 4);
+	(void)lw_cmd(0x14, p, 4);       /* CMD_REMOVE_STA_RECORD */
+	memset(lw_bssid, 0, 6);
+	printf("LAPIS WIFI: left the network\n");
 	return 0;
 }
 
@@ -620,7 +1695,11 @@ static void
 lw_state(struct hakios_sta_state *state)
 {
 	memset(state, 0, sizeof(*state));
-	state->phase = !lw_powered ? HAKIOS_STA_OFF : lw_scanning ? HAKIOS_STA_SCANNING : HAKIOS_STA_IDLE;
+	state->phase = !lw_powered ? HAKIOS_STA_OFF : lw_scanning ? HAKIOS_STA_SCANNING : lw_phase;
+	if (lw_phase != HAKIOS_STA_IDLE) {
+		state->bss = lw_bss_joined;
+	}
+	state->last_error = lw_last_error;
 }
 
 static unsigned
@@ -649,13 +1728,21 @@ static struct hakios_sta_ops lw_ops = {
 	.channels = lw_channel_list,
 };
 
-/* ---- en0's link (sys/board/net.h): a radio, no frames yet ---- */
+/* ---- en0's link (sys/board/net.h): a radio ---- */
 
 static bool
 lw_transmit(mbuf_t packet, size_t length)
 {
-	(void)packet; (void)length;
-	return false;
+	static uint8_t frame[HAKIOS_NET_FRAME_MAX];
+
+	if (!lw_link_up || length < 14u || length > sizeof(frame)) {
+		return false;
+	}
+	lck_mtx_lock(&lw_tx_lock);
+	bool sent = mbuf_copydata(packet, 0, length, frame) == 0 &&
+	    lw_data_tx(frame, (unsigned)length, frame[12] == 0x88 && frame[13] == 0x8e) == 0;
+	lck_mtx_unlock(&lw_tx_lock);
+	return sent;
 }
 
 static struct hakios_net_link lw_link = {
@@ -682,8 +1769,9 @@ lw_ready(unsigned next_rx[4])
 	memcpy(lw_link.address, lw_address, 6);
 	memcpy(lw_ops.address, lw_address, 6);
 	lw_up = 1;
-	printf("LAPIS WIFI: radio ready (TX15 CIDX %u DIDX %u; RX next %u %u %u %u)\n", lw_tx_slot,
-	    read_status(WFDMA_TX15 + 12), lw_rx_next[0], lw_rx_next[1], lw_rx_next[2], lw_rx_next[3]);
+	printf("LAPIS WIFI: radio ready (TX15 CIDX %u DIDX %u; RX next %u %u %u %u; TX0 %s)\n", lw_tx_slot,
+	    read_status(WFDMA_TX15 + 12), lw_rx_next[0], lw_rx_next[1], lw_rx_next[2], lw_rx_next[3],
+	    lw_tx0_ok ? "ready" : "NOT SET UP");
 
 	if (!hakios_net_attach(&lw_link)) {
 		printf("LAPIS WIFI: en0 not made (another link has it)\n");
@@ -700,11 +1788,13 @@ lw_ready(unsigned next_rx[4])
 		absolutetime_to_nanoseconds(mach_absolute_time() - last_report, &ns);
 		if (ns > 60ULL * NSEC_PER_SEC) {
 			last_report = mach_absolute_time();
-			printf("LAPIS WIFI: RX events %u frames %u beacons %u other %u; WM PC %08x\n", lw_rx_events,
-			    lw_rx_frames, lw_rx_beacons, lw_rx_other, read_status(WFSYS_PC_LOG));
+			printf("LAPIS WIFI: RX events %u frames %u beacons %u other %u data %u (EAPOL %u, untranslated %u); TX data "
+			    "%u dropped %u, TX0 CIDX %u DIDX %u; WM PC %08x\n", lw_rx_events, lw_rx_frames, lw_rx_beacons,
+			    lw_rx_other, lw_rx_data, lw_rx_eapol, lw_rx_data_raw, lw_tx_data, lw_tx_dropped,
+			    read_status(WFDMA_TX0 + 8), read_status(WFDMA_TX0 + 12), read_status(WFSYS_PC_LOG));
 		}
 		if (n == 0) {
-			lw_sleep_ms(lw_scanning ? 2 : 20);
+			lw_sleep_ms(lw_scanning || lw_phase == HAKIOS_STA_JOINING ? 2 : lw_link_up ? 4 : 20);
 		}
 	}
 }

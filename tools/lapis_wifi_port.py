@@ -14,6 +14,7 @@ for device/xnu27-patches/lapis_touch/lapis_wifi.c, which includes OUT_C:
   - the shim's checks of its own environment (MMU off, the LK device tree's reservation) are lw_pool_ok();
   - the scan probe hands over to lapis_wifi.c (lw_ready) once BSS 0 is active: the point just before the probe's
     SCAN_REQ_V2, which from there on is the driver's own, for each scan Darwin asks for;
+  - TX ring 0, the data ring, is set up with TX15 (lw_tx0_setup), before the DMA is switched on;
   - pmic_rd()/pmic_wr() are lapis_wifi.c's, which hold lapis_keys.c's lock of the PMIF channel around the shim's;
   - shim_main() is lw_bringup().
 """
@@ -152,6 +153,9 @@ def main():
     text = wrap_casts(text)
     text = edit(text, 'if (sctlr & 5u) {', 'if (0 && sctlr) {\t/* lapis_wifi.c: uncached mappings, not the MMU off */')
     text = edit(text, 'if (!wlan_dma_pool_matches(wlan_handoff_fdt)) {', 'if (!lw_pool_ok()) {')
+    # the data ring (TX ring 0) is set up with TX15 and the RX rings, before the DMA is switched on (lw_tx0_setup)
+    text = edit(text, '\twrite_control(WFDMA_TX15_PREFETCH, 0x02c00004u);\n',
+                '\twrite_control(WFDMA_TX15_PREFETCH, 0x02c00004u);\n\tlw_tx0_setup();\t/* lapis_wifi.c: the data ring */\n')
     anchor = ('wfdma_cap_checkpoint("after BSS activation", WFDMA_BSS_ON_TX + 1u,\n'
               '\t    &next_rx[2], frequency);\n')
     text = edit(text, anchor, anchor + '\tlw_ready(next_rx);\t/* lapis_wifi.c: the radio is the driver\'s from here */\n')
