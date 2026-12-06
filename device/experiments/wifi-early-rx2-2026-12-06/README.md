@@ -49,3 +49,25 @@ attribute either a packet or its arrival time.
 
 Stock boot_a was restored and hash-verified. Android completed
 boot and Wi-Fi was enabled. The matched passive scan is pending.
+
+## Matched passive scan on hardware
+
+[Sanitized capture](../../captures/lapis_wifi_early_rx2_passive_2026-12-06.txt).
+Fresh calibration and seven setup queries passed. The channel-6
+passive scan and BSS resume retired on TX. RX2 DIDX stayed at 0
+and DDONE stayed at 0x80 through all four early samples, relative
+to this run's own baseline. INT_STA changed from 0 to 0x08000000
+(TX bit only, without the RX2 bit seen in the no-scan control).
+The full window saw no newly completed RX descriptor, and the
+later capability query retired on TX but had no matching reply
+nor late SCAN_DONE.
+
+Unlike the no-scan control, there was no observed device-index
+progress without matching host descriptor completion. This
+narrows the failure to at or upstream of RX2 progress, not a
+parser missing a completed frame. It does not by itself distinguish
+firmware emission from RX ring credit or controller backpressure.
+The next comparison should check stock RX event-ring credit and
+producer state around dispatch without changing masks, RF or scan
+timing. Stock boot_a was restored and hash-verified, Android
+completed boot and Wi-Fi was enabled.
