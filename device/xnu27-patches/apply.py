@@ -790,6 +790,33 @@ def lapis_wifi(root):
          '\t\t\tkfree_data(raw, n);\n'
          '\t\t}\n'
          '\t}\n', before=False)
+    # k66 found Darwin 27's ASSOCIATE (656 bytes): 16.5's with mode, auth_lower and auth_upper as 32-bit words, so all
+    # after them is 4 bytes later (ssid_length 0x10, the name 0x14, the access point 0x34, the key's kind 0x44, the key
+    # 0x4c). wifid gives the key itself (kind 6, 32 bytes), made from the passphrase. Read into 16.5's struct here.
+    edit(root, 'bsd/dev/board/apple80211.c',
+         '\t/* (lengths and kinds only: the name, the access point and the key stay out of the log) */\n',
+         '\tif (request->req_len >= 656) {\t/* lapis: Darwin 27\'s layout (apply.py 20) */\n'
+         '\t\tuint8_t *raw = kalloc_data(0x8c, Z_WAITOK | Z_ZERO);\n'
+         '\t\tuint32_t word[3];\n'
+         '\n'
+         '\t\tif (raw == NULL || (error = copyin(request->req_data, raw, 0x8c)) != 0) {\n'
+         '\t\t\terror = raw == NULL ? ENOMEM : error;\n'
+         '\t\t} else {\n'
+         '\t\t\tmemcpy(word, raw + 4, sizeof(word));\n'
+         '\t\t\tasked->mode = (uint16_t)word[0];\n'
+         '\t\t\tasked->auth_lower = (uint16_t)word[1];\n'
+         '\t\t\tasked->auth_upper = (uint16_t)word[2];\n'
+         '\t\t\tmemcpy(&asked->ssid_length, raw + 0x10, offsetof(struct apple80211_assoc, rest) -\n'
+         '\t\t\t    offsetof(struct apple80211_assoc, ssid_length));\n'
+         '\t\t}\n'
+         '\t\tif (raw != NULL) {\n'
+         '\t\t\tmemset_s(raw, 0x8c, 0, 0x8c);\n'
+         '\t\t\tkfree_data(raw, 0x8c);\n'
+         '\t\t}\n'
+         '\t\tif (error != 0) {\n'
+         '\t\t\tgoto out;\n'
+         '\t\t}\n'
+         '\t}\n')
 
 
 def lapis_touch(root):
