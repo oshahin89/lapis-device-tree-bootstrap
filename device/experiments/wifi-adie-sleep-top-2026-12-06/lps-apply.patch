@@ -1,0 +1,175 @@
+--- a/twifi.c	2026-12-06 15:37:21.268916151 +0200
++++ b/twifi.c	2026-12-06 15:42:20.307443253 +0200
+@@ -539,6 +539,130 @@
+ }
+ #endif
+ 
++#ifdef LAPIS_WIFI_LOW_POWER_SETTING
++/*
++ * Replay of stock connsys_low_power_setting_mt6878_gen (MiCode lapis-v-oss mt6878_pos_gen.c, RC-mode branch, which
++ * Android uses: 0x18001374 = 0x02080706), generated statement by statement from the source: CFG_ON PWRCTRL0/RC/OSC,
++ * RGU_ON subsys power guard, CFG EMI ddr_en timeout, bus DCM and timeouts, debug AO, CLKGEN bus PLL dividers and the
++ * RF-SPI clock source (BPLL/13), the SPI MCU recorder, HOST_CSR sleep count, coex clock CGs, CMDBT fetch start and the
++ * 1024-word cmdbt program into SYSRAM 0x18050000. The final two writes (PWRCTRL0 bits 6 and 0: hardware-controlled
++ * conn_infra deep sleep) are left out unless LAPIS_WIFI_LPS_HW_SLEEP: the shim never wakes conn_infra through
++ * HOST_CSR 0x180601a0 and relies on software control.
++ */
++enum { LPS_MASK, LPS_SET, LPS_CLR, LPS_WRITE, LPS_DELAY_US, LPS_CMDBT };
++static const struct { uint8_t op; uint32_t address, value, mask; } lps_steps[] = {
++	{ LPS_MASK, 0x18001200U, 0x1000U, 0xF000U },
++	{ LPS_MASK, 0x18001200U, 0xD0000U, 0xF0000U },
++	{ LPS_WRITE, 0x18001354U, 0x2080706U, 0 },
++	{ LPS_CLR, 0x18001350U, 1U << 15, 0 },
++	{ LPS_WRITE, 0x18001364U, 0x2080706U, 0 },
++	{ LPS_CLR, 0x18001360U, 1U << 15, 0 },
++	{ LPS_WRITE, 0x18001374U, 0x2080706U, 0 },
++	{ LPS_CLR, 0x18001370U, 1U << 15, 0 },
++	{ LPS_WRITE, 0x18001384U, 0x2080706U, 0 },
++	{ LPS_CLR, 0x18001380U, 1U << 15, 0 },
++	{ LPS_SET, 0x18001348U, 1U << 3, 0 },
++	{ LPS_DELAY_US, 0, 30, 0 },
++	{ LPS_SET, 0x18001348U, 1U << 0, 0 },
++	{ LPS_SET, 0x18001348U, 1U << 1, 0 },
++	{ LPS_SET, 0x18001348U, 1U << 2, 0 },
++	{ LPS_SET, 0x18001340U, 1U << 4, 0 },
++	{ LPS_SET, 0x18001340U, 1U << 5, 0 },
++	{ LPS_SET, 0x18001340U, 1U << 6, 0 },
++	{ LPS_SET, 0x18001348U, 1U << 20, 0 },
++	{ LPS_CLR, 0x18001340U, 1U << 31, 0 },
++	{ LPS_CLR, 0x18001340U, 1U << 0, 0 },
++	{ LPS_MASK, 0x18001300U, 0x80706U, 0xFFFFFFU },
++	{ LPS_CLR, 0x18001304U, 1U << 16, 0 },
++	{ LPS_SET, 0x18001340U, 1U << 30, 0 },
++	{ LPS_MASK, 0x18001348U, 0xC0U, 0xF0U },
++	{ LPS_SET, 0x18001348U, 1U << 21, 0 },
++	{ LPS_MASK, 0x18000020U, 0x42540000U, 0xFFFF0040U },
++	{ LPS_MASK, 0x18000010U, 0x57460000U, 0xFFFF0040U },
++	{ LPS_SET, 0x18011100U, 1U << 18, 0 },
++	{ LPS_MASK, 0x18011100U, 0x3FF0U, 0x7FF0U },
++	{ LPS_SET, 0x18011100U, 1U << 15, 0 },
++	{ LPS_SET, 0x1800e110U, 1U << 14, 0 },
++	{ LPS_SET, 0x1800e110U, 1U << 16, 0 },
++	{ LPS_SET, 0x1800e104U, 1U << 14, 0 },
++	{ LPS_SET, 0x1800e104U, 1U << 16, 0 },
++	{ LPS_MASK, 0x1804b374U, 0xC63U, 0xC63U },
++	{ LPS_MASK, 0x1804b024U, 0x240U, 0x7F8U },
++	{ LPS_SET, 0x1804b024U, 1U << 0, 0 },
++	{ LPS_MASK, 0x1800e038U, 0x188U, 0x7F8U },
++	{ LPS_SET, 0x1800e038U, 1U << 0, 0 },
++	{ LPS_MASK, 0x1800e024U, 0x498U, 0x7F8U },
++	{ LPS_SET, 0x1800e024U, 1U << 0, 0 },
++	{ LPS_SET, 0x1804d000U, 1U << 9, 0 },
++	{ LPS_MASK, 0x1804d000U, 0x11DF0000U, 0xFFFF0000U },
++	{ LPS_SET, 0x1804d000U, 1U << 2, 0 },
++	{ LPS_SET, 0x1804d000U, 1U << 3, 0 },
++	{ LPS_SET, 0x1804d000U, 1U << 4, 0 },
++	{ LPS_CLR, 0x1804d000U, 1U << 9, 0 },
++	{ LPS_SET, 0x18012000U, 1U << 0, 0 },
++	{ LPS_SET, 0x18012004U, 1U << 0, 0 },
++	{ LPS_SET, 0x18012008U, 1U << 0, 0 },
++	{ LPS_SET, 0x1801200cU, 1U << 0, 0 },
++	{ LPS_CLR, 0x18012038U, 1U << 7, 0 },
++	{ LPS_SET, 0x18012038U, 1U << 6, 0 },
++	{ LPS_SET, 0x18012038U, 1U << 4, 0 },
++	{ LPS_SET, 0x18012034U, 1U << 0, 0 },
++	{ LPS_MASK, 0x18042320U, 0x1FFU, 0x31FFU },
++	{ LPS_SET, 0x18060380U, 1U << 31, 0 },
++	{ LPS_SET, 0x18060380U, 1U << 0, 0 },
++	{ LPS_WRITE, 0x18012064U, 0xFFFFFFFFU, 0 },
++	{ LPS_MASK, 0x18012074U, 0xFFFFU, 0xFFFFU },
++	{ LPS_CLR, 0x18012050U, 1U << 0, 0 },
++	{ LPS_WRITE, 0x18011050U, 0x18050200U, 0 },
++	{ LPS_CMDBT, 0, 0, 0 },
++#ifdef LAPIS_WIFI_LPS_HW_SLEEP
++	{ LPS_SET, 0x18001200U, 1U << 6, 0 },
++	{ LPS_SET, 0x18001200U, 1U << 0, 0 },
++#endif
++};
++
++static void apply_low_power_setting(void)
++{
++	uint64_t f;
++	__asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
++	for (unsigned i = 0; i < sizeof(lps_steps) / sizeof(lps_steps[0]); i++) {
++		volatile uint32_t *r = (volatile uint32_t *)(uintptr_t)lps_steps[i].address;
++		switch (lps_steps[i].op) {
++		case LPS_MASK:
++			*r = (*r & ~lps_steps[i].mask) | (lps_steps[i].value & lps_steps[i].mask);
++			break;
++		case LPS_SET:
++			*r = *r | lps_steps[i].value;
++			break;
++		case LPS_CLR:
++			*r = *r & ~lps_steps[i].value;
++			break;
++		case LPS_WRITE:
++			*r = lps_steps[i].value;
++			break;
++		case LPS_DELAY_US: {
++			uint64_t t0, t;
++			__asm__ volatile("mrs %0, cntvct_el0" : "=r"(t0));
++			do
++				__asm__ volatile("mrs %0, cntvct_el0" : "=r"(t));
++			while (t - t0 < f / 1000000u * lps_steps[i].mask + f / 1000000u * lps_steps[i].value);
++			break;
++		}
++		case LPS_CMDBT:
++			for (unsigned w = 0; w < 1024; w++)
++				*(volatile uint32_t *)(0x18050000UL + 4 * w) = stock_cmdbt_mt6878[w];
++			break;
++		}
++		__asm__ volatile("dsb sy" ::: "memory");
++	}
++	unsigned bad = 0;
++	for (unsigned w = 0; w < 1024; w++)
++		bad += read_status(0x18050000UL + 4 * w) != stock_cmdbt_mt6878[w];
++	con_hex2("LAPIS WIFI LPS SET", "steps=", sizeof(lps_steps) / sizeof(lps_steps[0]), " cmdbt_mismatch=", bad);
++	con_hex2("LAPIS WIFI LPS SET", "rfspi_ck=", read_status(0x18012038UL), " cmdbt_fetch=", read_status(0x18011050UL));
++}
++#endif
++
+ #ifdef LAPIS_WIFI_CONN_BLOCK_DIFF
+ #include "wifi_android_blocks.h"
+ /*
+@@ -601,6 +725,8 @@
+ }
+ #endif
+ 
++static int adie_id_verified;
++
+ static uint32_t read_adie_id(void)
+ {
+ 	uint32_t rst = read_status(ADIE_RSTB_REG), ck = read_status(0x18003120UL);
+@@ -674,6 +800,8 @@
+ #endif
+ 	con_hex2("LAPIS WIFI ADIE", "rstb_after=", read_status(ADIE_RSTB_REG), " spi_sta=", read_status(RF_SPI_BASE));
+ 	con_hex2("LAPIS WIFI ADIE", "chip_id(top spi 0x24)=", id, (id >> 16) == 0x6631u ? " MT6631_OK=" : " NOT_6631=", idle0);
++	if (id == 0x66318b01u)
++		adie_id_verified = 1;
+ 	return id;
+ }
+ 
+@@ -4621,6 +4749,13 @@
+ 	(void)read_adie_id();
+ #endif
+ #endif
++#ifdef LAPIS_WIFI_LOW_POWER_SETTING
++	/* stock order: A-die cfg -> AFE SW patch -> WBG cal -> PLL init (LK) -> low-power setting */
++	if (adie_id_verified)
++		apply_low_power_setting();
++	else
++		con_str("LAPIS WIFI LPS SET", "skipped: no verified MT6631 ID");
++#endif
+ #ifdef LAPIS_WIFI_CONNINFRA_ACK_PROBE
+ 	uint32_t off_ctl = read_status(CONNINFRA_OFF_POWER_CTL);
+ 	uint32_t off_ack = read_status(CONNINFRA_OFF_POWER_ACK);
+@@ -4830,6 +4965,9 @@
+ #elif defined(LAPIS_WIFI_BEFORE_SCAN_RESET_PROBE)
+ 	con_str("LAPIS WIFI", "WLAN WFDMA pre-scan reset checkpoint");
+ #elif defined(LAPIS_WIFI_SCAN_DISPATCH_WM_EXCEPTION_PROBE)
++#ifdef LAPIS_WIFI_LOW_POWER_SETTING
++	con_str("LAPIS WIFI", "WLAN WFDMA scan with stock low-power setting (software conn_infra sleep)");
++#endif
+ #ifdef LAPIS_WIFI_LPS_DIFF
+ 	con_str("LAPIS WIFI", "WLAN WFDMA scan with low-power-setting and cmdbt diff");
+ #endif

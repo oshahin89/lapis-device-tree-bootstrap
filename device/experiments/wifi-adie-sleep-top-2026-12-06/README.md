@@ -104,3 +104,29 @@ before SCAN_REQ_V2. No writes.
 
 - `artifacts/.wifi-lps-diff/wifi-lps-diff.img`
 - SHA-256 `59adafba1d165a010e68dd3d3ae3dfe607f7e048f1509e94ba0972ba67742801`
+
+## Low-power-setting diff on hardware
+
+[Capture](../../captures/lapis_wifi_lps_diff_2026-12-06.txt). 34 of 64
+words differ from Android, e.g. RF-SPI clock control `0x18012038` =
+`0x05050000` (Android `0x05050050`: BPLL, div-13 enable), OSC_CTL_0
+`0x18001300` = `0x00979628` (Android `0x00080706`), all four RC_CTL_1
+words `0x32656428` (Android `0x02080706`), CMDBT fetch start `0x18011050`
+= 0 (Android `0x00050200`), bus timeouts unset, HOST_CSR sleep count 0.
+All 1024 SYSRAM cmdbt words differ from the stock program (random
+contents). The stock low-power setting has never run on the shim path.
+Stock boot_a was restored and hash-verified; Android Wi-Fi enabled.
+
+## Next: replay the stock low-power setting
+
+`LAPIS_WIFI_LOW_POWER_SETTING` replays `connsys_low_power_setting_mt6878_gen`
+statement by statement, generated from MiCode `mt6878_pos_gen.c` (RC-mode
+branch, as Android: [ops](low-power-setting-ops.txt)), after the verified
+MT6631 ID / eFuse / PART2 / sleep-top and before WFSYS. It leaves out the
+last two writes (PWRCTRL0 bits 6 and 0, hardware-controlled conn_infra
+deep sleep): the shim never wakes conn_infra through HOST_CSR `0x180601a0`.
+The read-only diffs stay in the image and show what remains different
+just before SCAN_REQ_V2.
+
+- `artifacts/.wifi-lps-apply/wifi-lps-apply.img`
+- SHA-256 `1ad093c350c8609eaa58ce751fcdcb32041eb5c086b9ca16729e7caf142c7570`
