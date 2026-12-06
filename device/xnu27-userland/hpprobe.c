@@ -8,9 +8,14 @@
  * standard error, with the time AudioServices took. If the actuator then starts, the plug-in says "the actuator
  * plays"; if not, the audio server will not route haptics to it, whoever asks.
  * k86: each call's mach time, to set against the motor driver's "written at" (the delay the user feels).
- * AudioToolbox is opened with dlopen, so only libSystem is linked.
+ * k87: k86 showed the system sounds reach the motor 8-90 ms after the call (the driver adds ~1 ms), but UIKit's own
+ * feedbacks (long press, switches) never play. UIKit's -[UIDevice _feedbackSupportLevel] decides (0: none, 1, 2):
+ * printed at the start, with MobileGestalt's answers it reads.
+ * AudioToolbox, MobileGestalt and UIKit are opened with dlopen, so only libSystem and libobjc are linked.
  */
 #include <dlfcn.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
 #include <mach/mach_time.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -38,11 +43,41 @@ main(void)
 	play_fn alert = at ? (play_fn)dlsym(at, "AudioServicesPlayAlertSound") : NULL;
 
 	setvbuf(stderr, NULL, _IONBF, 0);
+	sleep(100);
+	{	/* k87: what UIKit and MobileGestalt say of the haptics */
+		void *mg = dlopen("/usr/lib/libMobileGestalt.dylib", RTLD_NOW);
+		int (*mgbool)(const void *) = mg ? (int (*)(const void *))dlsym(mg, "MGGetBoolAnswer") : NULL;
+		void *(*cfstr)(void *, const char *, uint32_t) = (void *(*)(void *, const char *, uint32_t))dlsym(RTLD_DEFAULT,
+		    "CFStringCreateWithCString");
+		static const char *const keys[] = { "DeviceSupportsHaptics", "DeviceSupportsClosedLoopHaptics",
+			"DeviceSupportsHapticsLevel2", "HapticFeedbackSupportLevel", "DeviceSupports1080p" };
+
+		if (mgbool != NULL && cfstr != NULL) {
+			for (unsigned i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+				fprintf(stderr, "hpprobe: MGGetBoolAnswer(%s) = %d\n", keys[i], mgbool(cfstr(NULL, keys[i], 0x08000100)));
+			}
+		} else {
+			fprintf(stderr, "hpprobe: no MobileGestalt (%s)\n", dlerror());
+		}
+		if (dlopen("/System/Library/PrivateFrameworks/UIKitCore.framework/UIKitCore", RTLD_NOW) != NULL) {
+			Class dev = objc_getClass("UIDevice");
+			id device = dev ? ((id (*)(Class, SEL))objc_msgSend)(dev, sel_registerName("currentDevice")) : NULL;
+			SEL level = sel_registerName("_feedbackSupportLevel");
+
+			if (device != NULL && class_respondsToSelector(object_getClass(device), level)) {
+				fprintf(stderr, "hpprobe: UIDevice _feedbackSupportLevel = %ld\n",
+				    ((long (*)(id, SEL))objc_msgSend)(device, level));
+			} else {
+				fprintf(stderr, "hpprobe: no UIDevice _feedbackSupportLevel\n");
+			}
+		} else {
+			fprintf(stderr, "hpprobe: no UIKitCore (%s)\n", dlerror());
+		}
+	}
 	if (play == NULL || alert == NULL) {
 		fprintf(stderr, "hpprobe: no AudioToolbox (%s)\n", dlerror());
 		return 1;
 	}
-	sleep(100);
 	for (int round = 0; round < 5; round++) {
 		for (unsigned i = 0; i < sizeof(sounds) / sizeof(sounds[0]); i++) {
 			uint64_t t0 = mach_absolute_time();
