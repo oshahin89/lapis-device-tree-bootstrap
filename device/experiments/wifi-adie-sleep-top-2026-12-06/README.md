@@ -37,3 +37,34 @@ rebuild matched the tested `wifi-no-bss0-pair` Image byte for byte.
 Apply `sleep-top.patch` to the isolated `wifi-no-bss0-pair` shim and add
 `-DLAPIS_WIFI_ADIE_SLEEP_TOP_PROBE` to its flags. Not flashed yet;
 boot_a was verified stock before building.
+
+## Hardware result
+
+[Capture](../../captures/lapis_wifi_adie_sleep_top_2026-12-06.txt).
+All 22 words were at hardware reset defaults at the handoff
+(`+0x10..0x28` = `0xa001..0xa007`, `+0x30..0x48` = `0xfffffff1..7`,
+`+0x50..0x68` = `1..7`, `+0x04` = `0xee01`), so the table really had
+never been programmed. All 22 were written and verified. The MT6631
+ID, eFuse, PART2 and the fresh PHY calibration (`0x81`) passed again.
+Scan TX retired (`0xc4e80000`); RX2 stayed at DIDX 6 / DDONE `0x20`
+with six offered credits, no new RX, no SCAN_DONE, no reply to the
+delayed `0x8a`. WM samples moved into `0x009011b8–0x00901214` within
+25 ms of the scan doorbell (the exception handler after an RF-SPI read
+per the N10 snapshot). Stock boot_a was restored and hash-verified;
+Android Wi-Fi enabled.
+
+The sleep-top table is now known-stock but is not sufficient.
+`consys_spi_clock_switch_mt6878` (26/64 MHz RF-SPI clock) is exported
+but no vendor Wi-Fi/BT/GPS module imports it.
+
+## Next: whole-block comparison against Android (read-only)
+
+[Android blocks, Wi-Fi on](../../captures/lapis_wifi_android_conn_blocks_2026-12-06.txt):
+conn_cfg `0x18003000–0x18003200`, AFE `0x18041000–0x1804113c`, RF-SPI
+`0x18042000–0x18042320`; 384 readable words (26 holes read `0xdeadfeed`).
+`LAPIS_WIFI_CONN_BLOCK_DIFF` (on top of the sleep-top image) reads
+the same 384 words just before the SCAN_REQ_V2 doorbell and logs only
+the words that differ, then runs the same scan. No writes.
+
+- `artifacts/.wifi-block-diff/wifi-block-diff.img`
+- SHA-256 `e04dadf8159f18bc47edd69bb902639f1a4ab042fd2dd42034cea4ae3d0a4dd8`
