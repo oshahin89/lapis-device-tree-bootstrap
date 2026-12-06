@@ -288,7 +288,45 @@ static int adie_spi_idle(void)
 	return 0;
 }
 
-static void read_adie_id(void)
+#ifdef LAPIS_WIFI_RC_PROBE
+/*
+ * The A-die's 26 MHz clock: on this board Wi-Fi/BT/GPS/MCU (SRCLKEN RC subsystems 6..9) take XO-BBCK2/RFCK1A of the
+ * MT6685, which the SRCLKEN RC (0x1c00d000) turns on when a subsystem asks. Per subsystem n: cfg +0x20+4n, status
+ * +0x114+4n; from the stock clkbuf.ko rc_cfg: bit 3 sw_srclken_rc_en (software owns the request), bits 5:4 sw_rc_req
+ * (bit 4 = sw_fpm_en, full-power mode). Android (Wi-Fi on): wf m08 cfg 0x1c029c82, mcu m09 0x1c029c82, bt m07
+ * 0x1c029c92, gps m06 0x1c029c82; central rc_cfg 0x110, cfg1 0x104014e5, cfg2 0x1010, cfg3 0x400f, cfg4 0x02020800,
+ * pmrc_en 0x190, subsys_inf 0x04003bff.
+ */
+#define SRCLKEN_RC_BASE	0x1c00d000UL
+
+static void wait_ms(unsigned ms)
+{
+	uint64_t t0, t, f;
+	__asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
+	__asm__ volatile("mrs %0, cntvct_el0" : "=r"(t0));
+	do
+		__asm__ volatile("mrs %0, cntvct_el0" : "=r"(t));
+	while (t - t0 < f / 1000 * ms);
+}
+
+static void log_srclken_rc(const char *when)
+{
+	static const struct { uint32_t off, android; } regs[] = {
+		{ 0x00, 0x110 }, { 0x04, 0x104014e5 }, { 0x08, 0x1010 }, { 0x1c, 0x400f }, { 0x5c, 0x02020800 },
+		{ 0x10, 0x190 }, { 0xbc, 0x04003bff }, { 0x20, 0x1c029c92 }, { 0x38, 0x1c029c82 }, { 0x3c, 0x1c029c92 },
+		{ 0x40, 0x1c029c82 }, { 0x44, 0x1c029c82 }, { 0x100, 0 }, { 0x104, 0 }, { 0x10c, 0 }, { 0x114, 0 },
+		{ 0x12c, 0 }, { 0x130, 0 }, { 0x134, 0 }, { 0x138, 0 },
+	};
+	con_str("LAPIS WIFI RC", when);
+	for (unsigned i = 0; i < sizeof(regs) / sizeof(regs[0]); i++) {
+		uint32_t v = read_status(SRCLKEN_RC_BASE + regs[i].off);
+		con_hex2("LAPIS WIFI RC", "off=", regs[i].off,
+		    regs[i].off >= 0x100 ? " sta=" : v == regs[i].android ? " ANDROID=" : " DIFFERS=", v);
+	}
+}
+#endif
+
+static uint32_t read_adie_id(void)
 {
 	uint32_t rst = read_status(ADIE_RSTB_REG), ck = read_status(0x18003120UL);
 	con_hex2("LAPIS WIFI ADIE", "rstb_reg=", rst, " top_ck=", ck);
@@ -312,7 +350,31 @@ static void read_adie_id(void)
 	}
 	con_hex2("LAPIS WIFI ADIE", "rstb_after=", read_status(ADIE_RSTB_REG), " spi_sta=", read_status(RF_SPI_BASE));
 	con_hex2("LAPIS WIFI ADIE", "chip_id(top spi 0x24)=", id, (id >> 16) == 0x6631u ? " MT6631_OK=" : " NOT_6631=", idle0);
+	return id;
 }
+
+#ifdef LAPIS_WIFI_RC_PROBE
+static void adie_clock_probe(void)
+{
+	log_srclken_rc("SRCLKEN RC before the A-die read");
+	/* conninfra's a_die_cfg first writes the co-clock type: 26M co-clock -> 1 at conn_reg[19] (0x18053800) + 0x3c */
+	con_hex2("LAPIS WIFI ADIE", "coclock_3c_before=", read_status(0x1805383cUL), " android=", 1);
+	*(volatile uint32_t *)0x1805383cUL = 1;
+	__asm__ volatile("dsb sy" ::: "memory");
+	if ((read_adie_id() >> 16) == 0x6631u)
+		return;
+	/* ask the RC for the clock ourselves: Wi-Fi (8) and MCU (9) in software mode, full power */
+	for (unsigned n = 8; n <= 9; n++) {
+		uintptr_t cfg = SRCLKEN_RC_BASE + 0x20 + 4 * n;
+		*(volatile uint32_t *)cfg = read_status(cfg) | (1u << 3) | (1u << 4);
+	}
+	__asm__ volatile("dsb sy" ::: "memory");
+	wait_ms(5);
+	log_srclken_rc("SRCLKEN RC after the software FPM request (wf, mcu)");
+	con_hex2("LAPIS WIFI PMIC", "mt6685_1b9a=", pmic_rd(9, 0x1b9a), " 118c=", pmic_rd(9, 0x118c));
+	(void)read_adie_id();
+}
+#endif
 #endif
 
 static void log_consys_pmic(const char *when)
@@ -4046,7 +4108,11 @@ static void try_wfsys_power(uint32_t top, uint32_t reset, uint32_t sleep,
 #if defined(LAPIS_WIFI_ADIE_ID_READ) && !defined(LAPIS_QEMU)
 	/* after the SPI master's sleep-top setup, as conninfra's spi_master_cfg runs before a_die_cfg (the first try,
 	 * at the handoff, read 0 with the reset released) */
-	read_adie_id();
+#ifdef LAPIS_WIFI_RC_PROBE
+	adie_clock_probe();
+#else
+	(void)read_adie_id();
+#endif
 #endif
 #ifdef LAPIS_WIFI_CONNINFRA_ACK_PROBE
 	uint32_t off_ctl = read_status(CONNINFRA_OFF_POWER_CTL);

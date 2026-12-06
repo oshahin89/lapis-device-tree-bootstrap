@@ -4138,3 +4138,28 @@ ID over the top SPI from the shim first (read only), then replay the configurati
   releases the reset if held, reads top SPI `0x24` and says whether it is MT6631, then the same scan.
 
 [First A-die ID read](captures/lapis_wifi_adie_id_2026-12-06.txt) (at the handoff, after the rails): the reset was held (`0x18001010` = 0x0a, 0x0b once released), top clock on (0x11), the SPI master idle, but top SPI `0x24` read 0. `wifi-adie-id2` reads it after the platform controls (the MT6631 sleep-top / SPI master fields), as conninfra's spi_master_cfg runs before a_die_cfg.
+
+[Second A-die ID read](captures/lapis_wifi_adie_id2_2026-12-06.txt) (after the platform controls): reset 0x0a -> 0x0b,
+SPI master idle, top SPI `0x24` still 0; scan still ends in the WM loop (PC `0xF03848BE`).
+
+### What precedes Android's A-die ID read (stock boot log + conninfra.ko)
+
+- Stock boot (`dmesg`, Wi-Fi on): `26M co-clock` (tcxo 0), `Consys HW version id(0x02050401)`, then
+  `A-die chip id: 0x66318b01`, efuse `0xa00000a6, 0xa880a800`. The SPI protocol in the shim matches the stock table
+  byte for byte (entry 5: status +0, busy bit 5, addr +0x50 | 0xb000, wdata +0x54, rdata +0x58).
+- `consys` DT reg list (`/sys/bus/platform/devices/18000000.consys/of_node/reg`): index 19 = `0x18053800`,
+  21 = `0x18070000` (HW semaphore), 22 = `0x1c001000` (SPM), 23 = `0x1c00a000`.
+- `connsys_a_die_cfg_mt6878` first writes the co-clock type to `0x1805383c` (26M co-clock -> 1; Android reads 1),
+  takes HW semaphore 12 (`0x18070000 + 0x2000 + 4*12`, a READ acquires it; release = write 1 to `+0x2200 + 4*12`).
+- `consys_clock_buffer_ctrl_mt6878(on)` clears bit 3 of `0x10000504`.
+- Clock source: `/sys/kernel/clkbuf` shows Wi-Fi/BT/GPS/MCU (SRCLKEN RC subsystems 6..9) mapped to MT6685
+  XO-BBCK2/RFCK1A (voter 0x03c0), XO mode 1 = hardware (RC). RC at `0x1c00d000` (DT `srclken-rc@1c00d000`); per
+  subsystem cfg `+0x20+4n`: bit 3 = software owns the request, bit 4 = FPM request (stock clkbuf.ko `rc_cfg`).
+  Android: wf m08 `0x1c029c82`, mcu m09 `0x1c029c82`, bt m07 `0x1c029c92`.
+- **Gotcha (2026-12-06):** reading the semaphore register through `/proc/driver/conninfra_dbg` on Android acquired
+  it; Android Wi-Fi then failed and turned off, and re-enabling it ended in a kernel panic reboot. Never read
+  `0x1807xxxx` semaphore registers on a live Android. Command `a <addr> <val>` = AP register write, `5 <addr> <mask>`
+  = read (after `db9db9`).
+- `wifi-rc` (`LAPIS_WIFI_RC_PROBE`, SHA-256 `f25d95f0...`): logs the RC against Android, writes the co-clock word,
+  reads the A-die ID; if not MT6631, puts the RC Wi-Fi and MCU requests in software FPM, waits 5 ms, logs the RC and
+  MT6685, and reads the ID again; then the same scan.
