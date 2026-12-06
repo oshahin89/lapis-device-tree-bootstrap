@@ -7,6 +7,7 @@
  * haptics -- 4095 (kSystemSoundID_Vibrate, the ringer's vibration), 1519/1520/1521 (peek, pop, nope) -- each said on
  * standard error, with the time AudioServices took. If the actuator then starts, the plug-in says "the actuator
  * plays"; if not, the audio server will not route haptics to it, whoever asks.
+ * k86: each call's mach time, to set against the motor driver's "written at" (the delay the user feels).
  * AudioToolbox is opened with dlopen, so only libSystem is linked.
  */
 #include <dlfcn.h>
@@ -47,16 +48,16 @@ main(void)
 			uint64_t t0 = mach_absolute_time();
 
 			play(sounds[i]);
-			fprintf(stderr, "hpprobe: round %d: AudioServicesPlaySystemSound(%u) returned after %.3f s\n", round,
-			    sounds[i], seconds(mach_absolute_time() - t0));
+			fprintf(stderr, "hpprobe: round %d: AudioServicesPlaySystemSound(%u) at %llu, returned after %.3f s\n", round,
+			    sounds[i], (unsigned long long)t0, seconds(mach_absolute_time() - t0));
 			sleep(2);
 		}
 		{
 			uint64_t t0 = mach_absolute_time();
 
 			alert(4095);
-			fprintf(stderr, "hpprobe: round %d: AudioServicesPlayAlertSound(4095) returned after %.3f s\n", round,
-			    seconds(mach_absolute_time() - t0));
+			fprintf(stderr, "hpprobe: round %d: AudioServicesPlayAlertSound(4095) at %llu, returned after %.3f s\n", round,
+			    (unsigned long long)t0, seconds(mach_absolute_time() - t0));
 		}
 		sleep(12);
 	}

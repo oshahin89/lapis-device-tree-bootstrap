@@ -54,6 +54,8 @@ static volatile uint64_t hp_until;      /* mach time: the loud sound written so 
 static volatile bool hp_playing;
 static uint64_t hp_began, hp_rest_until;
 static unsigned hp_plays, hp_capped;
+static volatile uint64_t hp_asked;      /* lapis k86: when the first loud write of a play came (mach time) */
+static unsigned hp_timed;
 
 #define HP_I2C2_PA          0x11c22000UL
 #define HP_ADDR             0x5au
@@ -304,11 +306,23 @@ hp_start_fn(thread_call_param_t p0 __unused, thread_call_param_t p1 __unused)
 
 	lck_mtx_lock(&hp_lock);
 	if (!hp_playing && now < hp_until && now >= hp_rest_until) {
+		uint64_t asked = hp_asked, went, ns_wait = 0, ns_i2c = 0;
+
 		hp_go_locked();
+		went = mach_absolute_time();
 		hp_playing = true;
 		hp_began = now;
 		hp_plays++;
+		if (asked != 0) {
+			absolutetime_to_nanoseconds(now - asked, &ns_wait);
+		}
+		absolutetime_to_nanoseconds(went - now, &ns_i2c);
+		if (hp_timed++ < 120) {
+			printf("LAPIS HAPTIC: play %u at %llu: written at %llu, %llu us to the thread call, %llu us of I2C to GO\n",
+			    hp_plays, went, asked, ns_wait / 1000, ns_i2c / 1000);
+		}
 	}
+	hp_asked = 0;
 	lck_mtx_unlock(&hp_lock);
 	(void)thread_call_enter_delayed(hp_stop_call, hp_until);
 }
@@ -380,6 +394,9 @@ hp_devwrite(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 				hp_until = until;
 			}
 			if (!hp_playing) {
+				if (hp_asked == 0) {
+					hp_asked = mach_absolute_time();
+				}
 				(void)thread_call_enter(hp_start_call);
 			}
 		}
