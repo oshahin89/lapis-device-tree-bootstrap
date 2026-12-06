@@ -4163,3 +4163,11 @@ SPI master idle, top SPI `0x24` still 0; scan still ends in the WM loop (PC `0xF
 - `wifi-rc` (`LAPIS_WIFI_RC_PROBE`, SHA-256 `f25d95f0...`): logs the RC against Android, writes the co-clock word,
   reads the A-die ID; if not MT6631, puts the RC Wi-Fi and MCU requests in software FPM, waits 5 ms, logs the RC and
   MT6685, and reads the ID again; then the same scan.
+
+[wifi-rc result](captures/lapis_wifi_rc_2026-12-06.txt): the SRCLKEN RC config matches Android exactly at the
+handoff; MCU (m09) status already full power (`0xC0208963`), Wi-Fi went to FPM after the software request
+(`0xC0208962`), MT6685 `0x1b9a`=3. The A-die ID still reads 0 -> the 26 MHz clock request is not the cause. The
+co-clock word `0x1805383c` is shared SYSRAM (garbage `0x6816072B` at the handoff; stock conninfra writes 1 before WM
+boots, WM reads it). Next: walk `consys_hw_pwr_on` (conninfra.ko `0xed54`) step by step against the shim --
+`consys_spi_clock_switch_mt6878`, d_die_cfg, `0x10000504` bit 3, A-die SPI pinmux/GPIO modes -- and check whether the
+SPI busy bit ever sets after the address write (a gated master would never go busy).
