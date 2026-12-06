@@ -226,6 +226,14 @@ from_kernel(CFTypeRef key)
 		level = (float)value / 1000.0f;
 		return CFNumberCreate(kCFAllocatorDefault, kCFNumberFloatType, &level);
 	}
+	if (key_is(key, CFSTR("CBBrightnessControlAvailable"))) {
+		/*
+		 * lapis: SpringBoard's SBDisplayBrightnessController asks this (and watches it) before it lets Control
+		 * Center's slider set anything; CoreBrightness, which has no display of its own here, says no, and the
+		 * slider springs back. The kernel has a backlight (brightness_init checked): yes.
+		 */
+		return CFRetain(kCFBooleanTrue);
+	}
 	if (key_is(key, CFSTR("DisplayBrightnessAuto"))) {
 		if (!read_value("hw.backlight.auto", &value)) {
 			return NULL;
