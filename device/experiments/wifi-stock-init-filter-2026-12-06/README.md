@@ -70,3 +70,28 @@ prove which site supplied the earlier startup values or that the
 two known sites cover all possible producers. Compare the pre-scan
 call and TX counts during a separately approved Wi-Fi cycle;
 report gaps rather than guessing the unobserved values.
+
+## Confirmed pre-scan masks
+
+[Sanitized capture](../../captures/lapis_wifi_stock_init_filter_dual_2026-12-06.txt).
+All four pre-scan filter calls came through the newly covered OID
+path and had corresponding CID 0x0a HAL write entries: 0x0c three
+times near startup, then 0x0a about 19 ms before the first CID 0x03
+and immediately before the observed BSS command. The first scan
+completed about 1.60 seconds after dispatch. Its earlier logged
+0x0a helper writes recurred after dispatch; the OID path also
+submitted 0x0e once. Later the filter switched back to 0x0c, and
+the second scan completed about 2.33 seconds after dispatch
+with no nearby filter update.
+
+This establishes the actual scalar, not whether the first scan
+requires it. For a single-variable shim comparison, a reasonable
+candidate is one normal CID 0x0a with mask 0x0000000a and only
+zeroed reserved bytes, before BSS activation on the existing
+no-notify passive baseline. Do not reproduce all toggles or call
+them regulatory settings. Preserve the unchanged scan payload
+and verify accepted TX slots and the same delayed query before
+drawing a conclusion.
+
+No reboot or image write occurred. The trace hooks were removed
+and Android Wi-Fi was verified connected.
