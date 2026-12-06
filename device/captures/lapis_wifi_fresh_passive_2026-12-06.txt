@@ -1,0 +1,75 @@
+# Fresh-calibration passive channel 6 scan; sanitized observations.
+Original boot_a restored and verified
+LAPIS WIFI WLAN WFDMA scan with post-dispatch capability query
+LAPIS WIFI PHY result=00000000  ring= 00000002
+LAPIS WIFI PHY result=00000081  ring= 00000002
+LAPIS WIFI PHY EMI=F0B701A4  bytes= 0002B000
+LAPIS WIFI checkpoint repeat before Basic Config
+LAPIS WIFI checkpoint seq=00000006  TX= C0400000
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint event=000006EC  len= 00000248
+LAPIS WIFI checkpoint after Basic Config
+LAPIS WIFI checkpoint seq=00000008  TX= C0400000
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint event=000008EC  len= 00000248
+LAPIS WIFI checkpoint after domain
+LAPIS WIFI checkpoint seq=0000000C  TX= C0400000
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint event=00000CEC  len= 00000248
+LAPIS WIFI checkpoint after NVRAM
+LAPIS WIFI checkpoint seq=00000024  TX= C0400000
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint event=000024EC  len= 00000248
+LAPIS WIFI checkpoint after RF policy
+LAPIS WIFI checkpoint seq=0000002F  TX= C0400000
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint event=00002FEC  len= 00000248
+LAPIS WIFI checkpoint after two stock features
+LAPIS WIFI checkpoint seq=00000031  TX= C0400000
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint event=000031EC  len= 00000248
+LAPIS WIFI checkpoint after BSS activation
+LAPIS WIFI checkpoint seq=00000039  TX= C0400000
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint event=000039EC  len= 00000248
+LAPIS WIFI scan Fresh PHY: passive channel 6 without active probe fields
+LAPIS WIFI scan Submitting SCAN_REQ_V2
+LAPIS WIFI dispatch CID 0x03 descriptor prepared; writing doorbell
+LAPIS WIFI dispatch CID 0x03 doorbell write returned; checking TX descriptor
+LAPIS WIFI dispatch CID 0x03 TX descriptor=c4e80000
+LAPIS WIFI dispatch BSS 0 resume TX descriptor=c0840000
+LAPIS WIFI dispatch WM sample ms=0000 before read
+LAPIS WIFI dispatch WM sample returned=00902886
+LAPIS WIFI dispatch WM sample ms=00fa before read
+LAPIS WIFI dispatch WM sample returned=009011dc
+LAPIS WIFI dispatch WM sample ms=01f4 before read
+LAPIS WIFI dispatch WM sample returned=0090113e
+LAPIS WIFI dispatch WM sample ms=02ee before read
+LAPIS WIFI dispatch WM sample returned=009011dc
+LAPIS WIFI dispatch WM sample ms=03e8 before read
+LAPIS WIFI dispatch WM sample returned=009011d8
+LAPIS WIFI dispatch WM sample ms=04e2 before read
+LAPIS WIFI dispatch WM sample returned=009011dc
+LAPIS WIFI dispatch WM sample ms=05dc before read
+LAPIS WIFI dispatch WM sample returned=009011dc
+LAPIS WIFI dispatch WM sample ms=06d6 before read
+LAPIS WIFI dispatch WM sample returned=009011b8
+LAPIS WIFI dispatch WM sample ms=07d0 before read
+LAPIS WIFI dispatch WM sample returned=009011b8
+LAPIS WIFI dispatch WM sample ms=08ca before read
+LAPIS WIFI dispatch WM sample returned=00901212
+LAPIS WIFI dispatch WM sample ms=09c4 before read
+LAPIS WIFI dispatch WM sample returned=009011d8
+LAPIS WIFI dispatch WM sample ms=0abe before read
+LAPIS WIFI dispatch WM sample returned=009011dc
+LAPIS WIFI dispatch RX occupied at submit=0000000000800000
+LAPIS WIFI dispatch RX newly completed=0000000000000000
+LAPIS WIFI dispatch before WM PC read
+LAPIS WIFI dispatch WM PC read returned=009011ee
+LAPIS WIFI postscan CID=0000008A  sequence= 0000003C
+LAPIS WIFI postscan TX=C0400000  DIDX= 00000004
+LAPIS WIFI postscan matched=00000000  elements= 00000000
+LAPIS WIFI postscan event=00000000  len= 00000000
+LAPIS WIFI postscan late SCAN_DONE seen=00000000  scan result= 00000000
+ANDROID_BOOT_COMPLETED=1
+Wifi is enabled

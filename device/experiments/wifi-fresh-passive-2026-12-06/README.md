@@ -29,3 +29,24 @@ Lapis / OS4.0.11.0.XPPMIXM / slot A, with Android boot completed.
 The current boot_a matches the latest idle-cap diagnostic image,
 not the verified stock image. Confirm a stock restore and verify
 its partition digest before attempting this new probe.
+
+## Hardware result
+
+Stock was restored and hash-verified before the test, then the
+temporary probe was installed and ran once. Its unique passive
+profile marker and successful calibration (result 0x81) were
+present. Seven setup queries matched. The scan and BSS resume
+completed TX; no new RX descriptor completed in the scan window.
+The delayed 0x8a query completed TX but produced no matching reply
+or late SCAN_DONE. WM PC changed across the sampled points; this
+does not imply successful firmware scan execution.
+
+Changing this directed active-profile comparison to passive channel
+6 did not restore RX or a capability reply. These particular active
+probe/SSID/channel-list fields are not required to reproduce the
+symptom. Keep the matched idle control and look for the first stock
+versus shim divergence after dispatch rather than extending the wait.
+
+Stock boot_a was restored again and hash-verified after the probe.
+Android completed boot and Wi-Fi was enabled; association was not
+verified. [Sanitized capture](../../captures/lapis_wifi_fresh_passive_2026-12-06.txt).
