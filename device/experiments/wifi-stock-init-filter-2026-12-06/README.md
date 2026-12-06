@@ -30,3 +30,23 @@ on the verified stock build, confirm reconnect and trace cleanup,
 and capture the final mask and order through the first successful
 scan before considering a one-variable shim test. The default
 `--scan` never toggles Wi-Fi; it was exercised here.
+
+## Stock Wi-Fi restart measurement
+
+[Sanitized capture](../../captures/lapis_wifi_stock_init_filter_2026-12-06.txt).
+The owner approved one short off/on cycle. Two scans completed.
+Four CID 0x0a writes were observed before the first CID 0x03,
+but none passed through the instrumented setter location and
+therefore their mask values are unknown. The watched setter ran
+four times 2.7–3.8 ms after the first scan dispatch, always with
+mask 0x0000000a and length 68. Each was followed by a matching
+CID 0x0a write. The first scan completed about 1.53 seconds after
+dispatch. The later ordinary scan completed with no nearby filter
+update. Stock module and boot digests matched, Android did not
+reboot, the temporary hooks were removed, and Wi-Fi reconnected.
+
+Do not assume the observed post-dispatch value duplicates the
+unobserved startup values. Before using a filter-only shim probe,
+identify the earlier producer or capture its scalar safely at a
+verified submit point. No live network address or payload was read,
+and no image was flashed.

@@ -1,0 +1,34 @@
+# Stock Android Wi-Fi restart; only filter masks and command headers.
+# Times relative to the first selected trace event, not boot.
+stock_boot_and_module_verified=1
+t_ms=0.0 tx_cid=0x11 total=76
+t_ms=96.2 tx_cid=0x0a total=132
+t_ms=98.9 tx_cid=0x0a total=132
+t_ms=160.8 tx_cid=0x0a total=132
+t_ms=2080.3 tx_cid=0x0a total=132
+t_ms=2086.1 tx_cid=0x11 total=76
+t_ms=2086.1 tx_cid=0x03 total=1256
+t_ms=2088.8 rx_filter_mask=0xa length=68
+t_ms=2088.9 tx_cid=0x0a total=132
+t_ms=2089.4 rx_filter_mask=0xa length=68
+t_ms=2089.4 tx_cid=0x0a total=132
+t_ms=2089.5 rx_filter_mask=0xa length=68
+t_ms=2089.6 tx_cid=0x0a total=132
+t_ms=2089.9 rx_filter_mask=0xa length=68
+t_ms=2090.0 tx_cid=0x0a total=132
+t_ms=2094.6 tx_cid=0x0a total=132
+t_ms=3615.5 scan_done
+t_ms=3618.2 tx_cid=0x11 total=76
+t_ms=3669.5 tx_cid=0x0a total=132
+t_ms=3672.1 tx_cid=0x0a total=132
+t_ms=3692.5 tx_cid=0x11 total=76
+t_ms=3823.6 tx_cid=0x0a total=132
+t_ms=3824.1 tx_cid=0x0a total=132
+t_ms=3947.4 tx_cid=0x0a total=132
+t_ms=8019.0 tx_cid=0x03 total=1256
+t_ms=10238.6 scan_done
+filter_calls=4 filter_tx=14 scan_entries=2 scan_done=2 malformed=0
+android_boot_unchanged=1 wlan0_up=1
+trace_removed=1
+Wifi is enabled
+Wifi is connected
