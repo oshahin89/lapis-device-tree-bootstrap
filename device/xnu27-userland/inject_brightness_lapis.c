@@ -214,8 +214,13 @@ from_kernel(CFTypeRef key)
 		int automatic = 0;
 		float level;
 
-		if (!read_value(read_value("hw.backlight.auto", &automatic) && automatic ? "hw.backlight.shown" : "hw.backlight.level",
-		    &value)) {
+		/*
+		 * lapis: always the level the user set: with automatic on (backboardd turns it on), "shown" lags behind
+		 * the panel's fade, and Control Center's slider, which reads the value back as it is dragged, was held
+		 * there
+		 */
+		(void)automatic;
+		if (!read_value("hw.backlight.level", &value)) {
 			return NULL;
 		}
 		level = (float)value / 1000.0f;
@@ -245,6 +250,18 @@ copy_property(int which, id self, SEL selector, id key)
 	id theirs;
 
 	if (ours != NULL) {
+		static int lapis_copies;
+
+		if (__atomic_fetch_add(&lapis_copies, 1, __ATOMIC_RELAXED) < 80) {	/* lapis: who reads it back */
+			char k[64] = "?", line[200];
+			double number = 0;
+
+			CFStringGetCString((CFStringRef)key, k, sizeof(k), kCFStringEncodingUTF8);
+			number_of(ours, &number);
+			snprintf(line, sizeof(line), "hakios-brightness: lapis: %s: %s copyPropertyForKey: %s = %g\n", process,
+			    class_names[which], k, number);
+			say(line);
+		}
 		trace_key("copy (ours)", which, (CFTypeRef)key, ours);
 		return (id)ours;
 	}
