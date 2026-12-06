@@ -44,3 +44,22 @@ before the passive variant.
 
 - `artifacts/.wifi-rx2-fw-progress.KSaylF/wifi-rx2-fw-progress-idle.img`: `b2e0fd44b70f0169e0f522b9173d87de010ae31020d35d0f91c50e06dd3a9c3d`
 - `artifacts/.wifi-rx2-fw-progress.KSaylF/wifi-rx2-fw-progress-passive.img`: `58d0f7722ecdd3ff18f3054c1381fa5c0aba5df3d7bbbcb062855deda668aa41`
+
+## Idle control on hardware
+
+[Sanitized capture](../../captures/lapis_wifi_rx2_fw_progress_idle_2026-12-06.txt).
+Calibration and seven capability checkpoints passed, CID 0x03 was
+not submitted, and BSS resume completed TX. DIDX advanced from
+0 to 6 while CIDX stayed at 6; six new RX2 slots completed and the
+delayed 0x8a reply matched with 25 elements.
+
+In all five samples, the primary log producer stayed at 0x6940
+and consumer at 0x694b. The raw modulo gap is 0x1fff5, not
+validated physical occupancy or loss. In particular, unchanged
+primary cursors coexist with demonstrable firmware responses on
+RX2 and cannot be used alone as a generic firmware-liveness test.
+The matched passive variant can test real RX2 credit during
+the failing interval even if the log cursors also stay static.
+
+Stock boot_a was restored and hash-verified, Android completed
+boot, and Wi-Fi was enabled. The passive variant remains pending.
