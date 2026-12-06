@@ -33,3 +33,19 @@ plus `-DLAPIS_WIFI_FRESH_PASSIVE_PROFILE -DLAPIS_WIFI_EARLY_RX2_PAIR`.
 
 - `artifacts/.wifi-early-rx2.svm7Un/wifi-early-rx2-idle.img`: `dd759f550da1e17583eae9b6dbfee0c49b72921ae37971e5edf62044462fa076`
 - `artifacts/.wifi-early-rx2.svm7Un/wifi-early-rx2-passive.img`: `e1e89e38c4aca74af279a0109d5a815735eb5e2e2a45739f79ff399b66b14589`
+
+## Idle control on hardware
+
+[Sanitized capture](../../captures/lapis_wifi_early_rx2_idle_2026-12-06.txt).
+No CID 0x03 was submitted. The pre-dispatch DIDX was 7, DDONE
+mask 0x40 and INT_STA 0. By the first post-resume sample (25 ms
+into the observation window) DIDX had wrapped to 5, with DDONE
+mask 0xdf and INT_STA 0x08000004. The same readings were retained
+at 100, 350 and 1000 ms. The whole-window bitmap showed six new
+RX2 completions. The delayed capability query matched with 25
+elements. This verifies index and descriptor progress can both
+be observed in the idle control; raw IRQ status alone does not
+attribute either a packet or its arrival time.
+
+Stock boot_a was restored and hash-verified. Android completed
+boot and Wi-Fi was enabled. The matched passive scan is pending.
