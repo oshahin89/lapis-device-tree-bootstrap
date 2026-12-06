@@ -4101,3 +4101,11 @@ vendor_boot ramdisk) give the consys rails' enables as MT6363 VCN13 `0x1d07` bit
 `0x1bcd` bit 0 (voltage `0x1f2c`), MT6369 VCN33_1 `0x1c3f` bit 0 (voltage `0x1db1`) -- the same with Wi-Fi on or off on
 Android (0x01, 0x03, 0x03): Android keeps them on, so the toggle diff showed status and clock-buffer requests instead.
 `wifi-pmic-read2` (read only) logs each enable and the seven bytes after it beside Android's values at the LK handoff.
+
+[Consys rails at the LK handoff](captures/lapis_wifi_rail_handoff_2026-12-06.txt): MT6363 VCN13 `0x1d07..0x1d0e` all at
+Android's values (on: it feeds the panel too), but **MT6363 VRFIO18 `0x1bcd` = 0 (Android 0x03) and MT6369 VCN33_1
+`0x1c3f` = 0 (Android 0x03)**, with their control bytes `0x1bd1-0x1bd3` (Android 03 c0 03) and `0x1c43-0x1c45`
+(Android 03 80 01) at 0 too. The A-die's 1.8 V and 3.3 V are off when the shim starts: its random ID and WM's fault at
+the first RF-SPI access follow. `wifi-rail-scan` (`LAPIS_WIFI_RAIL_ENABLE`; SHA-256 `ba75840e...`): the voltages first
+(VRFIO18 vsel `0x1f2c` = 0xc, VCN33_1 vsel `0x1db1` = 0xd, low nibbles, Android's), then the control bytes, then the
+enables, 2 ms, read back; then the same MT6631 scan.

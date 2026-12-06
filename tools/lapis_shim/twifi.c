@@ -144,7 +144,7 @@ static uint32_t pmic_rd(uint32_t sid, uint32_t addr)
 	return v;
 }
 
-#ifdef LAPIS_WIFI_PMIC_ENABLE
+#if defined(LAPIS_WIFI_PMIC_ENABLE) || defined(LAPIS_WIFI_RAIL_ENABLE)
 /* one PMIC byte written through the same channel (SWINF WDATA_31_0 at +0x04, as Linux spmi-mtk-pmif's
  * PMIF_SWINF_0_WDATA_31_0 = ACC + 4 -- the first build used +0x10 and no write landed -- then the extended-long
  * write command) */
@@ -158,7 +158,9 @@ static int pmic_wr(uint32_t sid, uint32_t addr, uint32_t value)
 	__asm__ volatile("dsb sy" ::: "memory");
 	return pmif_wait(0);
 }
+#endif
 
+#ifdef LAPIS_WIFI_PMIC_ENABLE
 /*
  * The consys supplies and clock buffer as stock Android has them with Wi-Fi on: in each register only the bits that
  * differ between Android's Wi-Fi on and off (mask = on ^ off) are set to Android's on value, the rest left as LK left
@@ -229,6 +231,43 @@ static void log_consys_rails(void)
 		    v == regs[i].android ? v : (v << 8) | regs[i].android);
 	}
 }
+
+#ifdef LAPIS_WIFI_RAIL_ENABLE
+/*
+ * The two consys rails LK leaves off (captures/lapis_wifi_rail_handoff_2026-12-06.txt: MT6363 VRFIO18 0x1bcd and
+ * MT6369 VCN33_1 0x1c3f read 0, their following control bytes 0 too, where Android has them on), set as Android has
+ * them: the voltage first (VRFIO18 vsel 0x1f2c low nibble 0xc, VCN33_1 vsel 0x1db1 low nibble 0xd -- mask 0xf in the
+ * stock regulator tables), then the control bytes after the enable, then the enable (0x03), then 2 ms, then all read
+ * back. VCN13 (0x1d07) is already on at the handoff (it feeds the panel too) and is left alone.
+ */
+static void enable_consys_rails(void)
+{
+	static const struct { uint32_t sid, addr, value, mask; } steps[] = {
+		{ 4, 0x1f2c, 0x0c, 0x0f }, { 5, 0x1db1, 0x0d, 0x0f },                  /* voltages first */
+		{ 4, 0x1bd1, 0x03, 0xff }, { 4, 0x1bd2, 0xc0, 0xff }, { 4, 0x1bd3, 0x03, 0xff },  /* VRFIO18 controls */
+		{ 5, 0x1c43, 0x03, 0xff }, { 5, 0x1c44, 0x80, 0xff }, { 5, 0x1c45, 0x01, 0xff },  /* VCN33_1 controls */
+		{ 4, 0x1bcd, 0x03, 0xff }, { 5, 0x1c3f, 0x03, 0xff },                  /* the enables */
+	};
+	uint32_t before[sizeof(steps) / sizeof(steps[0])];
+	for (unsigned i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
+		before[i] = pmic_rd(steps[i].sid, steps[i].addr);
+		if (before[i] > 0xffu)
+			continue;
+		uint32_t want = (before[i] & ~steps[i].mask) | (steps[i].value & steps[i].mask);
+		if (want != before[i])
+			(void)pmic_wr(steps[i].sid, steps[i].addr, want);
+	}
+	uint64_t t0, t, f;
+	__asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
+	__asm__ volatile("mrs %0, cntvct_el0" : "=r"(t0));
+	do
+		__asm__ volatile("mrs %0, cntvct_el0" : "=r"(t));
+	while (t - t0 < f / 500);
+	for (unsigned i = 0; i < sizeof(steps) / sizeof(steps[0]); i++)
+		con_hex2("LAPIS WIFI RAIL SET", "sid_reg=", (steps[i].sid << 16) | steps[i].addr, " before_after=",
+		    (before[i] << 8) | pmic_rd(steps[i].sid, steps[i].addr));
+}
+#endif
 
 static void log_consys_pmic(const char *when)
 {
@@ -4148,6 +4187,10 @@ void shim_main(uint64_t dtb, uint64_t el_mask)
 	con_str("LAPIS WIFI", "CONNSYS state at LK handoff");
 #if defined(LAPIS_WIFI_PMIC_READ) && !defined(LAPIS_QEMU)
 	log_consys_pmic("connectivity rails and clock buffer at the LK handoff");
+	log_consys_rails();
+#endif
+#if defined(LAPIS_WIFI_RAIL_ENABLE) && !defined(LAPIS_QEMU)
+	enable_consys_rails();
 	log_consys_rails();
 #endif
 #if defined(LAPIS_WIFI_PMIC_ENABLE) && !defined(LAPIS_QEMU)
