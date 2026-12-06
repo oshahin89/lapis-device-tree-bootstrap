@@ -4091,3 +4091,5 @@ PMIC read/enable; SHA-256 `c57eb34d...`): before WFSYS, each of the 11 non-count
 differ between Android's on and off (on ^ off) set to the on value, read back and logged; then the same scan.
 Built from the PC and installed over adb on boot_a (the dual image's Android half is boot_a after the OS4.0.11.0
 update); Volume Down runs it, Power after the result returns to Android with the log in pstore.
+
+[First PMIC-enable run](captures/lapis_wifi_pmic_scan_2026-12-06.txt): no write landed (every register read back unchanged; the data went to SWINF +0x10, Linux's WDATA_31_0 is ACC + 4), A-die ID still random (`0x2b119439`), the same WM loop at `0xf03848b4`, no SCAN_DONE; the phone returned to Android by itself after ~20 s. `wifi-pmic-scan2` writes the data at +0x04.

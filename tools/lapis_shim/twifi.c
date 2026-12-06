@@ -145,12 +145,14 @@ static uint32_t pmic_rd(uint32_t sid, uint32_t addr)
 }
 
 #ifdef LAPIS_WIFI_PMIC_ENABLE
-/* one PMIC byte written through the same channel (SWINF WDATA 0x10, then the extended-long write command) */
+/* one PMIC byte written through the same channel (SWINF WDATA_31_0 at +0x04, as Linux spmi-mtk-pmif's
+ * PMIF_SWINF_0_WDATA_31_0 = ACC + 4 -- the first build used +0x10 and no write landed -- then the extended-long
+ * write command) */
 static int pmic_wr(uint32_t sid, uint32_t addr, uint32_t value)
 {
 	if (!pmif_wait(0))
 		return 0;
-	*(volatile uint32_t *)(PMIF_SW + 0x10) = value & 0xffu;
+	*(volatile uint32_t *)(PMIF_SW + 0x04) = value & 0xffu;
 	__asm__ volatile("dsb sy" ::: "memory");
 	*(volatile uint32_t *)(PMIF_SW + 0x00) = (3u << 30) | (1u << 29) | (sid << 24) | (addr & 0xffffu);
 	__asm__ volatile("dsb sy" ::: "memory");
