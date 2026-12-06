@@ -1,0 +1,61 @@
+--- a/tools/lapis_shim/twifi.c
++++ b/tools/lapis_shim/twifi.c
+@@ -2326,0 +2327,49 @@
++
++#if defined(LAPIS_WIFI_RX2_FW_PROGRESS) && !defined(LAPIS_WIFI_EARLY_RX2_PAIR)
++#error "RX2/firmware progress requires the matched early RX2 observer"
++#endif
++#ifdef LAPIS_WIFI_RX2_FW_PROGRESS
++/* Existing guarded FW log region: read metadata only, never dump the ring. */
++static void wfdma_rx2_fw_progress(void)
++{
++	ps_puts("LAPIS WIFI progress before RX2 count/CIDX/DIDX\n");
++	const uint32_t count = read_status(WFDMA_RX2 + 4u);
++	const uint32_t cidx = read_status(WFDMA_RX2 + 8u);
++	const uint32_t didx = read_status(WFDMA_RX2 + 12u);
++	ps_puts("LAPIS WIFI progress count=");
++	ps_hex(count, 8);
++	ps_puts(" cidx=");
++	ps_hex(cidx, 8);
++	ps_puts(" didx=");
++	ps_hex(didx, 8);
++	if (count == WFDMA_TEST_COUNT && cidx < count && didx < count) {
++		ps_puts(" model_credit=");
++		ps_hex((cidx + count - didx) % count, 2);
++	}
++	ps_puts("\n");
++	if (!wlan_ccif_aperture_valid) {
++		ps_puts("LAPIS WIFI progress log skipped: aperture mismatch\n");
++		return;
++	}
++	ps_puts("LAPIS WIFI progress before primary log metadata\n");
++	const uintptr_t log = CONNSYS_EMI_BASE + 0xb00000u;
++	if (read_status(log) != 0x40u || read_status(log + 4u) != 0x20000u) {
++		ps_puts("LAPIS WIFI progress primary metadata invalid\n");
++		return;
++	}
++	const uint32_t consumer = read_status(log + 0x40u);
++	const uint32_t producer = read_status(log + 0x44u);
++	if (consumer >= 0x20000u || producer >= 0x20000u) {
++		ps_puts("LAPIS WIFI progress primary cursors invalid\n");
++		return;
++	}
++	ps_puts("LAPIS WIFI progress primary producer=");
++	ps_hex(producer, 8);
++	ps_puts(" consumer=");
++	ps_hex(consumer, 8);
++	ps_puts(" pending=");
++	ps_hex((producer - consumer) & 0x1ffffu, 8);
++	ps_puts("\n");
++}
++#endif
++
+@@ -2352,0 +2402,3 @@
++#ifdef LAPIS_WIFI_RX2_FW_PROGRESS
++				wfdma_rx2_fw_progress();
++#endif
+@@ -2453,0 +2506,4 @@
++#ifdef LAPIS_WIFI_RX2_FW_PROGRESS
++	if (command == 0x03)
++		wfdma_rx2_fw_progress();
++#endif

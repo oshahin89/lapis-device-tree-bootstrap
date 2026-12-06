@@ -1,0 +1,46 @@
+# RX2 credits and firmware log producer, December 6, 2026
+
+## What the previous hardware captures already show
+
+Recovered the pre-dispatch RX2 indices from both private pstore
+captures, without exporting any payloads. In the eight-slot shim
+ring, CIDX is the last slot returned by the host and DIDX is
+the device index. Model credit is (CIDX - DIDX) modulo 8.
+
+| Variant | CIDX | DIDX | Model credit | Initial DDONE | New RX2 slots in window |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Idle | 5 | 7 | 6 | 0x40 | 6 |
+| Passive channel 6 | 6 | 0 | 6 | 0x80 | 0 |
+
+The early DIDX samples agree with those starting indices. Idle
+then advanced by six slots (wrapping 7 to 5) and acquired six
+new DDONE bits; the passive run never moved DIDX or its DDONE
+mask. The ring was not nominally full at the start of either run.
+This is an index-derived estimate, not a hardware credit counter,
+and does not rule out downstream backpressure or a stall after
+submission. Earlier stock register snapshots did not establish
+active stock credits, so do not compare to their zero readbacks.
+
+## Next matched observation, not flashed
+
+At the existing pre-dispatch and 25/100/350/1000 ms post-resume
+checkpoints, both images read the RX2 count, CIDX, DIDX and the
+known guarded primary firmware log's producer and consumer
+cursors. No IRQ ACK, register writes, cursor changes, payload
+reads, timing changes to the scan request, or new RF policy.
+The helper validates the 8-slot indices, aperture and log
+metadata before using them. Samples are sequential and a
+cursor change means logging activity, not an emitted scan event;
+a steady cursor is not proof the firmware CPU stopped.
+
+The option-off Images matched both hardware-tested predecessors
+byte-for-byte. A host mock verified valid credit, invalid count,
+aperture skip, and cursor-wrap arithmetic. Both new images were
+pack-verified with original Android fallback. The patch is
+relative to the already applied passive-profile and early-RX2
+patches in matching scratch source; exact flags are saved with
+the private artifacts. Start with idle and check stock recovery
+before the passive variant.
+
+- `artifacts/.wifi-rx2-fw-progress.KSaylF/wifi-rx2-fw-progress-idle.img`: `b2e0fd44b70f0169e0f522b9173d87de010ae31020d35d0f91c50e06dd3a9c3d`
+- `artifacts/.wifi-rx2-fw-progress.KSaylF/wifi-rx2-fw-progress-passive.img`: `58d0f7722ecdd3ff18f3054c1381fa5c0aba5df3d7bbbcb062855deda668aa41`
