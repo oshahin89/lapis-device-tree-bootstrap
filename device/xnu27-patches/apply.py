@@ -865,6 +865,47 @@ def lapis_wifi(root):
          '\t\tlapis_log_flush_now();\n'
          '\t}\n')
 
+    # The slow tap on a network (k69): between Settings opening and the join the kernel only saw wifid's COUNTRY_CODE
+    # sets, refused, and requests of numbers not known. The country code is answered now (kept as wifid sets it), and
+    # each request line has the time in ms, to see where the seconds go.
+    edit(root, 'bsd/dev/board/apple80211.c', '\tcase 43:\n\tcase 44: {',
+         '\tcase 51: {\t/* lapis: the country code wifid set, as it set it (apply.py 20) */\n'
+         '\t\textern char lapis_country[3];\n'
+         '\t\tstruct {\n'
+         '\t\t\tuint32_t version;\n'
+         '\t\t\tchar code[4];\n'
+         '\t\t} answer = { .version = 1 };\n'
+         '\n'
+         '\t\tif (lapis_country[0] == 0) {\n'
+         '\t\t\treturn ENXIO;\n'
+         '\t\t}\n'
+         '\t\tmemcpy(answer.code, lapis_country, 3);\n'
+         '\t\treturn request->req_len < sizeof(answer) ? give(request, lapis_country, 3) : give(request, &answer, sizeof(answer));\n'
+         '\t}\n')
+    edit(root, 'bsd/dev/board/apple80211.c', '\tcase 10:\n\t\treturn set_scan(request, said, said_size);\n',
+         '\tcase 51: {\t/* lapis: the country code, kept for the get (apply.py 20) */\n'
+         '\t\textern char lapis_country[3];\n'
+         '\t\tuint8_t asked[8];\n'
+         '\t\tint error;\n'
+         '\n'
+         '\t\tif (request->req_len < sizeof(asked) || (error = copyin(request->req_data, asked, sizeof(asked))) != 0) {\n'
+         '\t\t\treturn request->req_len < sizeof(asked) ? EINVAL : error;\n'
+         '\t\t}\n'
+         '\t\tmemcpy(lapis_country, asked + 4, 3);\n'
+         '\t\tsnprintf(said, said_size, " (country %c%c)", asked[4] >= 0x20 && asked[4] < 0x7f ? asked[4] : \'?\',\n'
+         '\t\t    asked[5] >= 0x20 && asked[5] < 0x7f ? asked[5] : \'?\');\n'
+         '\t\treturn 0;\n'
+         '\t}\n')
+    edit(root, 'bsd/dev/board/apple80211.c', '/* An Apple80211 request for the radio\'s interface, from the process that is running now. */\n',
+         'char lapis_country[3];\t\t/* lapis: as wifid set it (apply.py 20) */\n\n')
+    edit(root, 'bsd/dev/board/apple80211.c', '\tif (said < 800) {\n\t\tsaid++;\n',
+         '\t\t{\t/* lapis: the time, to see where a slow join goes (apply.py 20) */\n'
+         '\t\t\tuint64_t ns;\n'
+         '\n'
+         '\t\t\tabsolutetime_to_nanoseconds(mach_absolute_time(), &ns);\n'
+         '\t\t\tprintf("[%llu.%03llu] ", ns / 1000000000ULL, (ns / 1000000ULL) % 1000ULL);\n'
+         '\t\t}\n', before=False)
+
 
 def lapis_touch(root):
     import hashlib

@@ -31,7 +31,8 @@
  * 20 ms otherwise). Commands go through TX ring 15 (8 slots), as in the probe.
  *
  * Boot-args: lapiswifi=1 (on); lapiswifi_5g=1 (scan the 5 GHz channels that need no radar watch too; default 2.4 GHz
- * only, as the probe); lapiswifi_dwell=MS (time on each channel, default 120).
+ * only, as the probe); lapiswifi_dwell=MS (time on each channel, default 120); lapiswifi_wide=0 (join at 20 MHz only;
+ * default 40/80 MHz on 5 GHz where the access point runs it).
  */
 #include <sys/param.h>
 #include <sys/systm.h>
@@ -250,6 +251,8 @@ static LCK_MTX_DECLARE(lw_tx_lock, &lw_lock_group);
 static volatile int lw_up;              /* the radio is ours */
 static bool lw_powered = true;          /* as Darwin last asked (the radio itself stays on) */
 static bool lw_5g;
+static bool lw_wide = true;          /* 40 and 80 MHz on 5 GHz (boot-arg lapiswifi_wide=0: 20 MHz only) */
+static volatile int lw_rssi_live;      /* the joined access point as its data frames are heard (dBm x 16; 0: not yet) */
 static unsigned lw_dwell_ms = 120;
 static unsigned lw_rx_next[WFDMA_RX_RINGS];
 static unsigned lw_tx_slot;
@@ -711,6 +714,7 @@ lw_rx_buffer(unsigned ring, uint32_t pa, unsigned length)
 	 * before, never was and every network was said at -70 dBm (two bars)
 	 */
 	int rssi = -70;
+	bool measured = false;
 	if (groups & 4u) {
 		unsigned g3 = at - 8u, best = 0;
 		if (g3 + 8u <= length) {
@@ -722,6 +726,7 @@ lw_rx_buffer(unsigned ring, uint32_t pa, unsigned length)
 			}
 			if (best) {
 				rssi = (int)best / 2 - 110;
+				measured = true;
 			}
 		}
 	}
@@ -747,6 +752,11 @@ lw_rx_buffer(unsigned ring, uint32_t pa, unsigned length)
 			printf("LAPIS WIFI RX data: ring %u DW1 %08x DW2 %08x groups %#x at %u length %u type %02x%02x\n", ring,
 			    dw1, dw2, groups, at, bytes - at, bytes - at >= 14u ? lw_frame[at + 12] : 0,
 			    bytes - at >= 14u ? lw_frame[at + 13] : 0);
+		}
+		if (measured && lw_link_up) {
+			/* (an average over about 16 frames, in 1/16 dBm) */
+			int live = lw_rssi_live;
+			lw_rssi_live = live == 0 ? rssi * 16 : live + rssi - live / 16;
 		}
 		lw_rx_ethernet(lw_frame + at, bytes - at);
 		return;
@@ -932,8 +942,11 @@ lw_heard_each(void (*each)(const struct hakios_sta_bss *bss, void *context), voi
 /* what the access point's beacon says, as far as the join needs it */
 struct lw_ap {
 	unsigned channel, band;                 /* band: 1 2.4 GHz, 2 5 GHz (CMD_CH_PRIVILEGE's) */
-	const uint8_t *rates, *ext_rates, *ht_cap, *ht_op, *rsn;
+	const uint8_t *rates, *ext_rates, *ht_cap, *ht_op, *rsn, *vht_cap, *vht_op;
 	unsigned rates_length, ext_rates_length;
+	unsigned sco;                           /* the secondary channel: 0 none, 1 above, 3 below (CMD_CH_PRIVILEGE's) */
+	unsigned width;                         /* joined at: 0 20 MHz, 1 40 MHz, 2 80 MHz */
+	unsigned center;                        /* the centre channel of 40 or 80 MHz */
 	bool wmm, erp_protect;
 	uint16_t rate_set, basic_set;           /* gen4m's RATE_SET_BIT_* */
 	uint8_t group_cipher;                   /* 00-0F-AC-n: 2 TKIP, 4 CCMP */
@@ -1002,6 +1015,10 @@ lw_parse_ap(const struct hakios_sta_bss *b, struct lw_ap *ap)
 			ap->ht_cap = e;
 		} else if (id == 61 && len >= 22) {
 			ap->ht_op = e;
+		} else if (id == 191 && len >= 12) {
+			ap->vht_cap = e;
+		} else if (id == 192 && len >= 5) {
+			ap->vht_op = e;
 		} else if (id == 48 && len >= 2) {
 			ap->rsn = e;
 		} else if (id == 221 && len >= 7 && e[2] == 0x00 && e[3] == 0x50 && e[4] == 0xf2 && e[5] == 2 && e[6] == 0) {
@@ -1036,6 +1053,22 @@ lw_parse_ap(const struct hakios_sta_bss *b, struct lw_ap *ap)
 	if (ap->basic_set == 0) {
 		ap->basic_set = ap->band == 2u ? 0x0150u : 0x000fu;
 	}
+	/*
+	 * The width: 40 MHz where the access point runs it (HT operation: a secondary channel, any width) on 5 GHz,
+	 * 80 MHz where its VHT operation says so as well; 2.4 GHz stays at 20 MHz. lapiswifi_wide=0: 20 MHz everywhere.
+	 */
+	if (lw_wide && ap->band == 2u && ap->ht_cap && ap->ht_op && (lw_le16(ap->ht_cap + 2) & 0x0002u)) {
+		unsigned offset = ap->ht_op[3] & 3u;
+		if ((offset == 1u || offset == 3u) && (ap->ht_op[3] & 0x04u)) {
+			ap->sco = offset;
+			ap->width = 1;
+			ap->center = offset == 1u ? ap->channel + 2u : ap->channel - 2u;
+			if (ap->vht_cap && ap->vht_op && ap->vht_op[2] == 1u && ap->vht_op[3] != 0) {
+				ap->width = 2;
+				ap->center = ap->vht_op[3];
+			}
+		}
+	}
 }
 
 /* our RSN element: WPA2, the access point's group cipher, CCMP, PSK, no capabilities (no PMF) */
@@ -1053,6 +1086,11 @@ lw_rsn_element(const struct lw_ap *ap, uint8_t *e)
 static void
 lw_sta_record(uint8_t *p, const struct lw_ap *ap, unsigned state, unsigned aid, int rssi)
 {
+	/*
+	 * CMD_UPDATE_STA_RECORD (gen4 wsys_cmd_handler_fw.h), checked against stock's records: up to k69 everything from
+	 * the RTS policy on sat 4 bytes late, which left TX A-MPDU off and the flags and BA sizes in the wrong fields
+	 */
+	bool vht = ap->width == 2u;
 	memset(p, 0, 204);
 	p[0] = 0;                       /* ucStaIndex */
 	p[1] = 0x41;                    /* STA_TYPE_LEGACY_AP */
@@ -1060,7 +1098,7 @@ lw_sta_record(uint8_t *p, const struct lw_ap *ap, unsigned state, unsigned aid, 
 	lw_put16(p + 8, (uint16_t)aid);
 	lw_put16(p + 10, 10);           /* listen interval */
 	p[12] = 0;                      /* BSS 0 */
-	p[13] = (uint8_t)((ap->band == 2u ? 0x08u : 0x03u) | (ap->ht_cap ? 0x10u : 0u));    /* OFDM / HR-DSSS+ERP, HT */
+	p[13] = (uint8_t)((ap->band == 2u ? 0x08u : 0x03u) | (ap->ht_cap ? 0x10u : 0u) | (vht ? 0x20u : 0u));
 	lw_put16(p + 14, ap->rate_set);
 	lw_put16(p + 16, ap->basic_set);
 	p[18] = ap->wmm ? 1 : 0;        /* ucIsQoS */
@@ -1071,7 +1109,8 @@ lw_sta_record(uint8_t *p, const struct lw_ap *ap, unsigned state, unsigned aid, 
 		p[21] = 0xff;           /* ucMcsSet */
 		p[24] = h[3];           /* aucRxMcsBitmask: the access point's, one or two streams */
 		p[25] = h[4];
-		lw_put16(p + 40, (uint16_t)(lw_le16(h) & ~0x0042u));     /* u2HtCapInfo, without 40 MHz */
+		/* u2HtCapInfo: the access point's, without 40 MHz and its short GI when joined at 20 MHz */
+		lw_put16(p + 40, (uint16_t)(ap->width ? lw_le16(h) : lw_le16(h) & ~0x0042u));
 		p[48] = h[2];           /* ucAmpduParam */
 	}
 	int rcpi = (rssi + 110) * 2;
@@ -1079,13 +1118,25 @@ lw_sta_record(uint8_t *p, const struct lw_ap *ap, unsigned state, unsigned aid, 
 	p[51] = 1;                      /* ucNeedResp */
 	p[54] = LW_WLAN_STA;
 	p[55] = 0xff;                   /* ucBMCWlanIndex */
-	p[72] = 3;                      /* ucRtsPolicy */
-	lw_put16(p + 78, 0x004b);       /* u2HwDefaultFixedRateCode */
-	p[80] = ap->ht_cap ? 1 : 0;     /* ucTxAmpdu */
-	p[81] = ap->ht_cap ? 1 : 0;     /* ucRxAmpdu */
-	lw_put32(p + 92, 0x10);         /* u4Flags */
-	p[96] = 0x40;                   /* BA sizes: 64 */
-	p[97] = 0x40;
+	if (vht) {
+		const uint8_t *v = ap->vht_cap + 2;
+		memcpy(p + 56, v, 4);   /* u4VhtCapInfo */
+		memcpy(p + 60, v + 4, 8);       /* RX MCS map, RX highest, TX MCS map, TX highest */
+		unsigned nss = 0;
+		for (unsigned k = 0; k < 8 && ((lw_le16(v + 4) >> (2 * k)) & 3u) != 3u; k++) {
+			nss++;
+		}
+		p[69] = (uint8_t)(2u | ((nss ? nss - 1u : 0u) << 4));    /* ucVhtOpMode: 80 MHz, its streams */
+	} else if (ap->width == 1u) {
+		p[69] = 1;
+	}
+	p[68] = 3;                      /* ucRtsPolicy (stock's) */
+	lw_put16(p + 74, 0x004b);       /* u2HwDefaultFixedRateCode */
+	p[76] = ap->ht_cap ? 1 : 0;     /* ucTxAmpdu */
+	p[77] = ap->ht_cap ? 1 : 0;     /* ucRxAmpdu */
+	lw_put32(p + 88, 0x10);         /* u4Flags */
+	p[92] = 0x40;                   /* BA sizes: 64 */
+	p[93] = 0x40;
 }
 
 /* the BSS (CMD_SET_BSS_INFO, 116 bytes as stock's) */
@@ -1107,19 +1158,25 @@ lw_bss_info(uint8_t *p, const struct lw_ap *ap, const struct hakios_sta_bss *b, 
 	p[52] = ap->band == 2u ? 3 : 1; /* ucNonHTBasicPhyType: OFDM / ERP */
 	p[53] = secured ? 7 : 0;        /* AUTH_MODE_WPA2_PSK / OPEN */
 	p[54] = secured ? 6 : 1;        /* ENUM_ENCRYPTION3_ENABLED / DISABLED */
-	p[55] = (uint8_t)((ap->band == 2u ? 0x08u : 0x03u) | (ap->ht_cap ? 0x10u : 0u));
+	p[55] = (uint8_t)((ap->band == 2u ? 0x08u : 0x03u) | (ap->ht_cap ? 0x10u : 0u) | (ap->width == 2u ? 0x20u : 0u));
 	p[58] = LW_WLAN_BMC;
-	/* CMD_SET_BSS_RLM_PARAM at 68: 20 MHz */
+	/* CMD_SET_BSS_RLM_PARAM at 68 */
 	p[68] = 0;
 	p[69] = (uint8_t)ap->band;
 	p[70] = (uint8_t)ap->channel;
-	p[71] = 0;                      /* no secondary channel */
+	p[71] = (uint8_t)ap->sco;       /* the secondary channel (0 at 20 MHz) */
+	if (ap->width == 2u) {
+		p[83] = 1;              /* ucVhtChannelWidth: 80 MHz */
+		p[84] = (uint8_t)ap->center;
+		memcpy(p + 86, ap->vht_op + 5, 2);  /* u2VhtBasicMcsSet: the access point's */
+	}
 	p[72] = ap->erp_protect ? 1 : 0;
 	if (ap->ht_op) {
 		const uint8_t *o = ap->ht_op + 2;
 		p[73] = o[2] & 3u;      /* HT protection */
 		lw_put16(p + 76, lw_le16(o + 5));   /* u2HtOpInfo3 */
 		lw_put16(p + 78, lw_le16(o + 3));   /* u2HtOpInfo2 */
+		p[80] = ap->width ? o[1] : (uint8_t)(o[1] & ~0x07u);    /* ucHtOpInfo1 */
 	}
 	p[81] = 1;                      /* short preamble */
 	p[82] = ap->band == 2u || (b->capability & 0x0400u) ? 1 : 0;   /* short slot time */
@@ -1479,8 +1536,9 @@ lw_join_steps(const struct hakios_sta_join *what, const struct hakios_sta_bss *b
 	int error;
 
 	lw_parse_ap(b, &ap);
-	LW_SAY("LAPIS WIFI: join: channel %u (%s GHz), RSSI %d, %s%s%s, %s\n", ap.channel, ap.band == 2u ? "5" : "2.4",
-	    b->rssi, ap.ht_cap ? "802.11n" : "legacy", ap.wmm ? ", WMM" : "", ap.rsn ? ", RSN" : "",
+	LW_SAY("LAPIS WIFI: join: channel %u (%s GHz) at %u MHz (centre %u), RSSI %d, %s%s%s, %s\n", ap.channel,
+	    ap.band == 2u ? "5" : "2.4", 20u << ap.width, ap.width ? ap.center : ap.channel, b->rssi, ap.width == 2u ?
+	    "802.11ac" : ap.ht_cap ? "802.11n" : "legacy", ap.wmm ? ", WMM" : "", ap.rsn ? ", RSN" : "",
 	    secured ? "WPA2 with a passphrase" : "open");
 	if (ap.band == 2u && !lw_5g) {
 		return EOPNOTSUPP;
@@ -1526,10 +1584,10 @@ lw_join_steps(const struct hakios_sta_join *what, const struct hakios_sta_bss *b
 	p[1] = lw_ch_token;
 	p[2] = 0;                       /* request */
 	p[3] = (uint8_t)ap.channel;
-	p[4] = 0;                       /* 20 MHz: no secondary channel */
+	p[4] = (uint8_t)ap.sco;         /* the secondary channel (0 at 20 MHz) */
 	p[5] = (uint8_t)ap.band;
-	p[6] = 0;
-	p[7] = (uint8_t)ap.channel;
+	p[6] = ap.width == 2u ? 1 : 0;  /* CW_20_40MHZ 0, CW_80MHZ 1 */
+	p[7] = (uint8_t)(ap.width ? ap.center : ap.channel);
 	p[10] = 4;                      /* DBDC: auto */
 	lw_put32(p + 12, 4000);         /* ms */
 	lw_ch_granted = 0;
@@ -1597,10 +1655,22 @@ lw_join_steps(const struct hakios_sta_join *what, const struct hakios_sta_bss *b
 		memset(h, 0, 28);
 		h[0] = 45;
 		h[1] = 26;
-		lw_put16(h + 2, 0x002c);        /* SM power save off, short GI at 20 MHz; 20 MHz only */
+		/* SM power save off, short GI at 20 MHz; with a wider channel 40 MHz and its short GI too */
+		lw_put16(h + 2, ap.width ? 0x006e : 0x002c);
 		h[4] = 0x17;                    /* A-MPDU: 64 KB, 4 us spacing */
 		h[5] = 0xff;                    /* MCS 0-7 */
 		at += 28;
+	}
+	if (ap.width == 2u) {
+		/* VHT capabilities: one stream, MCS 0-9, short GI at 80 MHz, A-MPDU up to 1 MB */
+		uint8_t *v = frame + at;
+		memset(v, 0, 14);
+		v[0] = 191;
+		v[1] = 12;
+		lw_put32(v + 2, 0x03800020u);
+		lw_put16(v + 6, 0xfffe);
+		lw_put16(v + 10, 0xfffe);
+		at += 14;
 	}
 	if (ap.wmm) {
 		static const uint8_t wmm[] = { 221, 7, 0x00, 0x50, 0xf2, 2, 0, 1, 0 };
@@ -1670,6 +1740,7 @@ lw_join_steps(const struct hakios_sta_join *what, const struct hakios_sta_bss *b
 	memset(p, 0, 4);
 	(void)lw_cmd(0x05, p, 4);
 	lw_phase = HAKIOS_STA_JOINED;
+	lw_rssi_live = 0;
 	lw_link_up = 1;
 	hakios_net_link_state(true);
 	LW_SAY("LAPIS WIFI: join: JOINED; frames pass (TX0 DIDX %u)\n", read_status(WFDMA_TX0 + 12));
@@ -1726,6 +1797,9 @@ lw_state(struct hakios_sta_state *state)
 	state->phase = !lw_powered ? HAKIOS_STA_OFF : lw_scanning ? HAKIOS_STA_SCANNING : lw_phase;
 	if (lw_phase != HAKIOS_STA_IDLE) {
 		state->bss = lw_bss_joined;
+		if (lw_phase == HAKIOS_STA_JOINED && lw_rssi_live != 0) {
+			state->bss.rssi = lw_rssi_live / 16;
+		}
 	}
 	state->last_error = lw_last_error;
 }
@@ -1822,7 +1896,8 @@ lw_ready(unsigned next_rx[4])
 			    read_status(WFDMA_TX0 + 8), read_status(WFDMA_TX0 + 12), read_status(WFSYS_PC_LOG));
 		}
 		if (n == 0) {
-			lw_sleep_ms(lw_scanning || lw_phase == HAKIOS_STA_JOINING ? 2 : lw_link_up ? 4 : 20);
+			/* (8 slots a ring: while frames pass, 1 ms, or the rings fill between two looks) */
+			lw_sleep_ms(lw_link_up ? 1 : lw_scanning || lw_phase == HAKIOS_STA_JOINING ? 2 : 20);
 		}
 	}
 }
@@ -1865,6 +1940,9 @@ hakios_lapis_wifi_init(void)
 	}
 	if (PE_parse_boot_argn("lapiswifi_5g", &value, sizeof(value))) {
 		lw_5g = value != 0;
+	}
+	if (PE_parse_boot_argn("lapiswifi_wide", &value, sizeof(value))) {
+		lw_wide = value != 0;
 	}
 	if (PE_parse_boot_argn("lapiswifi_dwell", &value, sizeof(value)) && value >= 20 && value <= 1000) {
 		lw_dwell_ms = (unsigned)value;
