@@ -4136,3 +4136,5 @@ ID over the top SPI from the shim first (read only), then replay the configurati
   efuse read, thermal data, `PART2`, conn mode, sleep-top control, top clock handling.
 - `wifi-adie-id` (`LAPIS_WIFI_ADIE_ID_READ`, after the rails; SHA-256 `91dd66e2...`) logs the reset and clock words,
   releases the reset if held, reads top SPI `0x24` and says whether it is MT6631, then the same scan.
+
+[First A-die ID read](captures/lapis_wifi_adie_id_2026-12-06.txt) (at the handoff, after the rails): the reset was held (`0x18001010` = 0x0a, 0x0b once released), top clock on (0x11), the SPI master idle, but top SPI `0x24` read 0. `wifi-adie-id2` reads it after the platform controls (the MT6631 sleep-top / SPI master fields), as conninfra's spi_master_cfg runs before a_die_cfg.

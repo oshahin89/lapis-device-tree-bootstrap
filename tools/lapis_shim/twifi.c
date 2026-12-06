@@ -4043,6 +4043,11 @@ static void try_wfsys_power(uint32_t top, uint32_t reset, uint32_t sleep,
 		return;
 	}
 #endif
+#if defined(LAPIS_WIFI_ADIE_ID_READ) && !defined(LAPIS_QEMU)
+	/* after the SPI master's sleep-top setup, as conninfra's spi_master_cfg runs before a_die_cfg (the first try,
+	 * at the handoff, read 0 with the reset released) */
+	read_adie_id();
+#endif
 #ifdef LAPIS_WIFI_CONNINFRA_ACK_PROBE
 	uint32_t off_ctl = read_status(CONNINFRA_OFF_POWER_CTL);
 	uint32_t off_ack = read_status(CONNINFRA_OFF_POWER_ACK);
@@ -4238,9 +4243,6 @@ void shim_main(uint64_t dtb, uint64_t el_mask)
 #if defined(LAPIS_WIFI_RAIL_ENABLE) && !defined(LAPIS_QEMU)
 	enable_consys_rails();
 	log_consys_rails();
-#endif
-#if defined(LAPIS_WIFI_ADIE_ID_READ) && !defined(LAPIS_QEMU)
-	read_adie_id();
 #endif
 #if defined(LAPIS_WIFI_PMIC_ENABLE) && !defined(LAPIS_QEMU)
 	enable_consys_pmic();
