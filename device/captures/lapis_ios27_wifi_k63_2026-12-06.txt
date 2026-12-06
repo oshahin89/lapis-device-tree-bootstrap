@@ -1,0 +1,114 @@
+586:LAPIS WIFI ADIE: chip_id(top spi 0x24)=66318b01 MT6631_OK=00000001
+589:LAPIS WIFI LPS SET: steps=00000040 cmdbt_mismatch=00000000
+590:LAPIS WIFI LPS SET: rfspi_ck=05050050 cmdbt_fetch=00050200
+601:LAPIS WIFI: firmware_crc=18685c43 expected=18685c43
+761:LAPIS WIFI: WM ROM reached idle
+902:LAPIS WIFI PHY: EMI=f0b701a4 bytes=0002b000
+1070:LAPIS WIFI: radio ready (TX15 CIDX 0 DIDX 0; RX next 0 0 3 0)
+1072:net: en0 attached on lapis-wifi (a radio), link down
+1073:apple80211: the station says: power, 1
+1810:net: en0 is asked 0xc02c6938 by wifid
+1814:net: en0 is asked 0xc02869c9 by wifid
+1816:net: en0 is asked 0xc02869c9 by wifid
+1818:net: en0 is asked 0xc02869c9 by wifid
+1820:net: en0 is asked 0xc02869c9 by wifid
+1822:net: en0 is asked 0xc02869c9 by wifid
+1824:net: en0 is asked 0xc02869c9 by wifid
+1826:net: en0 is asked 0xc02869c9 by wifid
+1828:net: en0 is asked 0xc02869c9 by wifid
+1830:net: en0 is asked 0xc02869c9 by wifid
+1832:net: en0 is asked 0x802869c8 by wifid
+1834:net: en0 is asked 0xc02869c9 by wifid
+1836:net: en0 is asked 0xc02869c9 by wifid
+1838:net: en0 is asked 0xc02869c9 by wifid
+1840:net: en0 is asked 0xc02869c9 by wifid
+1842:net: en0 is asked 0xc02869c9 by wifid
+1844:net: en0 is asked 0xc02869c9 by wifid
+1846:net: en0 is asked 0xc02869c9 by wifid
+1848:net: en0 is asked 0xc02869c9 by wifid
+1853:net: en0 is asked 0xc02869c9 by wifid
+1855:net: en0 is asked 0xc02869c9 by wifid
+1857:objc[108]: Class _UIUserDefaultsActivity is implemented in both /System/Library/PrivateFrameworks/ShareSheet.framework/ShareSheet (0x1fe951518) and /usr/libexec/sharingd (0x101628900). This may cause net: en0 is ask
+1859:net: en0 is asked 0xc02869c9 by wifid
+1861:net: en0 is asked 0xc02869c9 by wifid
+1863:net: en0 is asked 0x802869c8 by wifid
+1865:net: en0 is asked 0xc02869c9 by wifid
+1867:net: en0 is asked 0xc02869c9 by wifid
+1869:net: en0 is asked 0xc02869c9 by wifid
+1871:net: en0 is asked 0x802869c8 by wifid
+1873:net: en0 is asked 0xc02869c9 by wifid
+1875:net: en0 is asked 0x802869c8 by wifid
+1877:net: en0 is asked 0xc02869c9 by wifid
+1879:net: en0 is asked 0x802869c8 by wifid
+1881:net: en0 is asked 0xc02869c9 by wifid
+1883:net: en0 is asked 0x802869c8 by wifid
+1885:net: en0 is asked 0xc02869c9 by wifid
+1887:net: en0 is asked 0xc02869c9 by wifid
+1889:net: en0 is asked 0xc02869c9 by wifid
+1893:net: en0 is asked 0xc02869c9 by wifid
+1896:net: en0 is asked 0xc02c6938 by wifid
+1898:net: en0 is asked 0xc02869c9 by wifid
+1900:net: en0 is asked 0xc02869c9 by wifid
+1902:net: en0 is asked 0xc02869c9 by wifid
+1904:net: en0 is asked 0xc02869c9 by wifid
+1906:net: en0 is asked 0x802869c8 by wifid
+1908:net: en0 is asked 0xc02869c9 by wifid
+1910:net: en0 is asked 0xc02869c9 by wifid
+1913:net: en0 is asked 0xc02869c9 by wifid
+1915:net: en0 is asked 0xc02869c9 by wifid
+1923:net: en0 is asked 0xc02869c9 by wifid
+1926:net: en0 is asked 0xc02869c9 by wifid
+1928:net: en0 is asked 0xc02869c9 by wifid
+1932:net: en0 is asked 0xc02869c9 by wifid
+1936:net: en0 is asked 0xc02869c9 by wifid
+1940:net: en0 is asked 0xc02869c9 by wifid
+1944:net: en0 is asked 0xc02869c9 by wifid
+1950:net: en0 is asked 0xc02869c9 by wifid
+1952:net: en0 is asked 0xc02869c9 by wifid
+2078:net: en0 is asked 0xc02869c9 by wifid
+2131:net: en0 is asked 0xc02869c9 by wifid
+2133:net: en0 is asked 0xc02869c9 by wifid
+2137:net: en0 is asked 0xc02869c9 by wifid
+2378:net: en0 is asked 0xc02869c9 by wifid
+2381:net: en0 is asked 0xc02869c9 by wifid
+2383:net: en0 is asked 0x802869c8 by wifid
+2389:net: en0 is asked 0xc02869c9 by wifid
+2391:net: en0 is asked 0x802869c8 by wifid
+2394:net: en0 is asked 0x802869c8 by wifid
+2397:net: en0 is asked 0x802869c8 by wifid
+2399:net: en0 is asked 0x802869c8 by wifid
+2402:net: en0 is asked 0x802869c8 by wifid
+2404:net: en0 is asked 0xc02869c9 by wifid
+2406:net: en0 is asked 0x802869c8 by wifid
+2408:net: en0 is asked 0x802869c8 by wifid
+2411:net: en0 is asked 0x802869c8 by wifid
+2413:net: en0 is asked 0x802869c8 by wifid
+2415:net: en0 is asked 0xc02869c9 by wifid
+2417:net: en0 is asked 0xc02869c9 by wifid
+2419:net: en0 is asked 0xc02869c9 by wifid
+2423:net: en0 is asked 0x802869c8 by wifid
+5356:LAPIS WIFI: RX events 15 frames 0 beacons 0 other 0; WM PC 00901424
+6324:apple80211: wifid sets 10 (SCAN_REQ), value 0, 5528 bytes (a scan: type 1, 13 channels of which 0 are not the radio's, 0 ms on each, a name of 0 bytes, 0 more names, flags 0x4020): answered
+6346:LAPIS WIFI: scan 17: 13 channels, done in 1739 ms, state 0004070d, firmware count 12, frames 0, networks 0
+6347:apple80211: the station says: a scan is over, 0
+6348:apple80211: wifid gets 11 (SCAN_RESULT), value 0, 2280 bytes: error 5
+6414:apple80211: the station says: power, 0
+6442:LAPIS WIFI: RX events 20 frames 0 beacons 0 other 12; WM PC 00901424
+6757:apple80211: the station says: power, 1
+6832:apple80211: wifid sets 10 (SCAN_REQ), value 0, 5528 bytes (a scan: type 1, 13 channels of which 0 are not the radio's, 0 ms on each, a name of 0 bytes, 0 more names, flags 0x4020): answered
+6853:LAPIS WIFI: scan 18: 13 channels, done in 1731 ms, state 0004070d, firmware count 11, frames 0, networks 0
+6854:apple80211: the station says: a scan is over, 0
+6855:apple80211: wifid gets 11 (SCAN_RESULT), value 0, 2280 bytes: error 5
+7003:apple80211: wifid sets 10 (SCAN_REQ), value 0, 5528 bytes (a scan: type 1, 13 channels of which 0 are not the radio's, 0 ms on each, a name of 0 bytes, 0 more names, flags 0x4020): answered
+7010:LAPIS WIFI: scan 19: 13 channels, done in 1734 ms, state 0004070d, firmware count 13, frames 0, networks 0
+7011:apple80211: the station says: a scan is over, 0
+7012:apple80211: wifid gets 11 (SCAN_RESULT), value 0, 2280 bytes: error 5
+7082:apple80211: wifid sets 10 (SCAN_REQ), value 0, 5528 bytes (a scan: type 1, 13 channels of which 0 are not the radio's, 0 ms on each, a name of 0 bytes, 0 more names, flags 0x4020): answered
+7103:MiniIOMobileFramebuffer: from one frame to the next: 0 times under 10 ms, 0 under 18, 2 under 26, 3 under 35, 25 longer (the longest 88 ms); half under 54 ms, 95 in 100 under 65 ms; 13 pausesLAPIS WIFI: scan 20: 13 
+7104:apple80211: the station says: a scan is over, 0
+7105:apple80211: wifid gets 11 (SCAN_RESULT), value 0, 2280 bytes: error 5
+7127:apple80211: wifid sets 10 (SCAN_REQ), value 0, 5528 bytes (a scan: type 1, 13 channels of which 0 are not the radio's, 0 ms on each, a name of 0 bytes, 0 more names, flags 0x4020): answered
+7130:LAPIS WIFI: scan 21: 13 channels, done in 1736 ms, state 0004070d, firmware count 10, frames 0, networks 0
+7131:apple80211: the station says: a scan is over, 0
+7132:apple80211: wifid gets 11 (SCAN_RESULT), value 0, 2280 bytes: error 5
+7188:LAPIS WIFI: RX events 33 frames 0 beacons 0 other 57; WM PC 00901424

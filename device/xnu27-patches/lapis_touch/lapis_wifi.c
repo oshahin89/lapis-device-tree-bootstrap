@@ -375,7 +375,7 @@ lw_rx_beacon(const uint8_t *f, unsigned length, unsigned rxd_channel, int rssi)
  * One RX buffer. CONNAC2X RX descriptor (gen4m nic_connac2x_rx.h): DW0 byte count [15:0], packet type [31:27] (7:
  * the firmware's own, events; 2: a received frame); DW1 group valid [15:11]; DW2 header offset [15:14] (x2), header
  * translated [13]; DW3 channel [15:8]. Then the groups present, in this order: 4 (16 bytes), 1 (16), 2 (8), 3 (8),
- * 5 (64, RCPI0 in its word 6), then the frame.
+ * 5 (64, RCPI0 in its word 6), then the frame. Management frames come as the firmware's own (type 7, SW type 0x3801).
  */
 static uint8_t lw_frame[LW_FRAME_MOST];
 
@@ -405,7 +405,12 @@ lw_rx_buffer(unsigned ring, uint32_t pa, unsigned length)
 		}
 		return;
 	}
-	if ((dw0 >> 27) != 2u) {
+	/*
+	 * a frame: received data (type 2), or a management frame the firmware passes up (type 7 with the SW type 0x3801,
+	 * as gen4m's nicRxProcessPacketType: beacons and probe responses come this way -- k63 counted them as "other",
+	 * the same number as SCAN_DONE's), with the same descriptor either way
+	 */
+	if ((dw0 >> 27) != 2u && ((dw0 >> 16) & 0x380fu) != 0x3801u) {
 		lw_rx_other++;
 		return;
 	}
