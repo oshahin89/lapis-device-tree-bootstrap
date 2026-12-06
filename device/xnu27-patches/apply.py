@@ -892,8 +892,7 @@ def lapis_wifi(root):
          '\t\t\treturn request->req_len < sizeof(asked) ? EINVAL : error;\n'
          '\t\t}\n'
          '\t\tmemcpy(lapis_country, asked + 4, 3);\n'
-         '\t\tsnprintf(said, said_size, " (country %c%c)", asked[4] >= 0x20 && asked[4] < 0x7f ? asked[4] : \'?\',\n'
-         '\t\t    asked[5] >= 0x20 && asked[5] < 0x7f ? asked[5] : \'?\');\n'
+         '\t\tsnprintf(said, said_size, " (a country code; which, not logged)");\n'
          '\t\treturn 0;\n'
          '\t}\n')
     edit(root, 'bsd/dev/board/apple80211.c', '/* An Apple80211 request for the radio\'s interface, from the process that is running now. */\n',
@@ -905,6 +904,17 @@ def lapis_wifi(root):
          '\t\t\tabsolutetime_to_nanoseconds(mach_absolute_time(), &ns);\n'
          '\t\t\tprintf("[%llu.%03llu] ", ns / 1000000000ULL, (ns / 1000000ULL) % 1000ULL);\n'
          '\t\t}\n', before=False)
+
+    # k70: joined and frames passing, but Settings said the join failed. Darwin 27's IO80211 (__eventRead) takes a join's
+    # outcome from ASSOC_DONE's data when it is 4 bytes, and otherwise uses 0, which __errorForAssociateResult turns into
+    # -3902 (its table: 1 -> 0, 9 -> -3905 timeout, 2.. -> -3906..). hakios posted the event with no data.
+    edit(root, 'bsd/dev/board/apple80211.c', '\t\tpost(EVENT_ASSOC_DONE, NULL, 0);\n',
+         '\t\tif (join_result != 0) {\t/* lapis: the outcome in the event, as Darwin 27 reads it (apply.py 20) */\n'
+         '\t\t\tuint32_t outcome = join_result;\n'
+         '\n'
+         '\t\t\tpost(EVENT_ASSOC_DONE, &outcome, sizeof(outcome));\n'
+         '\t\t\tbreak;\n'
+         '\t\t}\n')
 
 
 def lapis_touch(root):
