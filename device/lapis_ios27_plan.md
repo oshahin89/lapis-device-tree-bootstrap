@@ -4109,3 +4109,17 @@ Android's values (on: it feeds the panel too), but **MT6363 VRFIO18 `0x1bcd` = 0
 the first RF-SPI access follow. `wifi-rail-scan` (`LAPIS_WIFI_RAIL_ENABLE`; SHA-256 `ba75840e...`): the voltages first
 (VRFIO18 vsel `0x1f2c` = 0xc, VCN33_1 vsel `0x1db1` = 0xd, low nibbles, Android's), then the control bytes, then the
 enables, 2 ms, read back; then the same MT6631 scan.
+
+[Rails on, then the scan](captures/lapis_wifi_rail_scan_2026-12-06.txt): every write landed (VRFIO18 `0x1bcd` 00->03,
+VCN33_1 `0x1c3f` 00->03, their control bytes to Android's values; MT6369 `0x1c43` read back 0x07, a status bit set by
+the hardware once the rail ran). The scan still ended in the WM loop (`0xf03848bc`), no SCAN_DONE. The log's
+`ADIE_CHIP_ID` is not read from the A-die: it is SYSRAM `0x18053800`, which conninfra fills after reading the A-die
+over the top SPI; without conninfra it holds whatever the RAM powered up with, rails or not.
+
+What is still missing is conninfra's A-die configuration, which runs before any radio on Android (stock
+`conninfra.ko` from vendor_dlkm, symbols kept): `connsys_a_die_cfg_mt6878` (0x4d0 bytes) ->
+`connsys_a_die_cfg_read_adie_id_mt6878_gen` (the real ID over the top SPI), the MT6631 `PART1`/`PART2` tables,
+`connsys_a_die_efuse_read_*`, `connsys_a_die_thermal_cal_adie6631_conf`, `connsys_adie_clock_buffer_setting_mt6878_gen`,
+`connsys_a_die_cfg_deassert_adie_reset`, `connsys_a_die_switch_to_conn_mode`; the SPI master protocol in
+`consys_spi_read_nolock_int_mt6878` / `consys_spi_write_nolock_int_mt6878`. Next: disassemble these, read the A-die
+ID over the top SPI from the shim first (read only), then replay the configuration.
