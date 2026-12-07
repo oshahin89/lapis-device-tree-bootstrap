@@ -44,6 +44,8 @@ static struct {
 	{ 0x18812000, 0x1000 },         /* BGFSYS info */
 	{ 0x18820000, 0x1000 },         /* BGF MCUSYS delay chain */
 	{ 0x869a0000, 0x8000 },         /* BEIF in the CONNSYS EMI reservation */
+	{ 0x18053000, 0x1000 },         /* conn_infra SYSRAM: the software fields at +0x800 (k102) */
+	{ 0x86948000, 0x1000 },         /* EMI + 0xb48024: where the BT firmware's version string is (FW_VERSION_OFFSET) */
 };
 
 static vm_offset_t
@@ -145,6 +147,19 @@ lb_dump(const char *when)
 	    rd(RGU_BGF_CPU_SW_RST), rd(CFG_BT_PWRCTLCR0), rd(CSR_WAKEUP_BT), rd(CSR_BGF_MONFLG_ON_OUT), rd(CSR_MCU_PC));
 }
 
+/* conn_infra SYSRAM's software fields (mt6878_consys_reg_offset.h), which conninfra.ko fills */
+#define SYSRAM_ADIE_ID          0x18053800ULL
+#define SYSRAM_RADIO            0x18053834ULL
+#define SYSRAM_CLOCK_TYPE       0x1805383cULL
+
+static void
+lb_sysram(const char *when)
+{
+	LB_SAY("LAPIS BT: SYSRAM %s: adie %08x efuse %08x %08x %08x %08x ddie %08x radio %08x build %08x clock %08x log %08x\n",
+	    when, rd(0x18053800ULL), rd(0x18053804ULL), rd(0x18053808ULL), rd(0x1805380cULL), rd(0x18053810ULL),
+	    rd(0x18053820ULL), rd(0x18053834ULL), rd(0x18053838ULL), rd(0x1805383cULL), rd(0x18053840ULL));
+}
+
 /* bgfsys_power_on of platform_6878.h, CFG_BT_ATF_SUPPORT 0 */
 static int
 lb_power_on(void)
@@ -155,6 +170,20 @@ lb_power_on(void)
 	set_bits(CSR_WAKEUP_BT, 1u);
 	delay(200);
 	lb_dump("before");
+	lb_sysram("before");
+	if (rd(SYSRAM_CLOCK_TYPE) == 0) {
+		/*
+		 * k101: after an iOS -> iOS restart (conn_infra powered on from cold by lapis_wifi.c, its SYSRAM zeroed) the BGF
+		 * MCU stayed in its ROM. conninfra.ko's a_die_cfg and subsys_status_update write these for the firmware: the
+		 * clock (1: 26 MHz co-clock), the A-die's chip ID, and which radios are on (bit 0 BT, bit 3 Wi-Fi)
+		 */
+		wr(SYSRAM_CLOCK_TYPE, 1u);
+		if (rd(SYSRAM_ADIE_ID) == 0) {
+			wr(SYSRAM_ADIE_ID, 0x66318b01u);
+		}
+		wr(SYSRAM_RADIO, rd(SYSRAM_RADIO) | (1u << 0) | (1u << 3));
+		lb_sysram("set as conninfra.ko would");
+	}
 
 	LB_SAY("LAPIS BT: BGF CPU held in reset, BGFSYS_ON_TOP powered\n");
 	clr_bits(RGU_BGF_CPU_SW_RST, 1u);
@@ -225,6 +254,23 @@ lb_power_on(void)
 	LB_SAY("LAPIS BT: the MCU never reached its idle loop (sw_dbg_ctl %08x, pc %08x)\n", rd(BGF_SW_DBG_CTL),
 	    rd(BGF_MCU_DBG));
 	lb_dump("after");
+	lb_sysram("after");
+	{	/* is the firmware in EMI? (btmtk_get_fw_version: EMI + 0xb48024 holds the string's offset in EMI) */
+		uint32_t off = rd(0x86948024ULL);
+		LB_SAY("LAPIS BT: EMI firmware version offset %08x\n", off);
+		if (off != 0 && off < 0xd00000u) {
+			volatile char *str = (volatile char *)ml_io_map(0x85e00000ULL + (off & ~0xfffu), 0x2000);
+			if (str != NULL) {
+				char ver[80];
+				for (unsigned i = 0; i < sizeof(ver) - 1; i++) {
+					char c = str[(off & 0xfffu) + i];
+					ver[i] = (c >= 0x20 && c < 0x7f) ? c : 0;
+				}
+				ver[sizeof(ver) - 1] = 0;
+				LB_SAY("LAPIS BT: EMI firmware version: %s\n", ver);
+			}
+		}
+	}
 	return EIO;
 }
 

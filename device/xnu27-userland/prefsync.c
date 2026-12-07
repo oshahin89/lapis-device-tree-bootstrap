@@ -70,6 +70,7 @@ static const char *const DIRS[] = {
 	"preferences",
 	"mobile/Library/SpringBoard",
 	"mobile/Library/Accounts",
+	"mobile/Library/BulletinBoard", /* the notification settings (k102: each boot asked again for permission) */
 	"Keychains",                    /* (only with var_store_keychain=1, as var_store) */
 	NULL,
 };
@@ -225,6 +226,20 @@ pack_path(const char *rel, const struct stat *st)
 	arc_entries++;
 }
 
+/*
+ * Left out: the security framework's analytics databases beside the keychain (TransparencyAnalytics, trust_analytics,
+ * ckks_analytics, networking_analytics). They are written every few seconds, were half of the 7.4 MB store and kept
+ * it saving every 8 s (k101); nothing a setting needs is in them, and var_store's 5-minute save keeps them anyway.
+ */
+static int
+skipped(const char *rel)
+{
+	const char *name = strrchr(rel, '/');
+
+	name = name ? name + 1 : rel;
+	return strncmp(rel, "Keychains/", 10) == 0 && (strcasestr(name, "analytic") != NULL);
+}
+
 /* everything under ROOT/rel, the directory itself first; with sig, a signature of names, sizes, times, inodes only */
 static void
 walk(const char *rel, int depth, uint64_t *sig)
@@ -235,7 +250,7 @@ walk(const char *rel, int depth, uint64_t *sig)
 	struct dirent *de;
 
 	snprintf(full, sizeof(full), ROOT "/%s", rel);
-	if (lstat(full, &st) != 0) {
+	if (skipped(rel) || lstat(full, &st) != 0) {
 		return;
 	}
 	if (sig != NULL) {
@@ -428,7 +443,7 @@ prune(const char *rel, char **names, uint32_t n, int depth, unsigned *removed)
 		}
 		if (S_ISDIR(st.st_mode)) {
 			prune(child, names, n, depth + 1, removed);
-		} else if (!in_archive(names, n, child) && unlink(cf) == 0) {
+		} else if (!skipped(child) && !in_archive(names, n, child) && unlink(cf) == 0) {
 			(*removed)++;
 		}
 	}
