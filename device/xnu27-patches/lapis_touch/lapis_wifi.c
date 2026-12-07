@@ -1921,6 +1921,125 @@ lw_ready(unsigned next_rx[4])
 	}
 }
 
+/*
+ * conn_infra from cold (k100). The bring-up above was written against the state Android leaves: booted right after
+ * Android, conn_infra is still on (CONN_PWR_CON 0xc200000d). After an iOS -> iOS restart (k98) it is off and isolated
+ * (0x02000012) and everything Android's conninfra.ko set in it is gone. This is consys_hw_pwr_on()'s first-power-on
+ * part from MiCode's lapis-v-oss connv2 (platform/consys_hw.c, mt6878/mt6878_pos.c, mt6878_pos_gen.c), the "_gen" path
+ * (no clock-buffer API): SPM power and bus protection, the D-die's chip ID, SYSRAM reset and the EMI path, the D-die
+ * efuse and SYSRAM/memory controls, the AFE patch, the WBG calibration and the PLL timings. The A-die, its sleep-top
+ * table, the EMI remap and the low-power setting are the bring-up's own, after this. Only when the domain is off.
+ */
+#define LW_SPM          0x1c001000UL
+#define LW_INFRA_AO     0x10001000UL
+#define LW_AFE          0x18041000UL
+
+static void
+lw_set_mask(uintptr_t a, uint32_t value, uint32_t mask)
+{
+	write_control(a, (read_status(a) & ~mask) | (value & mask));
+}
+
+static int
+lw_conninfra_cold_on(void)
+{
+	uint32_t pwr = read_status(SPM_CONN_PWR_CON);
+	int ok = 1;
+
+	if ((pwr & 0xc000000du) == 0xc000000du && !(pwr & 0x12u)) {
+		printf("LAPIS WIFI COLD: conn_infra is on (CONN_PWR_CON %08x): Android's state, nothing to do\n", pwr);
+		return 1;
+	}
+	printf("LAPIS WIFI COLD: conn_infra is off (CONN_PWR_CON %08x): powering it on as conninfra.ko does\n", pwr);
+	enable_consys_rails();
+
+	lw_set_mask(LW_SPM + 0x0, 0x0b160001u, 0xffff0001u);            /* SPM's register access key */
+	write_control(SPM_CONN_PWR_CON, read_status(SPM_CONN_PWR_CON) | (1u << 2));     /* pwr_on */
+	if (!wait_status_ms(SPM_CONN_PWR_CON, 1u << 30, 1u << 30, 10)) {
+		printf("LAPIS WIFI COLD: no pwr_ack (CONN_PWR_CON %08x)\n", read_status(SPM_CONN_PWR_CON));
+		ok = 0;
+	}
+	write_control(SPM_CONN_PWR_CON, read_status(SPM_CONN_PWR_CON) | (1u << 3));     /* pwr_on_s */
+	if (!wait_status_ms(SPM_CONN_PWR_CON, 1u << 31, 1u << 31, 10)) {
+		printf("LAPIS WIFI COLD: no pwr_ack_s (CONN_PWR_CON %08x)\n", read_status(SPM_CONN_PWR_CON));
+		ok = 0;
+	}
+	write_control(SPM_CONN_PWR_CON, read_status(SPM_CONN_PWR_CON) & ~(1u << 4));    /* bus clock on */
+	adie_delay_us(1);
+	write_control(SPM_CONN_PWR_CON, read_status(SPM_CONN_PWR_CON) & ~(1u << 1));    /* isolation off */
+	write_control(SPM_CONN_PWR_CON, read_status(SPM_CONN_PWR_CON) | (1u << 0));     /* out of reset */
+	adie_delay_us(500);
+
+	write_control(LW_INFRA_AO + 0xc98, 1u << 0);                    /* AP2CONN AHB RX sleep protect off */
+	if (!wait_status_ms(LW_INFRA_AO + 0xc9c, 1u << 0, 0, 50)) {
+		printf("LAPIS WIFI COLD: AP2CONN RX protect stays (%08x)\n", read_status(LW_INFRA_AO + 0xc9c));
+		ok = 0;
+	}
+	write_control(LW_INFRA_AO + 0xc58, 1u << 12);                   /* AP2CONN AHB TX sleep protect off */
+	if (!wait_status_ms(LW_INFRA_AO + 0xc5c, 1u << 12, 0, 50)) {
+		printf("LAPIS WIFI COLD: AP2CONN TX protect stays (%08x)\n", read_status(LW_INFRA_AO + 0xc5c));
+		ok = 0;
+	}
+	write_control(LW_INFRA_AO + 0xc48, 1u << 8);                    /* CONN2AP AXI RX sleep protect off */
+	write_control(LW_INFRA_AO + 0xc98, 1u << 1);                    /* CONN2AP AXI TX sleep protect off */
+	lw_sleep_ms(5);
+	printf("LAPIS WIFI COLD: CONN_PWR_CON %08x, INFRA_RDY0 %08x RDY1 %08x MCU_RDY %08x\n", read_status(SPM_CONN_PWR_CON),
+	    read_status(LW_INFRA_AO + 0xc4c), read_status(LW_INFRA_AO + 0xc5c), read_status(LW_INFRA_AO + 0xc9c));
+	if (!ok) {
+		return 0;
+	}
+
+	uint32_t id = 0;
+	for (int i = 0; i < 11; i++) {
+		id = read_status(0x18011000UL);
+		if (id == 0x02050401u) {
+			break;
+		}
+		lw_sleep_ms(2);
+	}
+	printf("LAPIS WIFI COLD: conn_infra IP version %08x (wants 02050401)\n", id);
+	if (id != 0x02050401u) {
+		return 0;
+	}
+
+	lw_set_mask(0x1800e120UL, 0x3u, 0x3u);                          /* SYSRAM clocks */
+	for (uintptr_t a = 0x18050000UL; a < 0x18050000UL + 20 * 1024; a += 4) {
+		*(volatile uint32_t *)lw_va(a) = 0;                      /* conn_infra SYSRAM reset */
+	}
+	__asm__ volatile("dsb sy" ::: "memory");
+	write_control(0x1804b070UL, 0x04000000u);                       /* CONN2AP EMI path */
+	write_control(0x1804b074UL, 0x43ffffffu);
+	write_control(0x18053820UL, read_status(0x18011020UL));         /* D-die efuse into SYSRAM */
+	write_control(0x18000050UL, 0x0u);                              /* SYSRAM / external memory HW controls */
+	write_control(0x18000054UL, 0x3u);
+	write_control(0x18000070UL, 0x0u);
+	write_control(0x18000074UL, 0x1u);
+	lw_set_mask(0x18000000UL, 0x494e0000u, 0xffff0040u);
+
+	write_control(LW_AFE + 0x15c, read_status(LW_AFE + 0x15c) & ~(1u << 31));      /* AFE SW patch */
+	lw_set_mask(LW_AFE + 0x8, 0x4400u, 0x7700u);
+
+	write_control(LW_AFE + 0x0, read_status(LW_AFE + 0x0) | 1u);    /* WBG RC calibration */
+	adie_delay_us(60);
+	write_control(LW_AFE + 0x0, read_status(LW_AFE + 0x0) & ~1u);
+	write_control(LW_AFE + 0x8, read_status(LW_AFE + 0x8) | (1u << 21));           /* WBG TX calibration */
+	adie_delay_us(30);
+	write_control(LW_AFE + 0x8, read_status(LW_AFE + 0x8) | (1u << 20));
+	adie_delay_us(60);
+	write_control(LW_AFE + 0x0, read_status(LW_AFE + 0x0) | (7u << 19));
+	adie_delay_us(800);
+	write_control(LW_AFE + 0x0, read_status(LW_AFE + 0x0) & ~(7u << 19));
+	write_control(LW_AFE + 0x8, read_status(LW_AFE + 0x8) & ~(3u << 20));
+
+	lw_set_mask(LW_AFE + 0xf4, 0x03140521u, 0x7fff7fffu);            /* PLL, 26 MHz crystal */
+	lw_set_mask(LW_AFE + 0x4, 0x00030047u, 0x000300cfu);
+	lw_set_mask(LW_AFE + 0xc, 0x00068000u, 0x00078000u);
+	printf("LAPIS WIFI COLD: conn_infra set up (D-die efuse %08x); the bring-up goes on from here\n",
+	    read_status(0x18053820UL));
+	log_consys_pmic("clock buffer after the cold power-on");
+	return 1;
+}
+
 static void
 lw_thread(void *arg, wait_result_t wr)
 {
@@ -1935,6 +2054,9 @@ lw_thread(void *arg, wait_result_t wr)
 	}
 	printf("LAPIS WIFI: bring-up (the shim's scan probe of 2026-12-06)%s, dwell %u ms\n",
 	    lw_5g ? ", 2.4 and 5 GHz" : ", 2.4 GHz", lw_dwell_ms);
+	if (!lw_conninfra_cold_on()) {
+		printf("LAPIS WIFI COLD: conn_infra did not come up from cold: the bring-up is tried anyway\n");
+	}
 	lw_bringup(0, 1);
 	printf("LAPIS WIFI: bring-up returned without the radio (see above)\n");
 out:
