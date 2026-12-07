@@ -183,6 +183,9 @@ def main(root):
     # 21: Bluetooth (lapis_touch/lapis_bt.c, boot-arg lapisbt=1): BGFSYS on and the BEIF transport's first packets,
     # once the Wi-Fi has conn_infra up (device/lapis_bt_plan.md B2/B3)
     lapis_bt(root)
+    # 22: /private/var kept between boots (hakios's var_store, boot-args ufs_write=1 var_store=1): iosroot again as
+    # "darwin", writes only into the store area past the system image (iosroot's blocks 2091520..3145728)
+    lapis_var_store(root)
 
     # 11: the panel's brightness on lapis (boot-arg lapisbl=1): hakios's backlight (the slider, automatic brightness,
     # the display's power) with its "dcs" backend sent through the MediaTek DSI0 instead of a Qualcomm controller --
@@ -891,6 +894,104 @@ def lapis_bt(root):
     edit(root, 'bsd/dev/board/drivers.c', '\t\thakios_lapis_wifi_init();\n',
          '\t\textern void hakios_lapis_bt_init(void);\t/* lapis: Bluetooth, apply.py 21, boot-arg lapisbt=1 */\n'
          '\t\thakios_lapis_bt_init();\n', before=False)
+
+
+# 22: the data volume between boots. hakios's var_store (init/var_store.c, in /hakios/bin) packs /private/var into
+# /dev/rufs_darwin from byte 8 GiB (two 2 GiB slots) and its boot state at block 2091520; init unpacks it at boot
+# with var_store=1. On lapis "darwin" is iosroot again (LUN 2): the system image ends at block 1091007 and the
+# sweetlog area begins at 4193279, so blocks 2091520..3145728 are free. Writes go through this kernel's own driver
+# (ufshc_write_log, FUA) and ufshc's whitelist takes WRITE(10) inside that range and the sweetlog's alone.
+LAPIS_VS_DEFS = """
+/* lapis: the store area of iosroot for var_store (apply.py 22) */
+#define LAPIS_VS_PART_FIRST     (466255808ULL / 8)
+#define LAPIS_VS_FIRST          2091520ULL
+#define LAPIS_VS_END            3145728ULL
+"""
+
+LAPIS_VS_WRITE = """\tif (lapis_vs_on) {\t/* lapis: the store area of iosroot, through this kernel's own driver (apply.py 22) */
+\t\textern int ufshc_write_log(uint32_t lba, const uint8_t *src, uint32_t blocks);
+\t\tint lapis_e = 0;
+
+\t\tif (nbs != 4096 || offset / nbs < LAPIS_VS_FIRST || (offset + len) / nbs > LAPIS_VS_END) {
+\t\t\tufs_write_refused++;
+\t\t\treturn EROFS;
+\t\t}
+\t\twhile (len > 0 && lapis_e == 0) {
+\t\t\tuint32_t n = len / nbs > 64 ? 64 : (uint32_t)(len / nbs);
+
+\t\t\tlapis_e = ufshc_write_log((uint32_t)(LAPIS_VS_PART_FIRST + offset / nbs), src, n);
+\t\t\tif (lapis_e == 0) {
+\t\t\t\tufs_writes++;
+\t\t\t\tufs_write_bytes += (uint64_t)n * nbs;
+\t\t\t} else {
+\t\t\t\tufs_write_errors++;
+\t\t\t\tprintf("var_store: lapis: a write at block %llu failed: %d\\n", offset / nbs, lapis_e);
+\t\t\t}
+\t\t\toffset += (uint64_t)n * nbs;
+\t\t\tsrc += (uint64_t)n * nbs;
+\t\t\tlen -= (uint64_t)n * nbs;
+\t\t}
+\t\treturn lapis_e;
+\t}
+"""
+
+LAPIS_VS_PART = """\t{\t/* lapis: iosroot again as "darwin", hakios's store partition (apply.py 22, ufs_write=1) */
+\t\tuint32_t lapis_w = 0;
+\t\tif (PE_parse_boot_argn("ufs_write", &lapis_w, sizeof(lapis_w)) && lapis_w == 1) {
+\t\t\tstrlcpy((char *)b->part[2].name, "darwin", sizeof(b->part[2].name));
+\t\t\tb->part[2].block_size = 4096;
+\t\t\tb->part[2].blocks = LAPIS_IOSROOT_BLOCKS;
+\t\t\tb->part[2].start_lba = LAPIS_IOSROOT_FIRST;
+\t\t\tb->part[2].unit = LAPIS_UFS_LUN;
+\t\t\tb->part[2].lun = LAPIS_UFS_LUN;
+\t\t\tb->parts = 3;
+\t\t}
+\t}
+"""
+
+LAPIS_VS_NATIVE = """\t\t\t\tif (ufs_parts > 2 && strcmp((const char *)ufs_page->part[2].name, "darwin") == 0) {
+\t\t\t\t\t/* lapis: /dev/rufs_darwin, read here too, and the one device that takes writes (apply.py 22) */
+\t\t\t\t\tufs_lun[2] = LAPIS_UFS_LUN;
+\t\t\t\t\tufs_lun_offset[2] = LAPIS_IOSROOT_FIRST * 4096;
+\t\t\t\t\tufs_write_part = 2;
+\t\t\t\t\tlapis_vs_on = true;
+\t\t\t\t\tprintf("lapis ufs: /dev/rufs_darwin is iosroot; it takes writes in blocks %llu..%llu alone (var_store)\\n",
+\t\t\t\t\t    LAPIS_VS_FIRST, LAPIS_VS_END);
+\t\t\t\t}
+"""
+
+LAPIS_VS_WHITELIST = """/* lapis: and WRITE(10) to LUN 2 inside iosroot's var_store area (apply.py 22) */
+static bool
+lapis_store_write_ok(const uint8_t *upiu, uint32_t dw0)
+{
+	const uint8_t *cdb = upiu + 16;
+	uint64_t lba = (uint64_t)cdb[2] << 24 | (uint64_t)cdb[3] << 16 | (uint64_t)cdb[4] << 8 | cdb[5];
+	uint64_t blocks = (uint64_t)cdb[7] << 8 | cdb[8];
+	uint64_t expected = (uint64_t)upiu[12] << 24 | (uint64_t)upiu[13] << 16 | (uint64_t)upiu[14] << 8 | upiu[15];
+	const uint64_t first = 466255808ULL / 8 + 2091520ULL, end = 466255808ULL / 8 + 3145728ULL;
+
+	return (dw0 & UTRD_DD_MASK) == UTRD_DD_OUT && (dw0 & UTRD_CT_MASK) == UTRD_CT_UFS &&
+	       (upiu[0] & 0x3f) == UPIU_COMMAND && upiu[1] == UPIU_FLAG_WRITE && upiu[2] == LAPIS_LOG_LUN &&
+	       (upiu[4] & 0x0f) == 0 && cdb[0] == 0x2a && blocks != 0 && expected == blocks * BLOCK &&
+	       lba >= first && lba + blocks <= end;
+}
+
+"""
+
+
+def lapis_var_store(root):
+    edit(root, 'bsd/dev/board/ufs.c', 'static int\nufs_write(uint32_t part, uint64_t offset, const uint8_t *src, uint64_t len)\n',
+         LAPIS_VS_DEFS + 'static bool lapis_vs_on;\t/* lapis: var_store writes go to iosroot\'s store area (apply.py 22) */\n\n')
+    edit(root, 'bsd/dev/board/ufs.c',
+         '\tif (offset / nbs < UFS_WRITE_FIRST || offset > ufs_part_bytes(part) ||\n', LAPIS_VS_WRITE)
+    edit(root, 'bsd/dev/board/ufs.c', '\tb->part[1].flags = BLOCK_PART_UNIT;\n', LAPIS_VS_PART, before=False)
+    edit(root, 'bsd/dev/board/ufs.c', '\t\t\t\tufs_lun_offset[0] = LAPIS_IOSROOT_FIRST * 4096;\n', LAPIS_VS_NATIVE,
+         before=False)
+    edit(root, 'bsd/dev/board/ufshc.c', 'static const char *\nhc_refusal(', LAPIS_VS_WHITELIST)
+    edit(root, 'bsd/dev/board/ufshc.c', '\tif (lapis_log_write_ok(upiu, dw0)) {',
+         '\tif (lapis_store_write_ok(upiu, dw0)) {\t/* lapis: and the var_store area (apply.py 22) */\n'
+         '\t\treturn NULL;\n'
+         '\t}\n')
 
 
 def lapis_wifi(root):

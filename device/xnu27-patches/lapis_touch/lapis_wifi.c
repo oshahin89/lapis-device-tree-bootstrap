@@ -274,6 +274,7 @@ struct lw_bss {
 	uint64_t heard_at;
 };
 static struct lw_bss lw_new[LW_BSS_MOST], lw_heard[LW_BSS_MOST];
+#define LW_HEARD_KEEP_S 90       /* how long a network another scan did not hear stays joinable */
 static unsigned lw_new_count, lw_heard_count;
 
 /* the join: what the station is doing, and what the RX thread hands the joining thread */
@@ -900,8 +901,26 @@ lw_scan(const struct hakios_sta_scan *what)
 	lck_mtx_lock(&lw_lock);
 	lw_scanning = 0;
 	if (!error && lw_scan_done) {
-		memcpy(lw_heard, lw_new, lw_new_count * sizeof(lw_new[0]));
-		lw_heard_count = lw_new_count;
+		/*
+		 * Merged into what earlier scans heard, by BSSID, and anything not heard for LW_HEARD_KEEP_S dropped
+		 * (k97: Darwin's scans take 2.4 GHz and 5 GHz in turns, and a join asked right after a 5 GHz scan found
+		 * its 2.4 GHz network gone from the list: "not heard by the last scan")
+		 */
+		uint64_t now = mach_absolute_time(), keep;
+		unsigned kept = 0;
+
+		nanoseconds_to_absolutetime((uint64_t)LW_HEARD_KEEP_S * NSEC_PER_SEC, &keep);
+		for (unsigned i = 0; i < lw_heard_count; i++) {
+			bool again = false;
+			for (unsigned j = 0; j < lw_new_count && !again; j++) {
+				again = memcmp(lw_new[j].bss.bssid, lw_heard[i].bss.bssid, 6) == 0;
+			}
+			if (!again && now - lw_heard[i].heard_at < keep && kept + lw_new_count < LW_BSS_MOST) {
+				lw_heard[kept++] = lw_heard[i];
+			}
+		}
+		memcpy(lw_heard + kept, lw_new, lw_new_count * sizeof(lw_new[0]));
+		lw_heard_count = kept + lw_new_count;
 	}
 	unsigned heard = lw_new_count;
 	lck_mtx_unlock(&lw_lock);
@@ -1494,7 +1513,7 @@ lw_join(const struct hakios_sta_join *what)
 	}
 	lck_mtx_unlock(&lw_lock);
 	if (!found) {
-		LW_SAY("LAPIS WIFI: join: the network was not heard by the last scan\n");
+		LW_SAY("LAPIS WIFI: join: the network was not heard by the last scans (%u networks known)\n", lw_heard_count);
 		lw_last_error = ENOENT;
 		return ENOENT;
 	}
