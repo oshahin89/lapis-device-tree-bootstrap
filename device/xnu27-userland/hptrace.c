@@ -13,6 +13,7 @@
  */
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
+#include <Block.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdbool.h>
@@ -27,6 +28,7 @@ struct hp_hook {
 	const char *cls, *sel;
 	bool meta;                      /* a class method */
 	int err;                        /* k93: which argument (from 1) is an NSError **, said after the call */
+	int blk;                        /* k94: which argument (from 1) is a ^(NSError *) completion, said when it runs */
 	fn6 original;
 	bool done;
 	unsigned said;
@@ -68,6 +70,22 @@ static struct hp_hook hooks[] = {
 	{ "CHHapticEngine", "supportsHapticServer", true },
 	{ "CHHapticEngine", "supports1stPartyHaptics", true },
 	{ "_UIFeedbackCoreHapticsEngine", "_additionalEngineOptions", true },
+	/* k94: k93 showed CHHapticEngine made fine, but UIKit's main engine never plays and its haptics-only one stops
+	 * right after each start: CoreHaptics' starts, stops and players */
+	{ "CHHapticEngine", "startWithCompletionHandler:", false, 0, 1 },
+	{ "CHHapticEngine", "doStartWithCompletionHandler:", false, 0, 1 },
+	{ "CHHapticEngine", "startAndReturnError:", false, 1 },
+	{ "CHHapticEngine", "stopWithCompletionHandler:", false, 0, 1 },
+	{ "CHHapticEngine", "doStopWithCompletionHandler:", false, 0, 1 },
+	{ "CHHapticEngine", "createPlayerWithPattern:error:", false, 2 },
+	{ "CHHapticEngine", "createAdvancedPlayerWithPattern:error:", false, 2 },
+	{ "CHHapticEngine", "doPlayPattern:error:", false, 2 },
+	{ "CHHapticEngine", "handleFinish:" },
+	{ "CHHapticEngine", "notifyWhenPlayersFinished:" },
+	{ "CHHapticEngine", "setPlaysHapticsOnly:" },
+	{ "CHHapticEngine", "startIdleTimerWithHandler:" },
+	{ "CHHapticEngine", "stopPrewarm" },
+	{ "CHHapticEngine", "finishInit:" },
 };
 #define HOOKS (sizeof(hooks) / sizeof(hooks[0]))
 #define SAY_EACH 40
@@ -114,7 +132,21 @@ traced(unsigned n, id self, SEL sel, uint64_t a, uint64_t b, uint64_t c, uint64_
 	if (errp != 0) {
 		*(id *)errp = NULL;
 	}
-	r = h->original(self, sel, a, b, c, d);
+	if (h->blk >= 1 && h->blk <= 4 && args[h->blk - 1] != 0) {
+		/* k94: say the completion's NSError when it runs */
+		void (^orig)(id) = (void (^)(id))(void *)args[h->blk - 1];
+		const char *cls = h->cls, *name = h->sel;
+		void (^wrap)(id) = ^(id e) {
+			char line[900], piece[700];
+
+			show(piece, sizeof(piece), '@', (uint64_t)e);
+			snprintf(line, sizeof(line), "hptrace: %s: -[%s %s] completion: %s\n", process, cls, name, e ? piece : "no error");
+			say(line);
+			orig(e);
+		};
+		args[h->blk - 1] = (uint64_t)(void *)Block_copy(wrap);
+	}
+	r = h->original(self, sel, args[0], args[1], args[2], args[3]);
 	if (said < SAY_EACH) {
 		char line[1400], piece[600];
 		int len = snprintf(line, sizeof(line), "hptrace: %s: %c[%s %s]", process, h->meta ? '+' : '-',
@@ -144,12 +176,14 @@ traced(unsigned n, id self, SEL sel, uint64_t a, uint64_t b, uint64_t c, uint64_
 IMP_N(0) IMP_N(1) IMP_N(2) IMP_N(3) IMP_N(4) IMP_N(5) IMP_N(6) IMP_N(7) IMP_N(8) IMP_N(9) IMP_N(10) IMP_N(11)
 IMP_N(12) IMP_N(13) IMP_N(14) IMP_N(15) IMP_N(16) IMP_N(17) IMP_N(18) IMP_N(19) IMP_N(20) IMP_N(21) IMP_N(22)
 IMP_N(23) IMP_N(24) IMP_N(25) IMP_N(26) IMP_N(27) IMP_N(28) IMP_N(29) IMP_N(30) IMP_N(31) IMP_N(32) IMP_N(33)
-IMP_N(34)
+IMP_N(34) IMP_N(35) IMP_N(36) IMP_N(37) IMP_N(38) IMP_N(39) IMP_N(40) IMP_N(41) IMP_N(42) IMP_N(43) IMP_N(44)
+IMP_N(45) IMP_N(46) IMP_N(47) IMP_N(48)
 static const IMP imps[] = { (IMP)imp0, (IMP)imp1, (IMP)imp2, (IMP)imp3, (IMP)imp4, (IMP)imp5, (IMP)imp6,
 	(IMP)imp7, (IMP)imp8, (IMP)imp9, (IMP)imp10, (IMP)imp11, (IMP)imp12, (IMP)imp13, (IMP)imp14, (IMP)imp15,
 	(IMP)imp16, (IMP)imp17, (IMP)imp18, (IMP)imp19, (IMP)imp20, (IMP)imp21, (IMP)imp22, (IMP)imp23, (IMP)imp24,
 	(IMP)imp25, (IMP)imp26, (IMP)imp27, (IMP)imp28, (IMP)imp29, (IMP)imp30, (IMP)imp31, (IMP)imp32, (IMP)imp33,
-	(IMP)imp34 };
+	(IMP)imp34, (IMP)imp35, (IMP)imp36, (IMP)imp37, (IMP)imp38, (IMP)imp39, (IMP)imp40, (IMP)imp41, (IMP)imp42,
+	(IMP)imp43, (IMP)imp44, (IMP)imp45, (IMP)imp46, (IMP)imp47, (IMP)imp48 };
 _Static_assert(sizeof(imps) / sizeof(imps[0]) == HOOKS, "one IMP a hook");
 
 /* the type encoding without its offsets: answer, self, _cmd, arguments */
