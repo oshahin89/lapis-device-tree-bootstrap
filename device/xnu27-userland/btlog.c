@@ -3,7 +3,9 @@
  * Inserted into bluetoothd by /hakios/etc/inject.conf; since k118 into lockdownd too, every line of its (About > Name
  * hangs Settings in k117: what lockdownd says when asked to set the name); since k119 into wifid, its lines about
  * joining (a saved network is not joined after a restart; all of them since k120) with numbers only: no string argument is said there, so no
- * network's name.
+ * network's name. Since k132 into SpringBoard and cameracaptured too, their flashlight lines only; since k133 ControlCenterControlsExtension,
+ * linkd and chronod, lines about intents and controls, with the objects' descriptions (Control Center's
+ * button did nothing in k130 and cameracaptured's flashlight server was never asked for a light).
  *
  * k107/k108: bluetoothd sends 38 commands, all answered with status 0, then the vendor commands bt_host answers
  * itself (0xfdfd, 0xfff2, 0xfdda, 0xfce2 x2), waits ~15 s and restarts ("FirmwareErrorCount"). Its log says why; its
@@ -15,6 +17,7 @@
  * scans' lines are not wanted, and the kernel's log turns
  * anything shaped like hh:hh:hh:hh:hh:hh into x's as well.
  */
+#include <CoreFoundation/CoreFoundation.h>
 #include <fcntl.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -27,7 +30,7 @@ extern void _os_log_impl(void *dso, void *log, int type, const char *format, uin
 extern void _os_log_error_impl(void *dso, void *log, int type, const char *format, uint8_t *buf, uint32_t size);
 extern void _os_log_fault_impl(void *dso, void *log, int type, const char *format, uint8_t *buf, uint32_t size);
 
-static bool in_bluetoothd, in_lockdownd, in_wifid;
+static bool in_bluetoothd, in_lockdownd, in_wifid, in_torch;
 static unsigned said;
 #define SAY_MOST 600
 
@@ -39,6 +42,44 @@ btlog_start(void)
 	in_bluetoothd = name != NULL && strcmp(name, "bluetoothd") == 0;
 	in_lockdownd = name != NULL && strcmp(name, "lockdownd") == 0;
 	in_wifid = name != NULL && strcmp(name, "wifid") == 0;
+	in_torch = name != NULL && (strcmp(name, "SpringBoard") == 0 || strcmp(name, "cameracaptured") == 0 ||
+	    strcmp(name, "ControlCenterControlsExtension") == 0 || strcmp(name, "linkd") == 0 || strcmp(name, "chronod") == 0);
+}
+
+/* k133: the flashlight's control (SetFlashlightIntent, run for Control Center through chronod and linkd) */
+static bool
+wanted_torch(const char *f)
+{
+	static const char *const words[] = { "lashlight", "orch", "FigFlash", "ntent", "erform", "ontrol" };
+
+	for (unsigned i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
+		if (strstr(f, words[i]) != NULL) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* an object argument's description (k133, the flashlight's processes only: intents' names and errors) */
+static void
+describe(char *out, size_t size, const void *object)
+{
+	CFStringRef text;
+	char buffer[160];
+
+	if (object == NULL || (uintptr_t)object < 0x100000000UL) {
+		snprintf(out, size, " (null)");
+		return;
+	}
+	text = CFCopyDescription((CFTypeRef)object);
+	if (text != NULL && CFStringGetCString(text, buffer, sizeof(buffer), kCFStringEncodingUTF8)) {
+		snprintf(out, size, " <%s>", buffer);
+	} else {
+		snprintf(out, size, " <?>");
+	}
+	if (text != NULL) {
+		CFRelease(text);
+	}
 }
 
 static bool
@@ -88,12 +129,12 @@ wanted(const char *f)
 static void
 watched(const char *how, const char *format, const uint8_t *buf, uint32_t size)
 {
-	char line[512], text[300] = "";
+	char line[700], text[500] = "";
 	const uint8_t *at = buf + 2, *end = buf + size;
 	unsigned arg = 0, count = buf[1];
 	int fd;
 
-	if (said >= SAY_MOST || (in_wifid ? !wanted_wifid(format) : !in_lockdownd && !wanted(format))) {
+	if (said >= (in_torch ? 300u : SAY_MOST) || (in_torch ? !wanted_torch(format) : in_wifid ? !wanted_wifid(format) : !in_lockdownd && !wanted(format))) {
 		return;
 	}
 	for (const char *f = format; *f != 0 && arg < count && at + 2 <= end; f++) {
@@ -129,7 +170,22 @@ watched(const char *how, const char *format, const uint8_t *buf, uint32_t size)
 		if (at + 2 + length > end) {
 			break;
 		}
-		if (hidden || (in_wifid && strchr("sS@P", conversion) != NULL)) {
+		if (in_torch && (at[0] & 1) != 0) {
+			hidden = true;  /* (the argument's own private flag: Swift's Logger marks it there, not in the format) */
+		}
+		if (in_torch && !hidden && conversion == '@' && length == 8) {
+			const void *object;
+
+			memcpy(&object, at + 2, 8);
+			describe(text + strlen(text), sizeof(text) - strlen(text), object);
+		} else if (in_torch && !hidden && conversion == 's' && length == 8) {
+			const char *string;
+
+			memcpy(&string, at + 2, 8);
+			if (string != NULL && (uintptr_t)string > 0x100000000UL) {
+				snprintf(text + strlen(text), sizeof(text) - strlen(text), " \"%.100s\"", string);
+			}
+		} else if (hidden || ((in_wifid || in_torch) && strchr("sS@P", conversion) != NULL)) {
 			snprintf(text + strlen(text), sizeof(text) - strlen(text), " (private)");
 		} else if (conversion == 's' && length == 8) {
 			const char *string;
@@ -150,7 +206,7 @@ watched(const char *how, const char *format, const uint8_t *buf, uint32_t size)
 		arg++;
 	}
 	said++;
-	snprintf(line, sizeof(line), "%s %s: %.300s |%s\n", in_lockdownd ? "ldlog" : in_wifid ? "wflog" : "btlog", how, format, text);
+	snprintf(line, sizeof(line), "%s %s: %.200s |%s\n", in_lockdownd ? "ldlog" : in_wifid ? "wflog" : in_torch ? "fllog" : "btlog", how, format, text);
 	for (char *c = line; *c != 0 && c[1] != 0; c++) {
 		if (*c == '\n') {
 			*c = ' ';
@@ -167,7 +223,7 @@ watched(const char *how, const char *format, const uint8_t *buf, uint32_t size)
 static void                                                                                                    \
 name##_watched(void *dso, void *log, int type, const char *format, uint8_t *buf, uint32_t size)               \
 {                                                                                                              \
-	if ((in_bluetoothd || in_lockdownd || in_wifid) && format != NULL && buf != NULL && size >= 2) {                                    \
+	if ((in_bluetoothd || in_lockdownd || in_wifid || in_torch) && format != NULL && buf != NULL && size >= 2) {                                    \
 		watched(how, format, buf, size);                                                               \
 	}                                                                                                      \
 	name(dso, log, type, format, buf, size);                                                               \
