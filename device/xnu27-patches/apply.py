@@ -925,6 +925,13 @@ def lapis_bt(root):
     edit(root, 'bsd/dev/board/drivers.c', '\t\thakios_lapis_wifi_init();\n',
          '\t\textern void hakios_lapis_bt_init(void);\t/* lapis: Bluetooth, apply.py 21, boot-arg lapisbt=1 */\n'
          '\t\thakios_lapis_bt_init();\n', before=False)
+    # k106: bluetoothd (27.2.1) aborted ~every 20 s at AssertFail "ByteStream_NumReadBytesAvail(*pBs) >= 4" in
+    # _BCM_ProprietaryLocalFeaturesEventParser: its vendor command 0xfdda (0xfc00 | 0x1da) reads 4 bytes after the status,
+    # and bt_host answered none (k107)
+    edit(root, 'bsd/dev/board/bt_hci.h',
+         '\t\t} else if (op == 0xfd48) {\n',
+         '\t\t} else if (op == 0xfdda) {\t/* lapis: Read Proprietary Local Features: a 32-bit mask, none (k107) */\n'
+         '\t\t\tdata = 4;\n')
     # k104 panicked at boot with BlueTool swapped and nothing of it in the log: the swap is flushed to the log as it
     # happens (k105), so the log says whether bluetool was reached
     edit(root, 'bsd/kern/kern_exec.c',
