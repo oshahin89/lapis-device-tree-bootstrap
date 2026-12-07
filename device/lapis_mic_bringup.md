@@ -467,3 +467,21 @@ Read through debugfs regmap on Android (`/sys/kernel/debug/regmap/0-05` = MT6369
 - **Never read `/sys/kernel/debug/clk/clk_summary` on Android: it rebooted the phone.**
 - k124 compares the whole AFE 0x0000..0x3ffc with Android's recording, logs each difference, writes Android's values, and
   measures again ("afe-all").
+
+### k124 on the phone (2026-12-07): the AFE path works; the codec sends nothing
+
+- **ul-tone carries signal**: the UL0 source's own sine reached VUL9 (2048/2048 changing words per channel, peak24
+  4377779). So on iOS 27 the whole AFE capture path works: UL0 -> interconnect -> VUL9 -> ring.
+- The whole AFE 0x0000..0x3ffc differs from Android's recording in only 26 registers:
+  - the DL/I2S speaker set-up;
+  - read-only status registers that Android shows as receiving: 0x0be4 0xc10007c9, 0x0be8 0x60001302,
+    0x1188 0x4000000, 0x12a0/0x12a8 0x400000. On iOS they read 0xc0000000, 0x60000000 and 0.
+- So the MTKAIF receiver hears nothing, and the codec's monitors stay 0: the MT6369 does not transmit.
+  - After the full replay, 7 codec registers still differ.
+  - 0x00b6 bits 6/7 (Android 0xc2) never set: probably a status register showing the codec's clocks running.
+- MT6363 0x1e1d..0x1e26, 0x1f8e and 0x1bd1 (which change while Android records) are not regulator enables in Linux's
+  mt6363-regulator.h, so they are not written blindly.
+- k125 compares the three PMICs with Android's recording, in the "full" state:
+  - SID 5 (the codec) 0x0000..0x2fff;
+  - SID 4 (MT6363) 0x1800..0x1fff;
+  - SID 9 0x0000..0x12ff.
