@@ -1,12 +1,16 @@
 /*
- * bluetool: the job com.apple.BlueTool for the Lapis (MT6878), run instead of /usr/sbin/BlueTool by the kernel's
- * exec_swap=BlueTool:/hakios/bin/bluetool (k104, Bluetooth step B5).
+ * libhakios-bluetool: the job com.apple.BlueTool for the Lapis (MT6878), served from inside Apple's own BlueTool
+ * (inserted by /hakios/etc/inject.conf; k106, Bluetooth step B5).
  *
  * Apple's BlueTool brings a Broadcom chip up (boot script, firmware patch, UART speed) before bluetoothd opens the
  * transport. Here the kernel has already powered the MT6878's BGFSYS on, run the WMT power-on and handed the controller to
  * Darwin (lapis_bt.c, lapisbt=2: service "bluetooth", the Skywalk pipe, com.apple.uart.sk.bluetooth). So the service only
  * answers bluetoothd's requests ({"script": "boot" | "init" | ..., "btaddress", ...}) as done: "result" 0, and the chip's
  * "manufacturer" and "firmware" (bluetoothd prints "%lld/%s" of them). Same answer as hakios-mt6768's inject.c bluetool_serves.
+ *
+ * k104/k105 ran this as a program of its own instead of /usr/sbin/BlueTool (exec_swap): the phone panicked at that exec,
+ * before the program's first line. So, as on the X6826B, it is a library in the real process: its constructor serves and
+ * never returns (BlueTool's own main never runs).
  *
  * The log (console) gets each request's keys and its "script" only: never "btaddress" or any other value.
  */
@@ -16,6 +20,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -60,19 +65,22 @@ say(const char *fmt, ...)
 	}
 }
 
-int
-main(int argc, char **argv)
+__attribute__((constructor)) static void
+bluetool_serves(void)
 {
+	const char *name = getprogname();
+
 	static unsigned asked;
 	static char keybuf[160];
 	xpc_connection_t listener;
 
-	(void)argc;
-	(void)argv;
+	if (name == NULL || strcmp(name, "BlueTool") != 0) {
+		return;
+	}
 	listener = xpc_connection_create_mach_service("com.apple.BlueTool", NULL, XPC_CONNECTION_MACH_SERVICE_LISTENER);
 	if (listener == NULL) {
-		say("lapis bluetool: com.apple.BlueTool could not be listened on\n");
-		return 1;
+		say("lapis bluetool: com.apple.BlueTool could not be listened on: Apple's BlueTool goes on\n");
+		return;
 	}
 	say("lapis bluetool: com.apple.BlueTool is ours (the kernel has the MT6878 controller on)\n");
 	xpc_connection_set_event_handler(listener, ^(xpc_object_t peer) {
