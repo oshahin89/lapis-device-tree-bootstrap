@@ -41,8 +41,19 @@ wanted(const char *f)
 	static const char *const words[] = {
 		"rror", "ail", "VSC", "stall", "Stall", "estart", "imeout", "imed out", "Sending", "ompleted", "ower", "tate",
 		"ransport", "tack", "hipset", "irmware", "SubOpcode", "sub-opcode", "nexpected", "nknown", "eset", "Fatal",
-		"ssert", "HCI", "eady", "nitiali",
+		"ssert", "HCI", "eady", "nitiali", "nvalid", "not supported",
 	};
+	/* k109: these repeated thousands of times and pushed the rest out */
+	static const char *const noise[] = {
+		"TCC", "session attached", "needsR", "Returning bluetooth power state", "PowerAssertionHistory", "signing ID",
+		"fNeedsRestrictedState", "Power state changed. PowerSta", "Restricted mode", "Sending the reply now",
+	};
+
+	for (unsigned i = 0; i < sizeof(noise) / sizeof(noise[0]); i++) {
+		if (strstr(f, noise[i]) != NULL) {
+			return false;
+		}
+	}
 
 	for (unsigned i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
 		if (strstr(f, words[i]) != NULL) {

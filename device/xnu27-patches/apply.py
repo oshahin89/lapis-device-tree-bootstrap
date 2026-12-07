@@ -945,6 +945,15 @@ def lapis_bt(root):
          '\t\t\t\tif (answered_here < 80 && n >= 6 && to_controller[1] == 0xe2 && to_controller[2] == 0xfc) {\t/* lapis: fce2 sub (k109) */\n'
          '\t\t\t\t\tsay("LAPIS BT: B5: fce2 sub-command %02x, next byte %02x\\n", to_controller[4], to_controller[5]);\n'
          '\t\t\t\t}\n')
+    # k109 (bluetoothd's own log): after "Sending: BD_VSC_OLYMPIC_SET_EXT_SCAN_LIMITS" (0xfce2 sub 0x2c) it waited 15 s,
+    # then "Sending FWError ... 223", "Notifying BT Firmware Crashed" and a restart. That answer goes through
+    # _BCM_ByteStreamEventParser, which wants at least 2 bytes after the status ("Invalid data size") and calls nothing
+    # back with fewer: 0x2c is answered with 2, the sub-command first (k110)
+    edit(root, 'bsd/dev/board/bt_hci.h',
+         '\t\t} else if (op == 0xfce2) {\n',
+         '\t\t} else if (op == 0xfce2 && sub == 0x2c) {\t/* lapis: Olympic Set Ext Scan Limits: 2 bytes, the sub first (k110) */\n'
+         '\t\t\tdata = 2;\n'
+         '\t\t\tfirst = 0x2c;\n')
     # k104 panicked at boot with BlueTool swapped and nothing of it in the log: the swap is flushed to the log as it
     # happens (k105), so the log says whether bluetool was reached
     edit(root, 'bsd/kern/kern_exec.c',
