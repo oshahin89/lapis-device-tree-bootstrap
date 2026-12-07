@@ -180,6 +180,9 @@ def main(root):
     # through hakios's station side and en0 as a radio. The device's own data (NVRAM, PHY and power tables captured
     # from its Android) stays out of git, in device/xnu27-patches/lapis_wifi_private; without it the driver says so.
     lapis_wifi(root)
+    # 21: Bluetooth (lapis_touch/lapis_bt.c, boot-arg lapisbt=1): BGFSYS on and the BEIF transport's first packets,
+    # once the Wi-Fi has conn_infra up (device/lapis_bt_plan.md B2/B3)
+    lapis_bt(root)
 
     # 11: the panel's brightness on lapis (boot-arg lapisbl=1): hakios's backlight (the slider, automatic brightness,
     # the display's power) with its "dcs" backend sent through the MediaTek DSI0 instead of a Qualcomm controller --
@@ -876,6 +879,18 @@ NVT_FW_SHA256 = 'df22cff3490d1aa50a5cde5b2476fdf75daae90f768dca867db620b3eee965d
 LAPIS_WIFI_PRIVATE = ('wifi_phy_probe_data.h', 'wifi_nvram_probe_data.h', 'wifi_rf_policy_probe_data.h',
                       'wifi_stock_rrm.h', 'wifi_stock_scan_features.h')
 LAPIS_WIFI_SHARED = ('wifi_android_lps.h', 'wifi_android_blocks.h')
+
+
+def lapis_bt(root):
+    import shutil
+    here = os.path.dirname(os.path.abspath(__file__))
+    shutil.copyfile(os.path.join(here, 'lapis_touch/lapis_bt.c'), os.path.join(root, 'bsd/dev/board/lapis_bt.c'))
+    edit(root, 'bsd/conf/files', 'bsd/dev/board/lapis_wifi.c\tstandard\n',
+         '# lapis: Bluetooth (apply.py 21)\n'
+         'bsd/dev/board/lapis_bt.c\tstandard\n', before=False)
+    edit(root, 'bsd/dev/board/drivers.c', '\t\thakios_lapis_wifi_init();\n',
+         '\t\textern void hakios_lapis_bt_init(void);\t/* lapis: Bluetooth, apply.py 21, boot-arg lapisbt=1 */\n'
+         '\t\thakios_lapis_bt_init();\n', before=False)
 
 
 def lapis_wifi(root):

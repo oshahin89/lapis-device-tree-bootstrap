@@ -1923,6 +1923,14 @@ out:
 	thread_block(THREAD_CONTINUE_NULL);
 }
 
+/* lapis_bt.c waits for conn_infra, which this brings up */
+int lapis_wifi_is_up(void);
+int
+lapis_wifi_is_up(void)
+{
+	return lw_up;
+}
+
 void
 hakios_lapis_wifi_init(void)
 {
@@ -1955,6 +1963,13 @@ hakios_lapis_wifi_init(void)
 }
 
 #else   /* !LAPIS_WIFI_HAVE_DATA */
+
+int lapis_wifi_is_up(void);
+int
+lapis_wifi_is_up(void)
+{
+	return 0;
+}
 
 void
 hakios_lapis_wifi_init(void)
