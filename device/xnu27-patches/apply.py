@@ -979,10 +979,26 @@ def lapis_bt(root):
     # Command (k113)
     # k113: 0xfe37 (0xfc00 | 0x237, _BCM_OlympicLESetScanParametersMultiCore) failed made "Scan stopped improperly ... --
     # restart": the scan's parameters, answered done again (k114)
+    # k114: then 0xfe29 (_BCM_OlympicLESetScanEnable) failed, the same restart: done too (k115). bluetoothd 27 scans with
+    # these two Broadcom commands, not HCI's, so the controller does not scan yet: their parameters are said (no address is
+    # in them), to put them into LE Set Extended Scan Parameters/Enable next
+    edit(root, 'bsd/dev/board/bt_host.c',
+         '\t\t\t\tanswered_here++;\n',
+         '\t\t\t\tif (n >= 4 && to_controller[2] == 0xfe && (to_controller[1] == 0x37 || to_controller[1] == 0x29)) {\t/* lapis: scan (k115) */\n'
+         '\t\t\t\t\tstatic unsigned lapis_scan_said;\n'
+         '\t\t\t\t\tchar lapis_hex[3 * 24 + 1] = "";\n'
+         '\n'
+         '\t\t\t\t\tfor (int i = 4; i < n && i < 28; i++) {\n'
+         '\t\t\t\t\t\tsnprintf(lapis_hex + 3 * (i - 4), 4, "%02x ", to_controller[i]);\n'
+         '\t\t\t\t\t}\n'
+         '\t\t\t\t\tif (lapis_scan_said++ < 60) {\n'
+         '\t\t\t\t\t\tsay("LAPIS BT: B5: scan %s: %s\\n", to_controller[1] == 0x37 ? "parameters (fe37)" : "enable (fe29)", lapis_hex);\n'
+         '\t\t\t\t\t}\n'
+         '\t\t\t\t}\n')
     edit(root, 'bsd/dev/board/bt_hci.h',
          '\t{\n\t\tuint8_t sub = n >= 5 ? c[4] : 0;\n',
          '\tif (op != 0xfce2 && op != 0xfdfd && op != 0xfff2 && op != 0xfdda && op != 0xfce9 && op != 0xfd47 && op != 0xfd0e &&\n'
-         '\t    op != 0xfd1b && op != 0xfd48 && op != 0xfc01 && op != 0xfe37) {\t/* lapis: any other vendor command fails (k113) */\n'
+         '\t    op != 0xfd1b && op != 0xfd48 && op != 0xfc01 && op != 0xfe37 && op != 0xfe29) {\t/* lapis: any other vendor command fails (k113) */\n'
          '\t\tunsigned length = bt_command_complete(event, room, op, 0, -1);\n'
          '\n'
          '\t\tif (length != 0) {\n'
