@@ -1,7 +1,9 @@
 /*
  * libhakios-btlog: bluetoothd's own log lines (os_log) about its start-up, errors and restarts, to the console (k109, B5).
  * Inserted into bluetoothd by /hakios/etc/inject.conf; since k118 into lockdownd too, every line of its (About > Name
- * hangs Settings in k117: what lockdownd says when asked to set the name).
+ * hangs Settings in k117: what lockdownd says when asked to set the name); since k119 into wifid, its lines about
+ * joining (a saved network is not joined after a restart) with numbers only: no string argument is said there, so no
+ * network's name.
  *
  * k107/k108: bluetoothd sends 38 commands, all answered with status 0, then the vendor commands bt_host answers
  * itself (0xfdfd, 0xfff2, 0xfdda, 0xfce2 x2), waits ~15 s and restarts ("FirmwareErrorCount"). Its log says why; its
@@ -25,7 +27,7 @@ extern void _os_log_impl(void *dso, void *log, int type, const char *format, uin
 extern void _os_log_error_impl(void *dso, void *log, int type, const char *format, uint8_t *buf, uint32_t size);
 extern void _os_log_fault_impl(void *dso, void *log, int type, const char *format, uint8_t *buf, uint32_t size);
 
-static bool in_bluetoothd, in_lockdownd;
+static bool in_bluetoothd, in_lockdownd, in_wifid;
 static unsigned said;
 #define SAY_MOST 600
 
@@ -36,6 +38,25 @@ btlog_start(void)
 
 	in_bluetoothd = name != NULL && strcmp(name, "bluetoothd") == 0;
 	in_lockdownd = name != NULL && strcmp(name, "lockdownd") == 0;
+	in_wifid = name != NULL && strcmp(name, "wifid") == 0;
+}
+
+static bool
+wanted_wifid(const char *f)
+{
+	static const char *const words[] = {
+		"oin", "nown", "ssword", "eychain", "ocked", "nlock", "riority", "andidate", "ssociat", "isabled",
+	};
+
+	if (strstr(f, "Power Debug") != NULL || strstr(f, "WiFiUsage") != NULL) {
+		return false;
+	}
+	for (unsigned i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
+		if (strstr(f, words[i]) != NULL) {
+			return true;
+		}
+	}
+	return false;
 }
 
 static bool
@@ -74,7 +95,7 @@ watched(const char *how, const char *format, const uint8_t *buf, uint32_t size)
 	unsigned arg = 0, count = buf[1];
 	int fd;
 
-	if (said >= SAY_MOST || (!in_lockdownd && !wanted(format))) {
+	if (said >= SAY_MOST || (in_wifid ? !wanted_wifid(format) : !in_lockdownd && !wanted(format))) {
 		return;
 	}
 	for (const char *f = format; *f != 0 && arg < count && at + 2 <= end; f++) {
@@ -110,7 +131,7 @@ watched(const char *how, const char *format, const uint8_t *buf, uint32_t size)
 		if (at + 2 + length > end) {
 			break;
 		}
-		if (hidden) {
+		if (hidden || (in_wifid && strchr("sS@P", conversion) != NULL)) {
 			snprintf(text + strlen(text), sizeof(text) - strlen(text), " (private)");
 		} else if (conversion == 's' && length == 8) {
 			const char *string;
@@ -131,7 +152,7 @@ watched(const char *how, const char *format, const uint8_t *buf, uint32_t size)
 		arg++;
 	}
 	said++;
-	snprintf(line, sizeof(line), "%s %s: %.300s |%s\n", in_lockdownd ? "ldlog" : "btlog", how, format, text);
+	snprintf(line, sizeof(line), "%s %s: %.300s |%s\n", in_lockdownd ? "ldlog" : in_wifid ? "wflog" : "btlog", how, format, text);
 	for (char *c = line; *c != 0 && c[1] != 0; c++) {
 		if (*c == '\n') {
 			*c = ' ';
@@ -148,7 +169,7 @@ watched(const char *how, const char *format, const uint8_t *buf, uint32_t size)
 static void                                                                                                    \
 name##_watched(void *dso, void *log, int type, const char *format, uint8_t *buf, uint32_t size)               \
 {                                                                                                              \
-	if ((in_bluetoothd || in_lockdownd) && format != NULL && buf != NULL && size >= 2) {                                    \
+	if ((in_bluetoothd || in_lockdownd || in_wifid) && format != NULL && buf != NULL && size >= 2) {                                    \
 		watched(how, format, buf, size);                                                               \
 	}                                                                                                      \
 	name(dso, log, type, format, buf, size);                                                               \

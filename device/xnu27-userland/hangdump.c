@@ -7,6 +7,10 @@
  * reply every second; when none comes for 3 s, the main thread is suspended, its frames walked (frame pointers) and
  * each return address said with dladdr's image and nearest symbol. Again every 5 s while it stays stuck, 4 times
  * a hang at most, 12 dumps a process at most. Nothing but code addresses and names is said.
+ *
+ * k118: Settings waits in lockdown_set_value's recvfrom: lockdownd never answers. Its log stops at start-up
+ * ("dirtied by changing -UseRaptorCerts") and its CPU time stands still. So in lockdownd every thread's stack is
+ * said 30 s and 90 s after it starts (k119).
  */
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
@@ -64,18 +68,18 @@ say_frame(unsigned i, uintptr_t pc)
 	}
 }
 
-static void
-dump_main(unsigned waited)
+/* THREAD's return addresses into PCS (48 at most), it suspended meanwhile: how many */
+static unsigned
+walk(mach_port_t thread, uintptr_t *pcs)
 {
 	arm_thread_state64_t state;
 	mach_msg_type_number_t count = ARM_THREAD_STATE64_COUNT;
-	uintptr_t pcs[48];
 	unsigned n = 0;
 
-	if (thread_suspend(main_thread) != KERN_SUCCESS) {
-		return;
+	if (thread_suspend(thread) != KERN_SUCCESS) {
+		return 0;
 	}
-	if (thread_get_state(main_thread, ARM_THREAD_STATE64, (thread_state_t)&state, &count) == KERN_SUCCESS) {
+	if (thread_get_state(thread, ARM_THREAD_STATE64, (thread_state_t)&state, &count) == KERN_SUCCESS) {
 		uintptr_t fp = (uintptr_t)state.__fp, sp = (uintptr_t)state.__sp;
 
 		pcs[n++] = (uintptr_t)state.__pc;
@@ -94,7 +98,16 @@ dump_main(unsigned waited)
 			fp = next;
 		}
 	}
-	thread_resume(main_thread);
+	thread_resume(thread);
+	return n;
+}
+
+static void
+dump_main(unsigned waited)
+{
+	uintptr_t pcs[48];
+	unsigned n = walk(main_thread, pcs);
+
 	say("hangdump: %s[%d]: the main thread has not answered for %u s; its stack (%u frames):\n", getprogname(),
 	    getpid(), waited, n);
 	for (unsigned i = 0; i < n; i++) {
@@ -130,12 +143,56 @@ watch(void *unused)
 	return NULL;
 }
 
+/* a daemon: every thread's stack (but this one's) at 30 s and at 90 s */
+static void *
+dump_all(void *unused)
+{
+	static const unsigned at[] = { 30, 90 };
+	unsigned slept = 0;
+
+	(void)unused;
+	for (unsigned k = 0; k < sizeof(at) / sizeof(at[0]); k++) {
+		thread_act_array_t threads;
+		mach_msg_type_number_t count = 0;
+		mach_port_t self = mach_thread_self();
+
+		sleep(at[k] - slept);
+		slept = at[k];
+		if (task_threads(mach_task_self(), &threads, &count) != KERN_SUCCESS) {
+			continue;
+		}
+		say("hangdump: %s[%d] %u s on: %u threads\n", getprogname(), getpid(), at[k], count);
+		for (mach_msg_type_number_t t = 0; t < count; t++) {
+			uintptr_t pcs[48];
+			unsigned n = threads[t] == self ? 0 : walk(threads[t], pcs);
+
+			if (n != 0) {
+				say("hangdump: %s[%d] thread %u (%u frames):\n", getprogname(), getpid(), t, n);
+			}
+			for (unsigned i = 0; i < n && i < 24; i++) {
+				say_frame(i, pcs[i]);
+			}
+			mach_port_deallocate(mach_task_self(), threads[t]);
+		}
+		mach_port_deallocate(mach_task_self(), self);
+		vm_deallocate(mach_task_self(), (vm_address_t)threads, count * sizeof(threads[0]));
+	}
+	return NULL;
+}
+
 __attribute__((constructor)) static void
 hangdump_start(void)
 {
 	pthread_t thread;
 	const char *name = getprogname();
 
+	if (name != NULL && strcmp(name, "lockdownd") == 0) {
+		if (pthread_create(&thread, NULL, dump_all, NULL) == 0) {
+			pthread_detach(thread);
+			say("hangdump: %s[%d]: every thread's stack at 30 s and 90 s\n", name, getpid());
+		}
+		return;
+	}
 	if (name == NULL || strcmp(name, "Preferences") != 0) {
 		return;
 	}
