@@ -176,8 +176,10 @@ static bool torch_ready, torch_timed_out;
 static void
 torch_pin(unsigned pin, bool high)
 {
-	uint32_t bank = (pin / 32) * 0x10, bit = 1u << (pin % 32);
-	keys_wr(keys.gpio, 0x100 + bank + (high ? 4 : 8), bit);         /* DOUT_SET / DOUT_CLR */
+	uint32_t bank = (pin / 32) * 0x10, bit = 1u << (pin % 32), dout = keys_rd(keys.gpio, 0x100 + bank);
+	/* (k131: read-modify-write of DOUT, as lapis_sound.c's au_pin_high drives the amps' resets -- proven; k130's
+	 * DOUT_SET/CLR at +4/+8 is not known to exist here) */
+	keys_wr(keys.gpio, 0x100 + bank, high ? (dout | bit) : (dout & ~bit));
 }
 
 static void
@@ -187,9 +189,10 @@ torch_setup(void)
 	for (unsigned i = 0; i < 2; i++) {
 		unsigned pin = pins[i];
 		uint32_t bank = (pin / 32) * 0x10, bit = 1u << (pin % 32);
+		uint32_t mode_off = 0x300 + (pin / 8) * 0x10, sh = (pin % 8) * 4;
 		torch_pin(pin, false);
-		keys_wr(keys.gpio, 0x300 + (pin / 8) * 0x10 + 8, 0xfu << ((pin % 8) * 4));     /* MODE_CLR: function 0 */
-		keys_wr(keys.gpio, 0x000 + bank + 4, bit);                                    /* DIR_SET: output */
+		keys_wr(keys.gpio, mode_off, keys_rd(keys.gpio, mode_off) & ~(0xfu << sh));    /* function 0 */
+		keys_wr(keys.gpio, bank, keys_rd(keys.gpio, bank) | bit);                       /* output */
 	}
 	torch_ready = true;
 	printf("LAPIS TORCH: ENM gpio%u ENF gpio%u outputs, low (mode %x/%x dir %x/%x)\n", TORCH_ENM, TORCH_ENF,
