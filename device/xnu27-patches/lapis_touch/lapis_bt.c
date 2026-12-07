@@ -498,9 +498,24 @@ lb_exchange(const char *what, const uint8_t *cmd, uint32_t len)
 static int lb_mode;
 
 /* bt_host's controller: one whole H4 packet each way */
+/*
+ * k104 panicked at boot once bluetoothd had our BlueTool's answer, with nothing of it in the log: bluetoothd's first
+ * packets each way are said (the type and opcode or event only: a command may carry the address), LB_SAY flushing
+ * each to the log at once (k105), so the last line says how far it got.
+ */
+static unsigned lb_said_out, lb_said_in;
+
 static int
 lb_ctrl_send(const uint8_t *h4, unsigned length)
 {
+	if (lb_said_out < 24) {
+		lb_said_out++;
+		if (h4[0] == 0x01 && length >= 4) {
+			LB_SAY("LAPIS BT: B5: bluetoothd's command %u: opcode %02x%02x, %u bytes\n", lb_said_out, h4[2], h4[1], length);
+		} else {
+			LB_SAY("LAPIS BT: B5: bluetoothd's packet %u: type %02x, %u bytes\n", lb_said_out, h4[0], length);
+		}
+	}
 	for (unsigned t = 0; t < 200; t++) {
 		int e = lb_send(h4, length);
 		if (e != ENOSPC) {
@@ -514,7 +529,20 @@ lb_ctrl_send(const uint8_t *h4, unsigned length)
 static int
 lb_ctrl_receive(uint8_t *h4, unsigned room, unsigned wait_ms)
 {
-	return lb_frame_receive(h4, room, wait_ms, false);
+	int n = lb_frame_receive(h4, room, wait_ms, false);
+
+	if (n > 0 && lb_said_in < 24) {
+		lb_said_in++;
+		if (h4[0] == 0x04 && h4[1] == 0x0e && n >= 7) {
+			LB_SAY("LAPIS BT: B5: to bluetoothd %u: command complete %02x%02x, status %02x, %d bytes\n", lb_said_in,
+			    h4[5], h4[4], h4[6], n);
+		} else if (h4[0] == 0x04 && n >= 3) {
+			LB_SAY("LAPIS BT: B5: to bluetoothd %u: event %02x, %d bytes\n", lb_said_in, h4[1], n);
+		} else {
+			LB_SAY("LAPIS BT: B5: to bluetoothd %u: type %02x, %d bytes\n", lb_said_in, h4[0], n);
+		}
+	}
+	return n;
 }
 
 static const struct board_bt_controller lb_controller = {

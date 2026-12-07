@@ -925,6 +925,14 @@ def lapis_bt(root):
     edit(root, 'bsd/dev/board/drivers.c', '\t\thakios_lapis_wifi_init();\n',
          '\t\textern void hakios_lapis_bt_init(void);\t/* lapis: Bluetooth, apply.py 21, boot-arg lapisbt=1 */\n'
          '\t\thakios_lapis_bt_init();\n', before=False)
+    # k104 panicked at boot with BlueTool swapped and nothing of it in the log: the swap is flushed to the log as it
+    # happens (k105), so the log says whether bluetool was reached
+    edit(root, 'bsd/kern/kern_exec.c',
+         '\t\t\tprintf("exec: %s run from %s (exec_swap)\\n", excpath, colon + 1);\n',
+         '\t\t\t{\t/* lapis: into the sweetlog now (k105) */\n'
+         '\t\t\t\textern void lapis_log_flush_now(void);\n'
+         '\t\t\t\tlapis_log_flush_now();\n'
+         '\t\t\t}\n', before=False)
     # the service's line printed the Bluetooth address: not into the logs (k103)
     path = os.path.join(root, 'iokit/Kernel/BoardBluetooth.cpp')
     with open(path) as f:
