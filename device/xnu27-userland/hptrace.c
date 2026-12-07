@@ -7,8 +7,12 @@
  * generator (_isEnabled, _setupEnginesIfNeededForFeedback:, _playFeedback:, ...) to _UIFeedbackEngine and its
  * CoreHaptics engine, with their answers. Only methods whose arguments and answer are integers or pointers are
  * hooked (the hooks pass x0-x5 through and leave the floating-point registers alone).
+ * k93: k92 showed SpringBoard's -[_UIFeedbackCoreHapticsEngine _internal_createCoreHapticsEngine] answering nil (the
+ * long press's feedback then has no engine). Also traced: CHHapticEngine's initializers with their options and the
+ * NSError they give back, and CoreHaptics' supportsHapticServer / supports1stPartyHaptics.
  */
 #include <dispatch/dispatch.h>
+#include <dlfcn.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdbool.h>
@@ -22,6 +26,7 @@ typedef uint64_t (*fn6)(id, SEL, uint64_t, uint64_t, uint64_t, uint64_t);
 struct hp_hook {
 	const char *cls, *sel;
 	bool meta;                      /* a class method */
+	int err;                        /* k93: which argument (from 1) is an NSError **, said after the call */
 	fn6 original;
 	bool done;
 	unsigned said;
@@ -53,6 +58,16 @@ static struct hp_hook hooks[] = {
 	{ "_UIFeedbackCoreHapticsEngine", "_internal_dequeueReusableFeedbackPlayerWithCompletionBlock:" },
 	{ "_UIFeedbackCoreHapticsEngine", "_internal_coreHapticsEngineFinishedWithError:completion:" },
 	{ "_UIFeedbackCoreHapticsEngine", "_coreHapticsEngineStoppedForReason:" },
+	/* k93: k92 showed UIKit's _internal_createCoreHapticsEngine answering nil: CoreHaptics' side */
+	{ "CHHapticEngine", "initWithOptions:error:", false, 2 },
+	{ "CHHapticEngine", "initWithAudioSession:sessionIsShared:options:error:", false, 4 },
+	{ "CHHapticEngine", "initWithAudioSessionID:options:error:", false, 3 },
+	{ "CHHapticEngine", "doInitWithOptions:error:", false, 2 },
+	{ "CHHapticEngine", "doInit:sessionIsShared:options:bypassAudioSession:error:", false, 5 },
+	{ "CHHapticEngine", "initAndReturnError:", false, 1 },
+	{ "CHHapticEngine", "supportsHapticServer", true },
+	{ "CHHapticEngine", "supports1stPartyHaptics", true },
+	{ "_UIFeedbackCoreHapticsEngine", "_additionalEngineOptions", true },
 };
 #define HOOKS (sizeof(hooks) / sizeof(hooks[0]))
 #define SAY_EACH 40
@@ -69,7 +84,17 @@ say(const char *text)
 static void
 show(char *out, size_t size, char type, uint64_t v)
 {
-	if (type == '@' && v != 0) {
+	if (type == '@' && v != 0 && (strstr(object_getClassName((id)v), "Dictionary") != NULL ||
+	    strstr(object_getClassName((id)v), "Error") != NULL || strstr(object_getClassName((id)v), "String") != NULL)) {
+		id d = ((id (*)(id, SEL))objc_msgSend)((id)v, sel_registerName("description"));
+		const char *text = d ? ((const char *(*)(id, SEL))objc_msgSend)(d, sel_registerName("UTF8String")) : NULL;
+		snprintf(out, size, "<%s %s>", object_getClassName((id)v), text ? text : "?");
+		for (char *q = out; *q != '\0'; q++) {
+			if (*q == '\n') {
+				*q = ' ';
+			}
+		}
+	} else if (type == '@' && v != 0) {
 		snprintf(out, size, "<%s %#llx>", object_getClassName((id)v), (unsigned long long)v);
 	} else {
 		snprintf(out, size, "%#llx", (unsigned long long)v);
@@ -84,10 +109,14 @@ traced(unsigned n, id self, SEL sel, uint64_t a, uint64_t b, uint64_t c, uint64_
 	unsigned said = __atomic_fetch_add(&h->said, 1, __ATOMIC_RELAXED);
 	const char *t = types[n];       /* answer, self, _cmd, the arguments */
 	size_t nargs = strlen(t) >= 3 ? strlen(t) - 3 : 0;
+	uint64_t errp = h->err >= 1 && h->err <= 4 ? args[h->err - 1] : 0;
 
+	if (errp != 0) {
+		*(id *)errp = NULL;
+	}
 	r = h->original(self, sel, a, b, c, d);
 	if (said < SAY_EACH) {
-		char line[512], piece[96];
+		char line[1400], piece[600];
 		int len = snprintf(line, sizeof(line), "hptrace: %s: %c[%s %s]", process, h->meta ? '+' : '-',
 		    object_getClassName(self), h->sel);
 
@@ -98,6 +127,10 @@ traced(unsigned n, id self, SEL sel, uint64_t a, uint64_t b, uint64_t c, uint64_
 		if (t[0] != 'v' && len < (int)sizeof(line)) {
 			show(piece, sizeof(piece), t[0], r);
 			len += snprintf(line + len, sizeof(line) - len, " -> %s", piece);
+		}
+		if (errp != 0 && *(id *)errp != NULL && len < (int)sizeof(line)) {
+			show(piece, sizeof(piece), '@', (uint64_t)*(id *)errp);
+			len += snprintf(line + len, sizeof(line) - len, " error %s", piece);
 		}
 		if (len < (int)sizeof(line)) {
 			snprintf(line + len, sizeof(line) - len, "%s\n", said + 1 == SAY_EACH ? " (no more of these)" : "");
@@ -110,11 +143,13 @@ traced(unsigned n, id self, SEL sel, uint64_t a, uint64_t b, uint64_t c, uint64_
 	{ return traced(n, s, c, a, b, d, e); }
 IMP_N(0) IMP_N(1) IMP_N(2) IMP_N(3) IMP_N(4) IMP_N(5) IMP_N(6) IMP_N(7) IMP_N(8) IMP_N(9) IMP_N(10) IMP_N(11)
 IMP_N(12) IMP_N(13) IMP_N(14) IMP_N(15) IMP_N(16) IMP_N(17) IMP_N(18) IMP_N(19) IMP_N(20) IMP_N(21) IMP_N(22)
-IMP_N(23) IMP_N(24) IMP_N(25)
+IMP_N(23) IMP_N(24) IMP_N(25) IMP_N(26) IMP_N(27) IMP_N(28) IMP_N(29) IMP_N(30) IMP_N(31) IMP_N(32) IMP_N(33)
+IMP_N(34)
 static const IMP imps[] = { (IMP)imp0, (IMP)imp1, (IMP)imp2, (IMP)imp3, (IMP)imp4, (IMP)imp5, (IMP)imp6,
 	(IMP)imp7, (IMP)imp8, (IMP)imp9, (IMP)imp10, (IMP)imp11, (IMP)imp12, (IMP)imp13, (IMP)imp14, (IMP)imp15,
 	(IMP)imp16, (IMP)imp17, (IMP)imp18, (IMP)imp19, (IMP)imp20, (IMP)imp21, (IMP)imp22, (IMP)imp23, (IMP)imp24,
-	(IMP)imp25 };
+	(IMP)imp25, (IMP)imp26, (IMP)imp27, (IMP)imp28, (IMP)imp29, (IMP)imp30, (IMP)imp31, (IMP)imp32, (IMP)imp33,
+	(IMP)imp34 };
 _Static_assert(sizeof(imps) / sizeof(imps[0]) == HOOKS, "one IMP a hook");
 
 /* the type encoding without its offsets: answer, self, _cmd, arguments */
@@ -197,5 +232,7 @@ hptrace_init(void)
 	if (name != NULL) {
 		strlcpy(process, name, sizeof(process));
 	}
+	/* k93: CoreHaptics before UIKit opens it itself, for its first engine to be seen */
+	(void)dlopen("/System/Library/Frameworks/CoreHaptics.framework/CoreHaptics", RTLD_LAZY);
 	dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), NULL, hook_later);
 }
