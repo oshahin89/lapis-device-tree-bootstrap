@@ -487,7 +487,7 @@ scp_take(void)
 			for (unsigned k = 0; k < n; k++) {
 				w[k] = keys_rd(scp_mbox[m], 4u * (p->slot + k));
 			}
-			if (scp_said++ < 60) {
+			if (scp_said++ < 12) {
 				printf("LAPIS SCP: in ipi %u (mbox%d bit %u, %u words):", p->id, m, p->bit, p->size);
 				for (unsigned k = 0; k < n && k < 10; k++) {
 					printf(" %08x", w[k]);
@@ -500,7 +500,7 @@ scp_take(void)
 			}
 			if (p->id == 32) {
 				const uint8_t *b = (const uint8_t *)w;
-				if (scp_said < 60 || (b[2] != 0 && b[2] != 1))
+				if (scp_said < 12 || (b[2] != 0 && b[2] != 1))
 				printf("LAPIS SCP: hub notify seq %u type %u cmd %u len %u crc %02x (want %02x) value %d %d %d\n",
 				    b[0], b[1], b[2], b[3], b[4], scp_crc8(b, 4), (int)w[2], (int)w[3], (int)w[4]);
 				if (b[2] == 4) {
@@ -517,7 +517,7 @@ scp_take(void)
 				scp_acked = true;
 			}
 		}
-		if ((pend & ~known) != 0 && scp_said++ < 60) {
+		if ((pend & ~known) != 0 && scp_said++ < 200) {
 			printf("LAPIS SCP: mbox%d unknown bits %08x\n", m, pend & ~known);
 		}
 		keys_wr(scp_mbox[m], 0x10c, pend);
@@ -626,6 +626,13 @@ scp_ctrl(uint8_t type, uint8_t cmd, const void *data, uint8_t len)
 #define SHM_LIST_PA	0x8f1a6700UL
 static vm_offset_t shm_data, shm_super, shm_list;
 static unsigned scp_samples;
+/* lapisscp=4: the samples for Darwin (imu.c's hw.sensors.*, through apply.py's seam) */
+extern void lapis_imu_hub_start(void);
+extern void lapis_imu_hub_sample(const int32_t a[3], const int32_t *gyro);
+static bool scp_darwin;
+static int32_t scp_gyro[3];
+static uint64_t scp_gyro_at;
+static unsigned scp_acc_n, scp_gyro_n;
 
 static vm_offset_t
 scp_shm_map(uint64_t pa, uint32_t size)
@@ -666,18 +673,37 @@ scp_data_read(uint32_t wp)
 		for (int k = 0; k < 9; k++) {
 			w[k] = keys_rd(shm_data, 16 + rp + 4 * k);
 		}
-		if (scp_samples++ < 40) {
+		if (scp_samples++ < 20) {
 			printf("LAPIS SCP: sample type %u action %u acc %u t %llu: %d %d %d %d %d %d\n", w[0] & 0xff,
 			    (w[0] >> 8) & 0xff, (w[0] >> 16) & 0xff, (unsigned long long)w[1] | ((unsigned long long)w[2] << 32),
 			    (int)w[3], (int)w[4], (int)w[5], (int)w[6], (int)w[7], (int)w[8]);
+		}
+		if (scp_darwin && (w[0] & 0xff) == 4 && ((w[0] >> 8) & 0xff) == 0) {           /* the gyroscope, micro-rad/s */
+			for (int k = 0; k < 3; k++) {
+				scp_gyro[k] = (int32_t)w[3 + k];
+			}
+			scp_gyro_at = mach_absolute_time();
+			scp_gyro_n++;
+		} else if (scp_darwin && (w[0] & 0xff) == 1 && ((w[0] >> 8) & 0xff) == 0) {    /* the accelerometer, mm/s^2 */
+			int32_t a[3] = { (int32_t)w[3], (int32_t)w[4], (int32_t)w[5] };
+			uint64_t ns = 0;
+
+			if (scp_gyro_at) {
+				absolutetime_to_nanoseconds(mach_absolute_time() - scp_gyro_at, &ns);
+			}
+			lapis_imu_hub_sample(a, scp_gyro_at && ns < 100000000ULL ? scp_gyro : NULL);
+			scp_acc_n++;
 		}
 		rp = (rp + item) % size;
 	}
 	keys_wr(shm_data, 0, rp);
 }
 
+static void scp_awake_again(void);
+static int scp_level;
+
 static void
-scp_sensors(void)
+scp_sensors(int level)
 {
 	/*
 	 * Android's struct sensor_comm_share_mem is __packed: available_num at 0, then base_info[i] (8 bytes, aligned(4)
@@ -746,6 +772,32 @@ scp_sensors(void)
 		keys_wr(shm_list, 0, rp);
 	}
 
+	if (level >= 4) {
+		/*
+		 * k145: for Darwin, from here on: the accelerometer and the gyroscope at 50 Hz, each accelerometer sample to
+		 * imu.c (with the gyroscope's latest rates), the mailboxes looked at every 10 ms; a line every 60 s.
+		 */
+		scp_darwin = true;
+		lapis_imu_hub_start();
+		r = scp_ctrl(1, 1, &batch, sizeof(batch));
+		printf("LAPIS SCP: accelerometer enable: %d\n", r);
+		r = scp_ctrl(4, 1, &batch, sizeof(batch));
+		printf("LAPIS SCP: gyroscope enable: %d\n", r);
+		for (unsigned t = 0, last_acc = 0;; t += 10) {
+			scp_take();
+			if (t % 60000 == 0 && t) {
+				printf("LAPIS SCP: %u s: %u accelerometer, %u gyroscope samples\n", t / 1000, scp_acc_n, scp_gyro_n);
+			}
+			if (t % 5000 == 0) {
+				if (t && scp_acc_n == last_acc) {
+					printf("LAPIS SCP: %u s: no accelerometer sample in 5 s; the awake lock again\n", t / 1000);
+					scp_awake_again();
+				}
+				last_acc = scp_acc_n;
+			}
+			delay(10000);
+		}
+	}
 	r = scp_ctrl(1, 1, &batch, sizeof(batch));      /* accelerometer, SENS_COMM_CTRL_ENABLE_CMD, 50 Hz */
 	printf("LAPIS SCP: accelerometer enable: %d\n", r);
 	for (int t = 0; t < 5000; t += 10) {
@@ -835,6 +887,14 @@ scp_awake(const char *when, vm_offset_t c0, vm_offset_t c1)
 	    (v & 0xA0) == 0xA0 && (v & 1) == 0 ? "taken" : "NOT taken", us, v, keys_rd(c0, 0x80), keys_rd(c1, 0x80));
 }
 
+static vm_offset_t scp_c0, scp_c1;
+
+static void
+scp_awake_again(void)
+{
+	scp_awake("again", scp_c0, scp_c1);
+}
+
 static void
 scp_thread(void *arg, wait_result_t wr)
 {
@@ -851,6 +911,8 @@ scp_thread(void *arg, wait_result_t wr)
 		printf("LAPIS SCP: map failed\n");
 		return;
 	}
+	scp_c0 = c0;
+	scp_c1 = c1;
 	r = scp_smc(10);                               /* MTK_TINYSYS_SCP_KERNEL_OP_DRAM_REQ: keep its DRAM */
 	printf("LAPIS SCP: DRAM request through ATF: %llx\n", r);
 	r = scp_smc(3);
@@ -872,7 +934,7 @@ scp_thread(void *arg, wait_result_t wr)
 	scp_log_dump("after READY");
 	scp_awake("after READY", c0, c1);
 	if (scp_hub_ready) {
-		scp_sensors();
+		scp_sensors(scp_level);
 		scp_awake("after sensors", c0, c1);
 		scp_log_dump("after sensors");
 	}
@@ -920,6 +982,7 @@ keys_thread(void *arg, wait_result_t wr)
 		}
 		if (want_scp >= 3) {
 			thread_t st;
+			scp_level = want_scp;
 			if (kernel_thread_start(scp_thread, NULL, &st) == KERN_SUCCESS) {
 				thread_deallocate(st);
 			}

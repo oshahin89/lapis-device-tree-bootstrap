@@ -1350,6 +1350,69 @@ def lapis_wifi(root):
          '\t}\n', before=False)
 
 
+IMU_HUB_SEAM = r"""/*
+ * lapis: a sensor hub's samples (lapis_keys.c: the SCP's BMI260, lapisscp=4). Android's units and axes: acceleration in
+ * mm/s^2 (+9807 on z flat face up), rates in micro-rad/s, x right, y up the screen, z out of it -- Darwin's axes, with
+ * gravity's sign the other way (an iPhone flat face up reads z -1 g): the mount turns no axis and flips all three, the
+ * gyroscope's (sensor_gyro_mount) flips none. Then the same hw.sensors.* as a chip of the board's own.
+ */
+void
+lapis_imu_hub_start(void)
+{
+	accel.mount = (struct sensor_mount){ { 0, 1, 2 }, { -1, -1, -1 } };
+	accel.scale = (struct sensor_scale){ 1000, 9807 };
+	sensors_accel_reset(&accel);
+	PE_parse_boot_argn("orientation_hid", &give_darwin, sizeof(give_darwin));
+	PE_parse_boot_argn("motion_hid", &give_motion, sizeof(give_motion));
+	PE_parse_boot_argn("gyro_hid", &give_gyro, sizeof(give_gyro));
+	if (!sensor_gyro_mount(&accel.mount, &gyro_mount)) {
+		give_gyro = 0;
+	}
+	gyro_scale = (struct sensor_scale){ 1, 1000 };
+	say("imu: the SCP's accelerometer%s: the orientation followed; %s\n", give_gyro ? " and gyroscope" : "",
+	    give_darwin ? (give_motion ? "Darwin is given it and the samples (hw.sensors.hid, hw.sensors.motion 1)" :
+	    "Darwin is given it (hw.sensors.hid 1)") : "Darwin is not given it (orientation_hid=0)");
+	__atomic_store_n(&motion_for_darwin, give_darwin && give_motion ? 1 : 0, __ATOMIC_SEQ_CST);
+	__atomic_store_n(&followed_for_darwin, give_darwin ? 1 : 0, __ATOMIC_SEQ_CST);
+}
+
+/* one accelerometer sample (mm/s^2), with the gyroscope's latest rates (micro-rad/s) when GYRO is not NULL */
+void
+lapis_imu_hub_sample(const int32_t a[3], const int32_t *gyro)
+{
+	struct sensor_sample mg, rate = { { 0, 0, 0 } };
+	bool rated = gyro != NULL && give_gyro && __atomic_load_n(&motion_for_darwin, __ATOMIC_SEQ_CST);
+	int now;
+
+	mg = sensor_to_darwin(&accel.mount, &accel.scale, (struct sensor_sample){ { a[0], a[1], a[2] } });
+	if (rated) {
+		rate = sensor_to_darwin(&gyro_mount, &gyro_scale, (struct sensor_sample){ { gyro[0], gyro[1], gyro[2] } });
+	}
+	now = sensors_accel_raw(&accel, a[0], a[1], a[2]);
+	if (now != shown_orientation) {
+		changes++;
+		say("imu: %s (%d %d %d milli-g)\n", orientation_names[now], mg.v[0], mg.v[1], mg.v[2]);
+	}
+	lck_spin_lock(&shown_lock);
+	for (unsigned i = 0; i < 3; i++) {
+		shown_mg[i] = mg.v[i];
+		shown_rate[i] = rate.v[i];
+	}
+	shown_rate_ok = rated;
+	shown_orientation = now;
+	shown_time = mach_absolute_time();
+	shown_number = ++samples;
+	lck_spin_unlock(&shown_lock);
+	if (rated && !__atomic_load_n(&gyro_for_darwin, __ATOMIC_SEQ_CST)) {
+		say("imu: the SCP's gyroscope answers (%d %d %d milli-rad/s): its rates are given to Darwin's motion stack "
+		    "(hw.sensors.gyro 1)\n", rate.v[0], rate.v[1], rate.v[2]);
+		__atomic_store_n(&gyro_for_darwin, 1, __ATOMIC_SEQ_CST);
+	}
+}
+
+"""
+
+
 def lapis_touch(root):
     import hashlib
     import shutil
@@ -1370,6 +1433,8 @@ def lapis_touch(root):
     edit(root, 'iokit/conf/files', 'iokit/Kernel/BoardBattery.cpp\t\t\toptional iokitcpp\n',
          '# lapis: the Mali for programs (apply.py 15)\n'
          'iokit/Kernel/LapisGPU.cpp\t\t\toptional iokitcpp\n', before=False)
+    # 16: the motion sensor through the SCP (lapis_touch/lapis_keys.c, lapisscp=4): imu.c's hw.sensors.* fed by a hub
+    edit(root, 'bsd/dev/board/imu.c', 'void\nhakios_imu_init(void)\n', IMU_HUB_SEAM)
     fw = open(os.path.join(repo, 'device/novatek_ts_fw_tm_hyperos4.bin'), 'rb').read()
     if hashlib.sha256(fw).hexdigest() != NVT_FW_SHA256 or len(fw) != 196608 or fw[0x2f000] + fw[0x2f001] != 0xff:
         sys.exit('apply.py: the NT38771 firmware is not the one expected')
