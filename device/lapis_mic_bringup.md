@@ -451,3 +451,19 @@ Read through debugfs regmap on Android (`/sys/kernel/debug/regmap/0-05` = MT6369
   - 0x2500 = 0 and 0x2520 = 0, though the UL0 -> VUL9 routes were written.
   - VUL9's base, end and enable held, and its cursor (0x4f1c) stayed 0.
 - k123 writes all 91 of Android's recording AFE registers (0x0000 first) and says which of them do not hold.
+
+### k123 on the phone, and a second Android recording (2026-12-07)
+
+- k123: all 91 of Android's AFE values held, and VUL9 now runs: its cursor moves and the whole ring is written, but every
+  word is zero, in every phase, ul-tone included. The codec's monitors stay 0.
+- Pin modes on Android while recording (debugfs pinctrl `pins`, first digit = mode):
+  - 164, 165 and 167..171 are mode 1; 166 is mode 0.
+  - At idle, 170/171 are mode 2 (VOW).
+  - So the probe's pins are right.
+- PMIC changes while recording:
+  - MT6363 (SID 4): 0x189a vote 1, 0x1bd1 03->07, 0x1e1d 0->1, 0x1e21 0->3, 0x1e24/25 0->0x24, 0x1e26 0->0x38,
+    0x1f8e 04->0c.
+  - SID 9: 0x0096 07->01, 0x118c 01->02, 0x1190 0c->00. 0x079e stays 0xbc.
+- **Never read `/sys/kernel/debug/clk/clk_summary` on Android: it rebooted the phone.**
+- k124 compares the whole AFE 0x0000..0x3ffc with Android's recording, logs each difference, writes Android's values, and
+  measures again ("afe-all").
