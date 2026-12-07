@@ -632,7 +632,7 @@ au_pmic_wr(uint32_t sid, uint32_t addr, uint8_t value)
 }
 
 /* what was changed, put back in reverse */
-static struct { uint8_t sid; uint16_t reg; uint8_t old; } au_mic_undo[64];
+static struct { uint8_t sid; uint16_t reg; uint8_t old; } au_mic_undo[256];
 static unsigned au_mic_undone, au_mic_faults;
 
 static bool
@@ -704,6 +704,10 @@ au_mic_measure(volatile uint32_t *ring, const char *phase)
 	printf("LAPIS MIC: %s VUL9 cursor %#x moved %u/20, words written %u of %u, changes %u/%u, nonzero %u/%u, "
 	    "peak24 %u/%u\n", phase, last_cursor, moves, written, AU_MIC_RING_SIZE / 4, changes[0], changes[1],
 	    nonzero[0], nonzero[1], peak[0], peak[1]);
+	printf("LAPIS MIC: %s AFE 4f10 %#x 4f14 %#x 4f1c %#x 4f24 %#x 4f30 %#x 2500 %#x 2520 %#x bd0 %#x 1190 %#x 1208 %#x"
+	    " 0 %#x 4 %#x 14 %#x\n", phase, au_rd(au_afe, 0x4f10), au_rd(au_afe, 0x4f14), au_rd(au_afe, 0x4f1c),
+	    au_rd(au_afe, 0x4f24), au_rd(au_afe, 0x4f30), au_rd(au_afe, 0x2500), au_rd(au_afe, 0x2520), au_rd(au_afe, 0x0bd0),
+	    au_rd(au_afe, 0x1190), au_rd(au_afe, 0x1208), au_rd(au_afe, 0x0), au_rd(au_afe, 0x4), au_rd(au_afe, 0x14));
 	au_mic_monitors(phase);
 	lapis_log_flush_now();
 	return changes[0] > 8 || changes[1] > 8;
@@ -763,7 +767,8 @@ au_mic_probe(void)
 	uint32_t old[sizeof(offsets) / sizeof(offsets[0])], gpio_saved[2], control, cfg12;
 	static const uint32_t gpio_off[2] = { 0x440, 0x450 }, gpio_mask[2] = { 0x0f0f0000, 0x0000ff00 },
 	    gpio_mode[2] = { 0x01010000, 0x00001100 };
-	bool old_live = false, new_live = false, dma = false;
+	bool old_live = false, new_live = false, full_live = false, tone_live = false, dma = false;
+	uint32_t ul_con2 = 0;
 	unsigned mmio = 0;
 	int id;
 
@@ -798,10 +803,7 @@ au_mic_probe(void)
 	if (cfg12 & (1u << 23)) {
 		au_wr(au_topck, 0xd8, 1u << 23);
 	}
-	if ((cfg12 >> 16) & 3u) {
-		au_wr(au_topck, 0xd8, 3u << 16);
-		au_wr(au_topck, 0x8, 1u << 19);
-	}
+	/* (k121 moved audio_h to 26 MHz as Android's capture-only, and VUL9 never moved: kept on APLL2 from k122) */
 	au_sleep_ms(1);
 	printf("LAPIS MIC: CFG12 %#x -> %#x\n", cfg12, au_rd(au_topck, 0xd0));
 	for (; mmio < sizeof(offsets) / sizeof(offsets[0]); mmio++) {
@@ -841,6 +843,29 @@ au_mic_probe(void)
 	au_sleep_ms(100);
 	new_live = au_mic_measure(ring, "new");
 	au_mic_compare();
+
+	/* k122: every register of Android's recording written, in address order (0x00b6 through its SET register 0x00b7:
+	 * k121's read-modify-write of 0x00b6 did not hold) */
+	(void)au_pmic_wr(5, 0x00b7, 0xc0);
+	for (unsigned i = 0; i < sizeof(au_mic_android) / sizeof(au_mic_android[0]); i++) {
+		if (au_mic_android[i].reg == 0x00b6 || au_mic_android[i].reg == 0x00b9) {
+			continue;
+		}
+		if (!au_mic_set(5, au_mic_android[i].reg, 0xff, au_mic_android[i].value)) {
+			goto stop;
+		}
+		au_sleep_ms(1);
+	}
+	au_sleep_ms(100);
+	full_live = au_mic_measure(ring, "full");
+	au_mic_compare();
+
+	/* the UL0 source's own sine (AFE_ADDA_UL0_SRC_CON2, as the iOS 16 probe's ul-tone): AFE -> VUL9 without the codec */
+	ul_con2 = au_rd(au_afe, 0xbd8);
+	au_wr(au_afe, 0xbd8, (1u << 27) | (6u << 21) | (1u << 16) | (3u << 12) | (6u << 9) | (1u << 4) | 3u);
+	au_sleep_ms(60);
+	tone_live = au_mic_measure(ring, "ul-tone");
+	au_wr(au_afe, 0xbd8, ul_con2);
 stop:
 	if (dma) {
 		au_wr(au_afe, 0x4f30, control);
@@ -859,18 +884,14 @@ stop:
 	for (unsigned i = 0; i < 2; i++) {
 		au_wr(au_gpio, gpio_off[i], (au_rd(au_gpio, gpio_off[i]) & ~gpio_mask[i]) | (gpio_saved[i] & gpio_mask[i]));
 	}
-	if ((cfg12 >> 16) & 3u) {
-		au_wr(au_topck, 0xd4, cfg12 & (3u << 16));
-		au_wr(au_topck, 0x8, 1u << 19);
-	}
 	if (cfg12 & (1u << 23)) {
 		au_wr(au_topck, 0xd4, 1u << 23);
 	}
 	for (uint32_t i = 0; i < AU_MIC_RING_SIZE / 4; i++) {
 		ring[i] = 0;
 	}
-	printf("LAPIS MIC: done: old set-up live %d, with Android's added registers live %d; put back, %u faults\n",
-	    old_live, new_live, au_mic_faults);
+	printf("LAPIS MIC: done: live: old %d, added %d, full %d, ul-tone %d; put back, %u faults\n",
+	    old_live, new_live, full_live, tone_live, au_mic_faults);
 	lapis_log_flush_now();
 }
 

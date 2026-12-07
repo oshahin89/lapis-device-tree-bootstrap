@@ -425,3 +425,16 @@ Read through debugfs regmap on Android (`/sys/kernel/debug/regmap/0-05` = MT6369
   - 0x240c 0x11→0xc0
   - 0x2432/0x2433/0x243a also change; 0x2436/37/3e/3f look like counters.
   The low-range ones (top clocks/LDO) are the first thing to add to an iOS 27 probe.
+
+### k121 on the phone (2026-12-07)
+
+- The probe ran after the speakers had played, with 0 faults, and put everything back.
+- VUL9 never moved: cursor 0, no ring word written, in both phases. The codec monitors stayed 0 (0x23da=0x35, as at idle).
+- k121 was the first run to move audio_h to its 26 MHz parent (CFG12 0x203000d -> 0x200000d), as Android's capture-only
+  does. The iOS 16 runs (v6..v9) kept APLL2, and there VUL9 ran. That is suspect 1 for the dead DMA.
+- The codec on iOS is far from Android's even at idle: 0x230c 0 (Android idle 0x64), and 0x24xx/0x251b..0x2528 differ.
+  The 0x00b6 read-modify-write did not hold (0x03 -> 0x01).
+- k122 keeps audio_h on APLL2 and adds three things:
+  - a "full" phase that writes all 122 of Android's recording codec registers (0x00b6 through SET 0x00b7);
+  - a "ul-tone" phase (the UL0 source's own sine, which takes the codec out of the path);
+  - the AFE VUL9/UL0/top registers read back in each phase.
