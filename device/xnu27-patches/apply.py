@@ -83,6 +83,16 @@ def main(root):
         with open(path, 'w') as f:
             f.write(vc)
         print('apply.py: osfmk/console/video_console.c: line marks appended')
+    elif 'no hardware address into the log' not in vc:
+        # a tree patched before k104: its lapis_log_putc swapped for the one that keeps addresses out
+        a = vc.index('void\nlapis_log_putc(char ch)\n{')
+        b = vc.index('\n}\n', a) + 3
+        m = LINE_MARKS.index('void\nlapis_log_putc(char ch)\n{')
+        n = LINE_MARKS.index('\n}\n', LINE_MARKS.index('no hardware address into the log')) + 3
+        vc = vc[:a] + LINE_MARKS[m:n] + vc[b:]
+        with open(path, 'w') as f:
+            f.write(vc)
+        print('apply.py: osfmk/console/video_console.c: lapis_log_putc keeps hardware addresses out')
     # the sweetlog ring takes what the console is given, before disableConsoleOutput: SpringBoard turns the
     # video console off, and a hook in vcputc_options saw nothing after that (k18's log ended at the lock screen)
     edit(root, 'osfmk/console/serial_console.c',
@@ -816,6 +826,27 @@ lapis_log_putc(char ch)
 	}
 	lapis_log_ring[lapis_log_total % LAPIS_LOG_RING] = ch;
 	lapis_log_total++;
+	/* no hardware address into the log (k104): a just-finished "hh:hh:hh:hh:hh:hh" has its digits made 'x' */
+	if (lapis_log_total >= 17 && ((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F'))) {
+		uint64_t at = lapis_log_total - 17;
+		int i;
+
+		for (i = 0; i < 17; i++) {
+			char c = lapis_log_ring[(at + i) % LAPIS_LOG_RING];
+			bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+
+			if ((i % 3 == 2) ? c != ':' : !hex) {
+				break;
+			}
+		}
+		if (i == 17) {
+			for (i = 0; i < 17; i++) {
+				if (i % 3 != 2) {
+					lapis_log_ring[(at + i) % LAPIS_LOG_RING] = 'x';
+				}
+			}
+		}
+	}
 }
 
 void
