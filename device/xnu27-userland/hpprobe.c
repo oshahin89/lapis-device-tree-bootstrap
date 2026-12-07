@@ -11,6 +11,10 @@
  * k87: k86 showed the system sounds reach the motor 8-90 ms after the call (the driver adds ~1 ms), but UIKit's own
  * feedbacks (long press, switches) never play. UIKit's -[UIDevice _feedbackSupportLevel] decides (0: none, 1, 2):
  * printed at the start, with MobileGestalt's answers it reads.
+ * k91: k90 played the keyboard's taps, but the long press on an icon wrote nothing to the motor. After the system
+ * sounds: CoreHaptics itself (CHHapticEngine: capabilities, start, three transients from AHAP data), then UIKit's
+ * UIImpactFeedbackGenerator and UISelectionFeedbackGenerator, each said with its mach time and any NSError, the main
+ * run loop turning 2 s after each.
  * AudioToolbox, MobileGestalt and UIKit are opened with dlopen, so only libSystem and libobjc are linked.
  */
 #include <dlfcn.h>
@@ -18,6 +22,7 @@
 #include <objc/runtime.h>
 #include <mach/mach_time.h>
 #include <stdint.h>
+#include <string.h>
 #include <stdio.h>
 #include <unistd.h>
 
@@ -32,6 +37,117 @@ seconds(uint64_t ticks)
 		mach_timebase_info(&tb);
 	}
 	return (double)ticks * tb.numer / tb.denom / 1e9;
+}
+
+typedef id (*msg0)(id, SEL);
+
+static const char *
+describe(id err)
+{
+	if (err == NULL) {
+		return "no error";
+	}
+	id d = ((msg0)objc_msgSend)(err, sel_registerName("description"));
+	return d ? ((const char *(*)(id, SEL))objc_msgSend)(d, sel_registerName("UTF8String")) : "?";
+}
+
+static void
+spin(double secs)
+{
+	void (*run)(const void *, double, unsigned char) = (void (*)(const void *, double, unsigned char))dlsym(RTLD_DEFAULT,
+	    "CFRunLoopRunInMode");
+	const void **mode = (const void **)dlsym(RTLD_DEFAULT, "kCFRunLoopDefaultMode");
+
+	if (run != NULL && mode != NULL) {
+		run(*mode, secs, 0);
+	} else {
+		sleep((unsigned)secs);
+	}
+}
+
+/* k91: CoreHaptics, as UIKit's own feedbacks use it */
+static void
+corehaptics(void)
+{
+	static const char ahap[] = "{\"Version\":1.0,\"Pattern\":["
+	    "{\"Event\":{\"Time\":0.0,\"EventType\":\"HapticTransient\",\"EventParameters\":["
+	    "{\"ParameterID\":\"HapticIntensity\",\"ParameterValue\":1.0},{\"ParameterID\":\"HapticSharpness\",\"ParameterValue\":0.5}]}},"
+	    "{\"Event\":{\"Time\":0.6,\"EventType\":\"HapticTransient\",\"EventParameters\":["
+	    "{\"ParameterID\":\"HapticIntensity\",\"ParameterValue\":0.6},{\"ParameterID\":\"HapticSharpness\",\"ParameterValue\":0.8}]}},"
+	    "{\"Event\":{\"Time\":1.2,\"EventType\":\"HapticContinuous\",\"EventDuration\":0.3,\"EventParameters\":["
+	    "{\"ParameterID\":\"HapticIntensity\",\"ParameterValue\":0.8},{\"ParameterID\":\"HapticSharpness\",\"ParameterValue\":0.3}]}}]}";
+	Class engine_c, caps_c = NULL;
+	id caps, engine, err = NULL, data;
+	void *(*mkdata)(void *, const void *, long) = (void *(*)(void *, const void *, long))dlsym(RTLD_DEFAULT, "CFDataCreate");
+
+	if (dlopen("/System/Library/Frameworks/CoreHaptics.framework/CoreHaptics", RTLD_NOW) == NULL ||
+	    (engine_c = objc_getClass("CHHapticEngine")) == NULL) {
+		fprintf(stderr, "hpprobe: no CoreHaptics (%s)\n", dlerror());
+		return;
+	}
+	(void)caps_c;
+	caps = ((msg0)objc_msgSend)((id)engine_c, sel_registerName("capabilitiesForHardware"));
+	fprintf(stderr, "hpprobe: CHHapticEngine capabilitiesForHardware: %s, supportsHaptics %d, supportsAudio %d\n",
+	    caps ? "yes" : "nil", caps ? (int)((signed char (*)(id, SEL))objc_msgSend)(caps, sel_registerName("supportsHaptics")) : -1,
+	    caps ? (int)((signed char (*)(id, SEL))objc_msgSend)(caps, sel_registerName("supportsAudio")) : -1);
+	engine = ((msg0)objc_msgSend)((id)engine_c, sel_registerName("alloc"));
+	engine = ((id (*)(id, SEL, id *))objc_msgSend)(engine, sel_registerName("initAndReturnError:"), &err);
+	fprintf(stderr, "hpprobe: CHHapticEngine initAndReturnError: %s (%s)\n", engine ? "made" : "nil", describe(err));
+	if (engine == NULL) {
+		return;
+	}
+	err = NULL;
+	{
+		uint64_t t0 = mach_absolute_time();
+		signed char ok = ((signed char (*)(id, SEL, id *))objc_msgSend)(engine, sel_registerName("startAndReturnError:"), &err);
+		fprintf(stderr, "hpprobe: CHHapticEngine start at %llu: %d after %.3f s (%s)\n", (unsigned long long)t0, ok,
+		    seconds(mach_absolute_time() - t0), describe(err));
+	}
+	data = mkdata ? (id)mkdata(NULL, ahap, (long)strlen(ahap)) : NULL;
+	for (int i = 0; i < 2 && data != NULL; i++) {
+		uint64_t t0 = mach_absolute_time();
+		signed char ok;
+
+		err = NULL;
+		ok = ((signed char (*)(id, SEL, id, id *))objc_msgSend)(engine, sel_registerName("playPatternFromData:error:"), data, &err);
+		fprintf(stderr, "hpprobe: CHHapticEngine playPatternFromData at %llu: %d (%s)\n", (unsigned long long)t0, ok, describe(err));
+		spin(3);
+	}
+}
+
+/* k91: UIKit's feedback generators, as SpringBoard's long press would */
+static void
+uikit_feedback(void)
+{
+	Class impact = objc_getClass("UIImpactFeedbackGenerator"), sel = objc_getClass("UISelectionFeedbackGenerator");
+
+	if (impact == NULL || sel == NULL) {
+		fprintf(stderr, "hpprobe: no UIKit feedback generators\n");
+		return;
+	}
+	for (long style = 0; style < 3; style++) {
+		id g = ((msg0)objc_msgSend)((id)impact, sel_registerName("alloc"));
+		uint64_t t0;
+
+		g = ((id (*)(id, SEL, long))objc_msgSend)(g, sel_registerName("initWithStyle:"), style);
+		((void (*)(id, SEL))objc_msgSend)(g, sel_registerName("prepare"));
+		spin(0.5);
+		t0 = mach_absolute_time();
+		((void (*)(id, SEL))objc_msgSend)(g, sel_registerName("impactOccurred"));
+		fprintf(stderr, "hpprobe: UIImpactFeedbackGenerator style %ld impactOccurred at %llu\n", style, (unsigned long long)t0);
+		spin(2);
+	}
+	{
+		id g = ((msg0)objc_msgSend)(((msg0)objc_msgSend)((id)sel, sel_registerName("alloc")), sel_registerName("init"));
+		uint64_t t0;
+
+		((void (*)(id, SEL))objc_msgSend)(g, sel_registerName("prepare"));
+		spin(0.5);
+		t0 = mach_absolute_time();
+		((void (*)(id, SEL))objc_msgSend)(g, sel_registerName("selectionChanged"));
+		fprintf(stderr, "hpprobe: UISelectionFeedbackGenerator selectionChanged at %llu\n", (unsigned long long)t0);
+		spin(2);
+	}
 }
 
 int
@@ -96,6 +212,8 @@ main(void)
 		}
 		sleep(12);
 	}
+	corehaptics();
+	uikit_feedback();
 	fprintf(stderr, "hpprobe: done\n");
 	return 0;
 }

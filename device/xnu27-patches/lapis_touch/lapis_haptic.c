@@ -45,7 +45,10 @@ hp_ready_fn(thread_call_param_t p0 __unused, thread_call_param_t p1 __unused)
 
 #define HP_THRESHOLD        150         /* of 32768: quieter than this is silence (k88: was 600) */
 #define HP_TAIL_MS          15          /* quiet this long after the last loud sample: stop */
-#define HP_MIN_MS           60          /* k89: the shortest play: UIKit's taps are 10-15 ms, too short to be felt in CONT mode */
+#define HP_MIN_MS           55          /* k89: the shortest play: UIKit's taps are 10-15 ms, too short to be felt in CONT mode */
+#define HP_TAP_DRV2         0x60        /* k91: a play's first HP_SOFT_MS (k90's 0x7f was felt, but far too strong) */
+#define HP_SOFT_MS          80          /* k91: past this, a play drops to Android's drv2 (ringtones, long vibrations) */
+#define HP_LONG_DRV2        0x36
 #define HP_MAX_MS           2000        /* the longest play at once; then as long a rest */
 
 static LCK_GRP_DECLARE(hp_grp, "lapis-haptic");
@@ -53,6 +56,7 @@ static LCK_MTX_DECLARE(hp_lock, &hp_grp);
 static thread_call_t hp_start_call, hp_stop_call;
 static volatile uint64_t hp_until;      /* mach time: the loud sound written so far ends here */
 static volatile bool hp_playing;
+static bool hp_soft;                    /* k91: this play has dropped to HP_LONG_DRV2 */
 static uint64_t hp_began, hp_rest_until;
 static unsigned hp_plays, hp_capped;
 static volatile uint64_t hp_asked;      /* lapis k86: when the first loud write of a play came (mach time) */
@@ -276,8 +280,8 @@ hp_go_locked(void)
 	 * long vibrations, but UIKit's taps (10-15 ms, played 45 ms here) were not felt at all at that. Full strength
 	 * for drv2 and a drv1 kick twice as long.
 	 */
-	(void)hp_write(0x1e, 0x7f);                     /* drv2: full */
-	(void)hp_write(0x1f, 0x08);                     /* drv1 time */
+	(void)hp_write(0x1e, HP_TAP_DRV2);              /* drv2: k91 ~75% for taps, Android's 0x36 after HP_SOFT_MS */
+	(void)hp_write(0x1f, 0x06);                     /* drv1 time (Android 0x04) */
 	(void)hp_write(0x20, 0xff);                     /* drv2 time: until stopped */
 	(void)hp_write(0x09, 0x01);                     /* GO */
 }
@@ -290,6 +294,18 @@ hp_stop_fn(thread_call_param_t p0 __unused, thread_call_param_t p1 __unused)
 	nanoseconds_to_absolutetime((uint64_t)HP_MAX_MS * NSEC_PER_MSEC, &max_abs);
 	lck_mtx_lock(&hp_lock);
 	if (hp_playing && now < until && now - hp_began < max_abs) {
+		uint64_t soft_abs;
+
+		/* k91: a long play (a ringtone, a vibration) goes on at Android's strength */
+		nanoseconds_to_absolutetime((uint64_t)HP_SOFT_MS * NSEC_PER_MSEC, &soft_abs);
+		if (!hp_soft && now - hp_began >= soft_abs) {
+			(void)hp_write(0x1e, HP_LONG_DRV2);
+			hp_soft = true;
+		} else if (!hp_soft) {
+			if (until > hp_began + soft_abs) {
+				until = hp_began + soft_abs;
+			}
+		}
 		/* more came while it played: look again when that ends */
 		lck_mtx_unlock(&hp_lock);
 		(void)thread_call_enter_delayed(hp_stop_call, until);
@@ -318,6 +334,7 @@ hp_start_fn(thread_call_param_t p0 __unused, thread_call_param_t p1 __unused)
 		hp_go_locked();
 		went = mach_absolute_time();
 		hp_playing = true;
+		hp_soft = false;
 		hp_began = now;
 		hp_plays++;
 		if (asked != 0) {
