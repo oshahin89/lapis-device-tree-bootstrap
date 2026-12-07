@@ -79,6 +79,9 @@ def main():
     ap.add_argument("--iosroot-gib", type=int, default=16)
     ap.add_argument("--donor", default="bk3")
     ap.add_argument("--name", default="iosroot")
+    ap.add_argument("--grow-to-userdata-blocks", type=int, default=0,
+                    help="grow the existing NAME backwards instead: userdata keeps this many 4 KiB blocks "
+                         "(the shrunk f2fs block_count) and NAME, right after it, starts there (2026-12-07)")
     a = ap.parse_args()
 
     pri = open(a.primary, "rb").read()
@@ -100,19 +103,32 @@ def main():
         sys.exit("primary and backup entries differ")
 
     ud = index_of(ents, n, "userdata")
-    dn = index_of(ents, n, a.donor)
-    if any(entry(ents, i)[5] == a.name for i in range(n)):
-        sys.exit(f"'{a.name}' already exists")
-    _, _, ud_first, ud_last, _, _ = entry(ents, ud)
-    _, _, dn_first, dn_last, _, _ = entry(ents, dn)
-    if bytes(ents[dn * esz + 32:dn * esz + 56]) and dn_last - dn_first > 0x10000:
-        sys.exit("donor is not a small padding partition")
+    if a.grow_to_userdata_blocks:
+        # grow: NAME already sits right after userdata; userdata's end and NAME's start move back together
+        dn = index_of(ents, n, a.name)
+        a.donor = a.name
+        _, _, ud_first, ud_last, _, _ = entry(ents, ud)
+        _, _, dn_first, dn_last, _, _ = entry(ents, dn)
+        if dn_first != ud_last + 1:
+            sys.exit(f"'{a.name}' does not start right after userdata")
+        new_ud_last = ud_first + a.grow_to_userdata_blocks - 1
+        new_first, new_last = new_ud_last + 1, dn_last
+        if not ud_first < new_ud_last < ud_last:
+            sys.exit("userdata would not shrink")
+    else:
+        dn = index_of(ents, n, a.donor)
+        if any(entry(ents, i)[5] == a.name for i in range(n)):
+            sys.exit(f"'{a.name}' already exists")
+        _, _, ud_first, ud_last, _, _ = entry(ents, ud)
+        _, _, dn_first, dn_last, _, _ = entry(ents, dn)
+        if bytes(ents[dn * esz + 32:dn * esz + 56]) and dn_last - dn_first > 0x10000:
+            sys.exit("donor is not a small padding partition")
 
-    need = a.iosroot_gib * (1 << 30) // BS
-    new_ud_last = ud_last - need
-    new_first, new_last = new_ud_last + 1, ud_last
-    if new_ud_last <= ud_first:
-        sys.exit("userdata too small")
+        need = a.iosroot_gib * (1 << 30) // BS
+        new_ud_last = ud_last - need
+        new_first, new_last = new_ud_last + 1, ud_last
+        if new_ud_last <= ud_first:
+            sys.exit("userdata too small")
 
     struct.pack_into("<Q", ents, ud * esz + 40, new_ud_last)
     struct.pack_into("<QQ", ents, dn * esz + 32, new_first, new_last)

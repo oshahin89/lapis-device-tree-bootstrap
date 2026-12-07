@@ -34,7 +34,7 @@ Apple or hakios file, applied once (a second run finds its own marker and skips 
    LUN 2, switch in) instead of checking the GPT through the loader's mailbox, which nothing serves here.
    Status bands (lapis_band): 0 yellow page written; 1 probe; 2 list in; 3 iosroot's block 0 is HFS+ or APFS.
 6. sweetlog: the console in the iOS 16 SWEETLOG format at the end of iosroot (its last 1025 blocks: a header,
-   then a 4 MiB ring), read from Android as before (dd ... skip=4193279 count=1025, sweet-log.py). Every
+   then a 4 MiB ring), read from Android as before (dd ... skip=26213375 count=1025 since iosroot is 100 GiB, sweet-log.py). Every
    character the video console is given goes into a ring here (vcputc_options); a thread writes the header
    and the blocks that changed every 2 s. ufshc's whitelist takes one exception: WRITE(10) to LUN 2 wholly
    inside those 1025 blocks (ufshc_write_log); every other write is refused as before.
@@ -412,7 +412,8 @@ def main(root):
         print('apply.py: osfmk/arm64/loader_return.c: tick appended')
 
 
-# lapis: where iosroot is (Android: /sys/block/sdc/sdc92 start 466255808, size 33554432 512-byte sectors;
+# lapis: where iosroot is (Android: /sys/block/sdc/sdc92 start 290095040, size 209715200 512-byte sectors since
+# 2026-12-07, 100 GiB grown backwards over userdata's tail; it was start 466255808, size 33554432, 16 GiB;
 # LUN 2 has 4096-byte logical blocks), the controller, and memory outside the kernel's window (the window ends
 # at 0x2c0000000, tools/lapis27_mkadt.py; the shim's safe RAM goes on to 0x32df00000) for the page, the
 # loader-style buffer and ufshc's own list and command descriptors.
@@ -428,12 +429,12 @@ LAPIS_UFS_PAGE = '''
 extern void lapis_band(unsigned int n, uint32_t color);    /* video_console.c, apply.py 2 */
 #define LAPIS_GREEN 0xff00ff00u
 #define LAPIS_RED   0xffff0000u
-#define LAPIS_IOSROOT_FIRST     (466255808ULL / 8)
-#define LAPIS_IOSROOT_BLOCKS    (33554432ULL / 8)
+#define LAPIS_IOSROOT_FIRST     (290095040ULL / 8)
+#define LAPIS_IOSROOT_BLOCKS    (209715200ULL / 8)
 static bool lapis_ufs_on;
 
 /* lapis: the sweetlog writer (apply.py 6): header at the area's first block, the 4 MiB ring after it */
-#define LAPIS_LOG_FIRST         (LAPIS_IOSROOT_FIRST + 4193279ULL)
+#define LAPIS_LOG_FIRST         (LAPIS_IOSROOT_BLOCKS - 1025ULL + LAPIS_IOSROOT_FIRST)
 #define LAPIS_LOG_RING_BLOCKS   1024u
 extern char lapis_log_ring[];
 extern volatile uint64_t lapis_log_total;
@@ -646,10 +647,10 @@ LAPIS_UFS_NATIVE = '''\tif (lapis_ufs_on && ufs_ready) {\t/* lapis: iosroot thro
 
 LAPIS_LOG_WHITELIST = '''/*
  * lapis: one exception to the whitelist (device/xnu27-patches/apply.py 6): WRITE(10) to LUN 2 wholly inside
- * the sweetlog area, the last 1025 blocks of iosroot (466255808 / 8 + 4193279 on); nothing else is written.
+ * the sweetlog area, the last 1025 blocks of iosroot (290095040 / 8 + 26213375 on); nothing else is written.
  */
 #define LAPIS_LOG_LUN           2
-#define LAPIS_LOG_AREA_FIRST    (466255808ULL / 8 + 4193279ULL)
+#define LAPIS_LOG_AREA_FIRST    (290095040ULL / 8 + 26213375ULL)
 #define LAPIS_LOG_AREA_BLOCKS   1025u
 
 static bool
@@ -1028,11 +1029,13 @@ def lapis_bt(root):
 # 22: the data volume between boots. hakios's var_store (init/var_store.c, in /hakios/bin) packs /private/var into
 # /dev/rufs_darwin from byte 8 GiB (two 2 GiB slots) and its boot state at block 2091520; init unpacks it at boot
 # with var_store=1. On lapis "darwin" is iosroot again (LUN 2): the system image ends at block 1091007 and the
-# sweetlog area begins at 4193279, so blocks 2091520..3145728 are free. Writes go through this kernel's own driver
+# sweetlog area begins at 4193279, so blocks 2091520..3145728 are free. Since iosroot is 100 GiB (2026-12-07) the system
+# image may be up to 24 GiB: "darwin" now begins 24 GiB (6291456 blocks) into iosroot, and the store's blocks are
+# that much further on; the sweetlog is iosroot's last 1025 blocks (26213375 on). Writes go through this kernel's own driver
 # (ufshc_write_log, FUA) and ufshc's whitelist takes WRITE(10) inside that range and the sweetlog's alone.
 LAPIS_VS_DEFS = """
 /* lapis: the store area of iosroot for var_store (apply.py 22) */
-#define LAPIS_VS_PART_FIRST     (466255808ULL / 8)
+#define LAPIS_VS_PART_FIRST     (290095040ULL / 8 + 6291456ULL)
 #define LAPIS_VS_FIRST          2091520ULL
 #define LAPIS_VS_END            3145728ULL
 """
@@ -1069,8 +1072,8 @@ LAPIS_VS_PART = """\t{\t/* lapis: iosroot again as "darwin", hakios's store part
 \t\tif (PE_parse_boot_argn("ufs_write", &lapis_w, sizeof(lapis_w)) && lapis_w == 1) {
 \t\t\tstrlcpy((char *)b->part[2].name, "darwin", sizeof(b->part[2].name));
 \t\t\tb->part[2].block_size = 4096;
-\t\t\tb->part[2].blocks = LAPIS_IOSROOT_BLOCKS;
-\t\t\tb->part[2].start_lba = LAPIS_IOSROOT_FIRST;
+\t\t\tb->part[2].blocks = LAPIS_VS_END;
+\t\t\tb->part[2].start_lba = LAPIS_VS_PART_FIRST;
 \t\t\tb->part[2].unit = LAPIS_UFS_LUN;
 \t\t\tb->part[2].lun = LAPIS_UFS_LUN;
 \t\t\tb->parts = 3;
@@ -1081,7 +1084,7 @@ LAPIS_VS_PART = """\t{\t/* lapis: iosroot again as "darwin", hakios's store part
 LAPIS_VS_NATIVE = """\t\t\t\tif (ufs_parts > 2 && strcmp((const char *)ufs_page->part[2].name, "darwin") == 0) {
 \t\t\t\t\t/* lapis: /dev/rufs_darwin, read here too, and the one device that takes writes (apply.py 22) */
 \t\t\t\t\tufs_lun[2] = LAPIS_UFS_LUN;
-\t\t\t\t\tufs_lun_offset[2] = LAPIS_IOSROOT_FIRST * 4096;
+\t\t\t\t\tufs_lun_offset[2] = LAPIS_VS_PART_FIRST * 4096;
 \t\t\t\t\tufs_write_part = 2;
 \t\t\t\t\tlapis_vs_on = true;
 \t\t\t\t\tprintf("lapis ufs: /dev/rufs_darwin is iosroot; it takes writes in blocks %llu..%llu alone (var_store)\\n",
@@ -1097,7 +1100,7 @@ lapis_store_write_ok(const uint8_t *upiu, uint32_t dw0)
 	uint64_t lba = (uint64_t)cdb[2] << 24 | (uint64_t)cdb[3] << 16 | (uint64_t)cdb[4] << 8 | cdb[5];
 	uint64_t blocks = (uint64_t)cdb[7] << 8 | cdb[8];
 	uint64_t expected = (uint64_t)upiu[12] << 24 | (uint64_t)upiu[13] << 16 | (uint64_t)upiu[14] << 8 | upiu[15];
-	const uint64_t first = 466255808ULL / 8 + 2091520ULL, end = 466255808ULL / 8 + 3145728ULL;
+	const uint64_t first = 290095040ULL / 8 + 6291456ULL + 2091520ULL, end = 290095040ULL / 8 + 6291456ULL + 3145728ULL;
 
 	return (dw0 & UTRD_DD_MASK) == UTRD_DD_OUT && (dw0 & UTRD_CT_MASK) == UTRD_CT_UFS &&
 	       (upiu[0] & 0x3f) == UPIU_COMMAND && upiu[1] == UPIU_FLAG_WRITE && upiu[2] == LAPIS_LOG_LUN &&
