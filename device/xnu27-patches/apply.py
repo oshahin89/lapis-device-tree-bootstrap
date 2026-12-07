@@ -964,14 +964,12 @@ def lapis_bt(root):
     # Command (k112)
     edit(root, 'bsd/dev/board/bt_hci.h',
          '\tif ((op >> 10) != 0x3f || !(quirks & BT_Q_VENDOR)) {\n',
-         '\tif (op == 0xfe3b && (quirks & BT_Q_VENDOR)) {\t/* lapis: LPCore statistics: failed, its parser takes that (k112) */\n'
-         '\t\tunsigned length = bt_command_complete(event, room, op, 0, -1);\n'
-         '\n'
-         '\t\tif (length != 0) {\n'
-         '\t\t\tevent[6] = 0x01;\n'
-         '\t\t}\n'
-         '\t\treturn length;\n'
+         '\tif (op == 0xfe3b && (quirks & BT_Q_VENDOR)) {\t/* lapis: LPCore statistics: done, 40 bytes of zeros (k116) */\n'
+         '\t\treturn bt_command_complete(event, room, op, 40, -1);\n'
          '\t}\n')
+    # k115: still "Scan stopped improperly", right after 0xfe3b answered failed: the scan's start reads the LPCore
+    # statistics and a failure stops it. The parser reads ten 32-bit numbers (40 bytes), then more only when 2 or more
+    # bytes are left (fewer than it reads: abort, the k111 stall): done with 40 bytes of zeros (k116)
     # k112: next stall at BD_VSC_MATCHTABLE_CONFIG (0xfe2c), one at a time no more: of bluetoothd's 615 vendor command
     # senders, 581 hand a parser that looks at the status first and, when it failed, reads no data and calls back (logs
     # "status %!"). So a vendor command is answered done only when it is one seen to work that way (k106-k112 logs, and the

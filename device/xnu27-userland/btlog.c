@@ -8,7 +8,8 @@
  * _os_log_*_impl calls are interposed and those whose format looks relevant are said with their numbers and strings.
  *
  * Never an address or a name: %P (BD_ADDR and other byte buffers), %@ and %{private}/%{bluetooth:...} arguments are
- * skipped, scans' lines are not wanted, and the kernel's log turns
+ * skipped (but %{bluetooth:OI_STATUS}, a status number, k116),
+ * scans' lines are not wanted, and the kernel's log turns
  * anything shaped like hh:hh:hh:hh:hh:hh into x's as well.
  */
 #include <fcntl.h>
@@ -88,7 +89,7 @@ watched(const char *how, const char *format, const uint8_t *buf, uint32_t size)
 		}
 		if (*f == '{') {
 			hidden = strncmp(f, "{private", 8) == 0 || strncmp(f, "{sensitive", 10) == 0 || strstr(f, "ADDR") == f + 1 ||
-			    strncmp(f, "{bluetooth:", 11) == 0;
+			    (strncmp(f, "{bluetooth:", 11) == 0 && strncmp(f, "{bluetooth:OI_STATUS}", 21) != 0);
 			while (*f != 0 && *f != '}') {
 				f++;
 			}
