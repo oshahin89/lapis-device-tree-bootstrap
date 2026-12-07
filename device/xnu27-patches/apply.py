@@ -949,11 +949,15 @@ def lapis_bt(root):
     # then "Sending FWError ... 223", "Notifying BT Firmware Crashed" and a restart. That answer goes through
     # _BCM_ByteStreamEventParser, which wants at least 2 bytes after the status ("Invalid data size") and calls nothing
     # back with fewer: 0x2c is answered with 2, the sub-command first (k110)
+    # k110: next stall at BD_VSC_OLYMPIC_COUNTRY_CODE_SELECTION (sub 0x13), the same parser. bluetoothd's fce2 senders that
+    # hand it _BCM_ByteStreamEventParser: 0x13 0x15 0x2c 0x2e 0x2f 0x31 0x36 0x39 0x3d 0x40 0x42 0x48 (0x15 and 0x36 have their
+    # 16 already): the others all get 2 bytes (k111)
     edit(root, 'bsd/dev/board/bt_hci.h',
          '\t\t} else if (op == 0xfce2) {\n',
-         '\t\t} else if (op == 0xfce2 && sub == 0x2c) {\t/* lapis: Olympic Set Ext Scan Limits: 2 bytes, the sub first (k110) */\n'
+         '\t\t} else if (op == 0xfce2 && (sub == 0x13 || sub == 0x2c || sub == 0x2e || sub == 0x2f || sub == 0x31 || sub == 0x39 ||\n'
+         '\t\t    sub == 0x3d || sub == 0x40 || sub == 0x42 || sub == 0x48)) {\t/* lapis: _BCM_ByteStreamEventParser\'s: 2 bytes, the sub first (k111) */\n'
          '\t\t\tdata = 2;\n'
-         '\t\t\tfirst = 0x2c;\n')
+         '\t\t\tfirst = sub;\n')
     # k104 panicked at boot with BlueTool swapped and nothing of it in the log: the swap is flushed to the log as it
     # happens (k105), so the log says whether bluetool was reached
     edit(root, 'bsd/kern/kern_exec.c',
