@@ -932,6 +932,13 @@ def lapis_bt(root):
          '\t\t} else if (op == 0xfd48) {\n',
          '\t\t} else if (op == 0xfdda) {\t/* lapis: Read Proprietary Local Features: a 32-bit mask, none (k107) */\n'
          '\t\t\tdata = 4;\n')
+    # k107: bluetoothd still restarts every ~20 s (FirmwareErrorCount), 15 s after its 38th packet, with 7 commands a
+    # session answered by bt_host itself and none of them in the log: those are said too, opcode and length (k108)
+    edit(root, 'bsd/dev/board/bt_host.c',
+         '\t\t\t\tanswered_here++;\n',
+         '\t\t\t\tif (answered_here < 80 && n >= 3) {\t/* lapis: which, in the log (k108) */\n'
+         '\t\t\t\t\tsay("LAPIS BT: B5: bt_host answered %02x%02x itself (%d bytes in, %d back)\\n", to_controller[2], to_controller[1], n, length);\n'
+         '\t\t\t\t}\n')
     # k104 panicked at boot with BlueTool swapped and nothing of it in the log: the swap is flushed to the log as it
     # happens (k105), so the log says whether bluetool was reached
     edit(root, 'bsd/kern/kern_exec.c',
