@@ -404,3 +404,24 @@ the end. A fourth `ul-tone` phase enables the UL0 source's internal sine
 sine mode 3; the mode encoding is unconfirmed) and then restores the register:
 - ul-tone silent: UL0 itself is not producing data.
 - ul-tone carries signal: the break is in the MTKAIF receiver or the link.
+
+## 2026-12-07: Android ground truth during a real recording (iOS 27 track)
+
+Read through debugfs regmap on Android (`/sys/kernel/debug/regmap/0-05` = MT6369, SID 5;
+`11050000.mt6878-afe-pcm` = AFE, readable only while audio is powered). Captures are in
+`device/captures/lapis_mic_android_rec_2026-12-07/` (idle codec, three codec samples while recording, AFE).
+
+- The AFE while recording matches `lapis_mic_afe_ref` on all 95 registers, so the AFE side of the old probe is right.
+- The codec matches `lapis_mic_codec_ref` on 142 of 143 registers; only 0x252a differs (0x13, not 0x1f).
+- MTKAIF/UL monitors while recording: 0x23d4=0x02, 0x23d5/0x23d6 change from sample to sample, 0x23da=0x35. 0x2390/91 and
+  0x23b0..bb stay zero even on Android (0x23b2/0x23b6 only flicker). So "0x23b0..bb all zero" under iOS proves nothing; the
+  sign of life is 0x23d4..d6 and 0x23da.
+- The codec changes from idle to recording that the old reference never had:
+  - 0x00b6 0x02→0xc2
+  - 0x00b9 0xc0→0x00 (looks like a clock power-down being cleared)
+  - 0x0191 0x63→0x42
+  - 0x042b 0x04→0x09
+  - 0x240b 0x00→0x80
+  - 0x240c 0x11→0xc0
+  - 0x2432/0x2433/0x243a also change; 0x2436/37/3e/3f look like counters.
+  The low-range ones (top clocks/LDO) are the first thing to add to an iOS 27 probe.

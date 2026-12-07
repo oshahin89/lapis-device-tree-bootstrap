@@ -75,6 +75,8 @@ static uint64_t au_accepted, au_dropped;
  * since the one before, while one stretch of sound lasts; said with the feeder's counts */
 static uint64_t au_w_last, au_w_calls, au_w_gap_sum, au_w_gap_max, au_w_gap_min = ~0ULL, au_w_long;
 static uint32_t au_w_min = ~0u, au_w_max, au_w_sizes[4], au_w_size_n[4];
+static volatile int au_mic_busy;       /* the microphone probe runs: the speakers wait (k121) */
+static volatile int au_clocks_done;    /* APLL2 and the audio clocks set */
 
 static uint32_t
 lapis_sink(const int16_t *frames, uint32_t count)
@@ -275,6 +277,21 @@ au_sleep_ms(unsigned ms)
 	thread_block(THREAD_CONTINUE_NULL);
 }
 
+/* APLL2 as mtk_pll_prepare: CON3 PWR_ON, ISO off, CON0 EN, tuner enable; the audio clock selects */
+static void
+au_clocks_on(void)
+{
+	au_wr(au_apmix, 0x358, au_rd(au_apmix, 0x358) | 1u);
+	delay(1);
+	au_wr(au_apmix, 0x358, au_rd(au_apmix, 0x358) & ~2u);
+	delay(1);
+	au_wr(au_apmix, 0x34c, au_rd(au_apmix, 0x34c) | 1u);
+	au_wr(au_apmix, 0x00c, au_rd(au_apmix, 0x00c) | 2u);
+	delay(30);
+	au_wr(au_topck, 0x320, 0x23ffd);
+	au_clocks_done = 1;
+}
+
 /* Feed the ring behind the DMA read head (a 512-byte guard) until a second of nothing to play. False on a fault. */
 static bool
 au_stream_pump(void)
@@ -395,6 +412,9 @@ au_thread(void *arg __unused, wait_result_t wr __unused)
 			au_sleep_ms(20);
 		}
 		boot_chime = 0;
+		while (au_mic_busy) {
+			au_sleep_ms(20);
+		}
 		/* the audio power domain is on after a reboot from Android (PWR_CON 0x1c001e18 = 0xc200000d) */
 		uint32_t pwr = au_rd(au_scp, 0xe18);
 		if ((pwr & 0xc0000000u) != 0xc0000000u) {
@@ -402,15 +422,7 @@ au_thread(void *arg __unused, wait_result_t wr __unused)
 			hakios_audio_set_sink("none", NULL);
 			goto out;
 		}
-		/* APLL2 as mtk_pll_prepare: CON3 PWR_ON, ISO off, CON0 EN, tuner enable */
-		au_wr(au_apmix, 0x358, au_rd(au_apmix, 0x358) | 1u);
-		delay(1);
-		au_wr(au_apmix, 0x358, au_rd(au_apmix, 0x358) & ~2u);
-		delay(1);
-		au_wr(au_apmix, 0x34c, au_rd(au_apmix, 0x34c) | 1u);
-		au_wr(au_apmix, 0x00c, au_rd(au_apmix, 0x00c) | 2u);
-		delay(30);
-		au_wr(au_topck, 0x320, 0x23ffd);
+		au_clocks_on();
 
 		/* AFE clocks, top control, I2S OUT4 / IN4 (Android's playback values) */
 		for (uint32_t o = 0; o <= 0x10; o += 4) {
@@ -523,6 +535,370 @@ out:
 	thread_block(THREAD_CONTINUE_NULL);
 }
 
+/* MT6369 (SID 5) while Android records (device/captures/lapis_mic_android_rec_2026-12-07/codec_2.txt), monitors left out */
+static const struct { uint16_t reg; uint8_t value; } au_mic_android[] = {
+	{ 0x00b6, 0xc2 }, { 0x00b9, 0x00 }, { 0x0191, 0x42 }, { 0x042b, 0x09 }, { 0x2301, 0xc8 }, { 0x2303, 0x10 },
+	{ 0x2308, 0x0c }, { 0x2309, 0x1a }, { 0x230a, 0x22 }, { 0x230b, 0x01 }, { 0x230c, 0x60 }, { 0x230f, 0x20 },
+	{ 0x2316, 0x01 }, { 0x231d, 0x06 }, { 0x2381, 0xc9 }, { 0x2383, 0x10 }, { 0x2388, 0x01 }, { 0x238b, 0x01 },
+	{ 0x238f, 0x40 }, { 0x2392, 0xa0 }, { 0x2393, 0xcb }, { 0x239c, 0x01 }, { 0x23a2, 0x21 }, { 0x23a3, 0xd8 },
+	{ 0x23af, 0x01 }, { 0x23bc, 0x10 }, { 0x23bd, 0x02 }, { 0x23be, 0x30 }, { 0x23bf, 0x07 }, { 0x23c0, 0x30 },
+	{ 0x23c1, 0x43 }, { 0x23c2, 0x03 }, { 0x23c4, 0x30 }, { 0x23c5, 0x63 }, { 0x23c6, 0x63 }, { 0x23c7, 0x63 },
+	{ 0x23c8, 0x40 }, { 0x23ca, 0x01 }, { 0x23cb, 0x10 }, { 0x23cc, 0x10 }, { 0x23cd, 0x02 }, { 0x23ce, 0x7f },
+	{ 0x23cf, 0x10 }, { 0x23d0, 0x02 }, { 0x23d1, 0x02 }, { 0x23d3, 0x13 }, { 0x23db, 0xa2 }, { 0x23dc, 0x01 },
+	{ 0x23dd, 0x68 }, { 0x23de, 0x01 }, { 0x23df, 0x1e }, { 0x2401, 0xcd }, { 0x2403, 0x10 }, { 0x2404, 0x01 },
+	{ 0x2408, 0x72 }, { 0x2409, 0xf8 }, { 0x240b, 0x80 }, { 0x240c, 0xc0 }, { 0x240d, 0x80 }, { 0x240e, 0x40 },
+	{ 0x2410, 0x51 }, { 0x2411, 0x02 }, { 0x2412, 0x01 }, { 0x2413, 0x4a }, { 0x241c, 0x04 }, { 0x241d, 0x11 },
+	{ 0x241e, 0x91 }, { 0x241f, 0x23 }, { 0x2420, 0xa3 }, { 0x2421, 0x68 }, { 0x2422, 0xa7 }, { 0x2423, 0x79 },
+	{ 0x2424, 0xa8 }, { 0x2425, 0x01 }, { 0x2428, 0x01 }, { 0x242d, 0xfc }, { 0x2432, 0x12 }, { 0x2433, 0x60 },
+	{ 0x243a, 0x09 }, { 0x2442, 0x09 }, { 0x244a, 0x55 }, { 0x244c, 0x55 }, { 0x2481, 0xcd }, { 0x2483, 0x10 },
+	{ 0x2484, 0x05 }, { 0x2489, 0xb0 }, { 0x248a, 0x15 }, { 0x248b, 0x15 }, { 0x248d, 0x01 }, { 0x248e, 0x01 },
+	{ 0x248f, 0x2c }, { 0x2490, 0x01 }, { 0x2491, 0x03 }, { 0x2500, 0x08 }, { 0x2508, 0x41 }, { 0x2509, 0xd1 },
+	{ 0x250a, 0xc1 }, { 0x250b, 0x51 }, { 0x250c, 0x00 }, { 0x250d, 0x00 }, { 0x250e, 0x00 }, { 0x2511, 0x08 },
+	{ 0x2512, 0x15 }, { 0x2513, 0x15 }, { 0x2514, 0x01 }, { 0x2517, 0x04 }, { 0x2519, 0x21 }, { 0x251b, 0x74 },
+	{ 0x251d, 0x07 }, { 0x251f, 0x20 }, { 0x2520, 0x10 }, { 0x2521, 0x04 }, { 0x2527, 0x03 }, { 0x2528, 0x18 },
+	{ 0x2529, 0x12 }, { 0x252a, 0x13 }, { 0x252b, 0x00 }, { 0x252c, 0x31 }, { 0x252d, 0x00 }, { 0x252e, 0x80 },
+	{ 0x252f, 0x01 }, { 0x2530, 0x23 },
+};
+
+/*
+ * ---- the microphone, a probe (k121; boot-arg lapismic=1) ----
+ *
+ * The iOS 16 probe (device/xnu-lapis/driver/lapis_mic_hw_probe.h, v6..v9) set the AFE and the MT6369 codec as
+ * Android's capture and saw nothing reach VUL9 from the codec; the codec's MTKAIF monitors read zero. 2026-12-07, on
+ * Android during a real recording (device/lapis_mic_bringup.md): the AFE is exactly as that probe sets it, 0x23b0..bb
+ * read zero on Android too, and the signs of a live codec are 0x23d4..d6 / 0x23da. And the codec changes registers the
+ * probe never wrote: 0x00b6 0x02->0xc2, 0x00b9 0xc0->0x00, 0x0191 0x63->0x42, 0x042b 0x04->0x09, 0x240b/0x240c,
+ * 0x2432/0x2433/0x243a.
+ *
+ * Once, ~45 s after boot, while the speakers are idle (they wait for it): the iOS 16 probe's set-up ("old"), measured;
+ * then the new registers added ("new"), measured again; then every codec register that differs from Android's
+ * recording said; everything put back. Measured: VUL9's cursor, how many ring words the DMA wrote and how they change
+ * and their peak, and the codec monitors. No sound is kept or said.
+ */
+#define AU_MIC_RING_PA      0x11059000u    /* AFE SRAM, VUL9's ring (Android's capture buffer) */
+#define AU_MIC_RING_SIZE    0x4000u
+#define AU_MIC_ON           (1u << 28)
+#define AU_MIC_MARK         0xac51e379u
+#define AU_PMIF_PA          0x1cc04000UL
+#define AU_PMIF_SW          (0x800u + 0x40u * 2u)   /* SWINF channel 2, lapis_keys.c's */
+
+extern lck_mtx_t lapis_pmif_lock;
+extern void lapis_log_flush_now(void);
+static vm_offset_t au_pmif;
+static volatile int au_mic_busy;       /* the speakers wait while the probe runs */
+static volatile int au_clocks_done;    /* APLL2 and the audio clocks set (by the speakers or the probe) */
+
+static bool
+au_pmif_wait(uint32_t fsm)
+{
+	for (unsigned i = 0; i < 2000; i++) {
+		if (((au_rd(au_pmif, AU_PMIF_SW + 0x28) >> 1) & 7u) == fsm) {
+			return true;
+		}
+		delay(1);
+	}
+	return false;
+}
+
+/* one PMIC byte; -1 when the channel does not answer */
+static int
+au_pmic_rd(uint32_t sid, uint32_t addr)
+{
+	int v = -1;
+	lck_mtx_lock(&lapis_pmif_lock);
+	if (au_pmif_wait(0)) {
+		au_wr(au_pmif, AU_PMIF_SW + 0x00, (3u << 30) | (sid << 24) | (addr & 0xffffu));
+		if (au_pmif_wait(6)) {
+			v = (int)(au_rd(au_pmif, AU_PMIF_SW + 0x14) & 0xffu);
+			au_wr(au_pmif, AU_PMIF_SW + 0x24, 1);
+		}
+	}
+	lck_mtx_unlock(&lapis_pmif_lock);
+	return v;
+}
+
+static bool
+au_pmic_wr(uint32_t sid, uint32_t addr, uint8_t value)
+{
+	bool ok = false;
+	lck_mtx_lock(&lapis_pmif_lock);
+	if (au_pmif_wait(0)) {
+		au_wr(au_pmif, AU_PMIF_SW + 0x04, value);
+		au_wr(au_pmif, AU_PMIF_SW + 0x00, (3u << 30) | (1u << 29) | (sid << 24) | (addr & 0xffffu));
+		ok = au_pmif_wait(0);
+	}
+	lck_mtx_unlock(&lapis_pmif_lock);
+	return ok;
+}
+
+/* what was changed, put back in reverse */
+static struct { uint8_t sid; uint16_t reg; uint8_t old; } au_mic_undo[64];
+static unsigned au_mic_undone, au_mic_faults;
+
+static bool
+au_mic_set(uint32_t sid, uint16_t reg, uint8_t mask, uint8_t value)
+{
+	int old = au_pmic_rd(sid, reg);
+	if (old < 0 || au_mic_undone >= sizeof(au_mic_undo) / sizeof(au_mic_undo[0])) {
+		printf("LAPIS MIC: %u:%#x not read\n", sid, reg);
+		au_mic_faults++;
+		return false;
+	}
+	au_mic_undo[au_mic_undone].sid = (uint8_t)sid;
+	au_mic_undo[au_mic_undone].reg = reg;
+	au_mic_undo[au_mic_undone].old = (uint8_t)old;
+	au_mic_undone++;
+	if (!au_pmic_wr(sid, reg, (uint8_t)((old & ~mask) | (value & mask)))) {
+		printf("LAPIS MIC: %u:%#x not written\n", sid, reg);
+		au_mic_faults++;
+		return false;
+	}
+	return true;
+}
+
+static void
+au_mic_monitors(const char *phase)
+{
+	static const uint16_t mons[] = { 0x23b2, 0x23b6, 0x23d4, 0x23d5, 0x23d6, 0x23da, 0x2436, 0x2437, 0x243e, 0x243f };
+	for (unsigned pass = 0; pass < 3; pass++) {
+		printf("LAPIS MIC: %s codec monitors %u:", phase, pass);
+		for (unsigned i = 0; i < sizeof(mons) / sizeof(mons[0]); i++) {
+			printf(" %x=%x", mons[i], au_pmic_rd(5, mons[i]) & 0x1ff);
+		}
+		printf("\n");
+		au_sleep_ms(30);
+	}
+}
+
+/* two seconds of VUL9: the cursor's moves, the words the DMA wrote (not our mark), their changes and peak */
+static bool
+au_mic_measure(volatile uint32_t *ring, const char *phase)
+{
+	unsigned moves = 0, written = 0, changes[2] = {0, 0}, nonzero[2] = {0, 0}, peak[2] = {0, 0};
+	uint32_t last_cursor = au_rd(au_afe, 0x4f1c), previous[2] = {0, 0};
+
+	for (uint32_t i = 0; i < AU_MIC_RING_SIZE / 4; i++) {
+		ring[i] = AU_MIC_MARK;
+	}
+	__asm__ volatile("dsb sy" ::: "memory");
+	for (unsigned tick = 0; tick < 20; tick++) {
+		au_sleep_ms(100);
+		uint32_t cursor = au_rd(au_afe, 0x4f1c);
+		moves += cursor != last_cursor;
+		last_cursor = cursor;
+	}
+	for (uint32_t i = 0; i < AU_MIC_RING_SIZE / 4; i++) {
+		uint32_t raw = ring[i], u = raw & 0xffffffu, ch = i & 1u;
+		unsigned mag = (u & 0x800000u) ? 0x1000000u - u : u;
+		if (raw == AU_MIC_MARK) {
+			continue;
+		}
+		written++;
+		changes[ch] += raw != previous[ch];
+		previous[ch] = raw;
+		nonzero[ch] += mag != 0;
+		if (mag > peak[ch]) {
+			peak[ch] = mag;
+		}
+	}
+	printf("LAPIS MIC: %s VUL9 cursor %#x moved %u/20, words written %u of %u, changes %u/%u, nonzero %u/%u, "
+	    "peak24 %u/%u\n", phase, last_cursor, moves, written, AU_MIC_RING_SIZE / 4, changes[0], changes[1],
+	    nonzero[0], nonzero[1], peak[0], peak[1]);
+	au_mic_monitors(phase);
+	lapis_log_flush_now();
+	return changes[0] > 8 || changes[1] > 8;
+}
+
+static void
+au_mic_compare(void)
+{
+	unsigned differ = 0, failed = 0;
+	for (unsigned i = 0; i < sizeof(au_mic_android) / sizeof(au_mic_android[0]); i++) {
+		int v = au_pmic_rd(5, au_mic_android[i].reg);
+		if (v < 0) {
+			failed++;
+		} else if (v != au_mic_android[i].value && ++differ <= 60) {
+			printf("LAPIS MIC: codec %#x ios %#x android %#x\n", au_mic_android[i].reg, v, au_mic_android[i].value);
+		}
+	}
+	printf("LAPIS MIC: codec %u of %u registers differ from Android's recording (%u not read)\n", differ,
+	    (unsigned)(sizeof(au_mic_android) / sizeof(au_mic_android[0])), failed);
+}
+
+static void
+au_mic_probe(void)
+{
+	/* the iOS 16 probe's AFE set-up (values from Android's capture, AFE side checked equal 2026-12-07) */
+	static const uint32_t offsets[] = {
+		0x04, 0x14, 0x1204, 0x1190, 0x11f0,
+		0x1194, 0x1198, 0x119c, 0x11a0, 0x11f4, 0x11f8, 0x11fc, 0x1200,
+		0x0bd4, 0x0bec, 0x0bf0, 0x0bf4, 0x0bf8, 0x0bfc, 0x0bd0,
+		0x2500, 0x2520, 0x4f10, 0x4f14, 0x4f20, 0x4f24,
+	};
+	static const uint32_t values[] = {
+		0, 3, 0xb8, 0x00010000, 0x00010000,
+		0x00707063, 0x730, 0x34330, 0x06300000, 0x00707063, 0x730, 0x34330, 0x06303100,
+		0x7fff0412, 0, 0x3fb8, 0x3fb80000, 0x3fb80000, 0xc048, 0x60400,
+		1u << 16, 1u << 17, 0, AU_MIC_RING_PA, 0, AU_MIC_RING_PA + AU_MIC_RING_SIZE - 1,
+	};
+	static const struct { uint16_t reg; uint8_t mask, value; } codec[] = {
+		{ 0x00d0, 0x3f, 0x09 }, { 0x25a0, 0x30, 0x20 }, { 0x2514, 0x01, 0x01 },
+		{ 0x25a2, 0x01, 0x01 }, { 0x25a2, 0x04, 0x04 }, { 0x25a2, 0x20, 0x20 },
+		{ 0x230c, 0x06, 0 }, { 0x2519, 0x71, 0x21 },
+		{ 0x238f, 0xc0, 0x40 }, { 0x2388, 0x01, 0x01 },
+		{ 0x23de, 0x07, 0x01 }, { 0x23db, 0x3f, 0x22 },
+		{ 0x2508, 0xc1, 0x41 }, { 0x250a, 0xc1, 0xc1 },
+		{ 0x2509, 0xd7, 0xd1 }, { 0x250b, 0x77, 0x51 },
+		{ 0x23d0, 0x7f, 0x02 }, { 0x23d1, 0x7f, 0x02 },
+		{ 0x23bc, 0xff, 0x10 }, { 0x23bd, 0xff, 0x02 },
+		{ 0x23d3, 0xff, 0x12 }, { 0x23d3, 0xff, 0x13 },
+		{ 0x238e, 0x02, 0 }, { 0x238b, 0x01, 0x01 },
+	};
+	/* what Android's recording has and the iOS 16 probe never wrote */
+	static const struct { uint16_t reg; uint8_t mask, value; } added[] = {
+		{ 0x00b6, 0xc0, 0xc0 }, { 0x00b9, 0xc0, 0x00 }, { 0x0191, 0xff, 0x42 }, { 0x042b, 0xff, 0x09 },
+		{ 0x230f, 0x20, 0x20 }, { 0x240b, 0xff, 0x80 }, { 0x240c, 0xff, 0xc0 },
+		{ 0x2432, 0xff, 0x12 }, { 0x2433, 0xff, 0x60 }, { 0x243a, 0xff, 0x09 }, { 0x252a, 0xff, 0x13 },
+	};
+	uint32_t old[sizeof(offsets) / sizeof(offsets[0])], gpio_saved[2], control, cfg12;
+	static const uint32_t gpio_off[2] = { 0x440, 0x450 }, gpio_mask[2] = { 0x0f0f0000, 0x0000ff00 },
+	    gpio_mode[2] = { 0x01010000, 0x00001100 };
+	bool old_live = false, new_live = false, dma = false;
+	unsigned mmio = 0;
+	int id;
+
+	au_pmif = ml_io_map(AU_PMIF_PA, 0x1000);
+	volatile uint32_t *ring = (volatile uint32_t *)ml_io_map(AU_MIC_RING_PA, AU_MIC_RING_SIZE);
+	if (!au_pmif || !ring) {
+		printf("LAPIS MIC: map failed\n");
+		return;
+	}
+	if ((id = au_pmic_rd(5, 0x0b)) != 0x69) {
+		printf("LAPIS MIC: no MT6369 codec (id %#x)\n", id);
+		return;
+	}
+	control = au_rd(au_afe, 0x4f30);
+	if ((control & AU_MIC_ON) || (au_rd(au_afe, 0x4460) & AU_MIC_ON) || (au_rd(au_afe, 0x0bd0) & 1)) {
+		printf("LAPIS MIC: skipped, the AFE is busy (VUL9 %#x DL0 %#x UL0 %#x)\n", control, au_rd(au_afe, 0x4460),
+		    au_rd(au_afe, 0x0bd0));
+		return;
+	}
+	printf("LAPIS MIC: probe, codec idle: 238b %#x 2509 %#x 250b %#x 2519 %#x 00b6 %#x 00b9 %#x 0191 %#x 042b %#x\n",
+	    au_pmic_rd(5, 0x238b), au_pmic_rd(5, 0x2509), au_pmic_rd(5, 0x250b), au_pmic_rd(5, 0x2519),
+	    au_pmic_rd(5, 0x00b6), au_pmic_rd(5, 0x00b9), au_pmic_rd(5, 0x0191), au_pmic_rd(5, 0x042b));
+	au_mic_compare();
+
+	/* the pins (AUD_CLK_MOSI 164, DAT_MOSI0 166, DAT_MISO0/1 170/171: function 1) */
+	for (unsigned i = 0; i < 2; i++) {
+		gpio_saved[i] = au_rd(au_gpio, gpio_off[i]);
+		au_wr(au_gpio, gpio_off[i], (gpio_saved[i] & ~gpio_mask[i]) | gpio_mode[i]);
+	}
+	/* audio_h ungated, on 26 MHz as Android's capture */
+	cfg12 = au_rd(au_topck, 0xd0);
+	if (cfg12 & (1u << 23)) {
+		au_wr(au_topck, 0xd8, 1u << 23);
+	}
+	if ((cfg12 >> 16) & 3u) {
+		au_wr(au_topck, 0xd8, 3u << 16);
+		au_wr(au_topck, 0x8, 1u << 19);
+	}
+	au_sleep_ms(1);
+	printf("LAPIS MIC: CFG12 %#x -> %#x\n", cfg12, au_rd(au_topck, 0xd0));
+	for (; mmio < sizeof(offsets) / sizeof(offsets[0]); mmio++) {
+		old[mmio] = au_rd(au_afe, offsets[mmio]);
+		au_wr(au_afe, offsets[mmio], values[mmio]);
+	}
+	/* the audio vote (MT6363 0x189a bit 0: set 0x189b), the codec's oscillator (SID 9 0x079e bit 2) */
+	if (!(au_pmic_rd(4, 0x189a) & 1)) {
+		(void)au_pmic_wr(4, 0x189b, 1);
+	}
+	(void)au_mic_set(9, 0x079e, 0x04, 0x04);
+	/* the MTKAIF receiver on, as Android's trace */
+	au_wr(au_afe, 0x1204, 0xb9);
+	au_wr(au_afe, 0x1190, 0x80010000);
+	au_wr(au_afe, 0x11f0, 0x80010000);
+	for (unsigned i = 0; i < sizeof(codec) / sizeof(codec[0]); i++) {
+		if (codec[i].reg == 0x230c) {
+			au_wr(au_afe, 0x0bd0, 0x60401);    /* UL0 on, after the codec's clocks, before the bias */
+		}
+		if (!au_mic_set(5, codec[i].reg, codec[i].mask, codec[i].value)) {
+			goto stop;
+		}
+		au_sleep_ms(2);
+	}
+	au_wr(au_afe, 0x4f30, AU_MIC_ON | 0x100a49);
+	dma = true;
+	printf("LAPIS MIC: VUL9 %#x, UL0 %#x, 1190 %#x\n", au_rd(au_afe, 0x4f30), au_rd(au_afe, 0x0bd0), au_rd(au_afe, 0x1190));
+	au_sleep_ms(100);
+	old_live = au_mic_measure(ring, "old");
+
+	for (unsigned i = 0; i < sizeof(added) / sizeof(added[0]); i++) {
+		if (!au_mic_set(5, added[i].reg, added[i].mask, added[i].value)) {
+			goto stop;
+		}
+		au_sleep_ms(2);
+	}
+	au_sleep_ms(100);
+	new_live = au_mic_measure(ring, "new");
+	au_mic_compare();
+stop:
+	if (dma) {
+		au_wr(au_afe, 0x4f30, control);
+	}
+	while (au_mic_undone) {
+		au_mic_undone--;
+		if (!au_pmic_wr(au_mic_undo[au_mic_undone].sid, au_mic_undo[au_mic_undone].reg, au_mic_undo[au_mic_undone].old)) {
+			au_mic_faults++;
+		}
+	}
+	while (mmio) {
+		mmio--;
+		au_wr(au_afe, offsets[mmio], old[mmio]);
+	}
+	au_wr(au_afe, 0x0bd0, old[19]);
+	for (unsigned i = 0; i < 2; i++) {
+		au_wr(au_gpio, gpio_off[i], (au_rd(au_gpio, gpio_off[i]) & ~gpio_mask[i]) | (gpio_saved[i] & gpio_mask[i]));
+	}
+	if ((cfg12 >> 16) & 3u) {
+		au_wr(au_topck, 0xd4, cfg12 & (3u << 16));
+		au_wr(au_topck, 0x8, 1u << 19);
+	}
+	if (cfg12 & (1u << 23)) {
+		au_wr(au_topck, 0xd4, 1u << 23);
+	}
+	for (uint32_t i = 0; i < AU_MIC_RING_SIZE / 4; i++) {
+		ring[i] = 0;
+	}
+	printf("LAPIS MIC: done: old set-up live %d, with Android's added registers live %d; put back, %u faults\n",
+	    old_live, new_live, au_mic_faults);
+	lapis_log_flush_now();
+}
+
+static void
+au_mic_thread(void *arg __unused, wait_result_t wr __unused)
+{
+	int delay_s = 45;
+	(void)PE_parse_boot_argn("lapismic_delay", &delay_s, sizeof(delay_s));
+	au_sleep_ms((unsigned)delay_s * 1000u);
+	au_mic_busy = 1;
+	for (int i = 0; i < 300 && (!au_afe || !au_gpio || !au_topck || !au_scp); i++) {
+		au_sleep_ms(100);     /* the speakers' thread maps them */
+	}
+	if (!au_afe || !au_gpio || !au_topck || !au_scp) {
+		printf("LAPIS MIC: the speakers' thread has not mapped the AFE\n");
+	} else if ((au_rd(au_scp, 0xe18) & 0xc0000000u) != 0xc0000000u) {
+		printf("LAPIS MIC: audio domain off (PWR_CON %#x)\n", au_rd(au_scp, 0xe18));
+	} else {
+		if (!au_clocks_done) {
+			au_clocks_on();
+		}
+		au_mic_probe();
+	}
+	au_mic_busy = 0;
+	(void)thread_terminate(current_thread());
+	thread_block(THREAD_CONTINUE_NULL);
+}
+
 void
 hakios_lapis_sound_init(void)
 {
@@ -545,6 +921,12 @@ hakios_lapis_sound_init(void)
 	if (kernel_thread_start(au_thread, NULL, &thread) == KERN_SUCCESS) {
 		thread_deallocate(thread);
 		hakios_audio_set_sink("lapis speakers (TFA9865 x2)", lapis_sink);
+		int mic = 0;
+		(void)PE_parse_boot_argn("lapismic", &mic, sizeof(mic));
+		if (mic && kernel_thread_start(au_mic_thread, NULL, &thread) == KERN_SUCCESS) {
+			thread_deallocate(thread);
+			printf("LAPIS MIC: probe in %s\n", "45 s (lapismic_delay=N)");
+		}
 	} else {
 		printf("LAPIS SOUND: thread start failed\n");
 	}
