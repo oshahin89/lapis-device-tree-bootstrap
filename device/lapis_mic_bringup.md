@@ -533,3 +533,19 @@ Full list in `artifacts/.xnu27-k125/pmic_diff.txt`. The ul-tone phase carried si
   2. the MTKAIF receiver, the codec steps and Android's codec blocks;
   3. **SID 9 0x079e bit 0 cleared**;
   4. the remaining Android AFE.
+
+### k128 on the phone (2026-12-07): the recipe narrowed
+
+- xo alone: the codec runs, but VUL9 still gets zeros.
+- **g-route (AFE 0x2680 = 0x10000, 0x26a0 = 0x20000) brought the sound.** These are the UL0 -> VUL9 routes;
+  0x2500/0x2520 are not.
+- Every later phase stays live, at room level, peak24 ~4000..18000 in quiet.
+- So the recipe is:
+  1. the old set-up (pins, AFE, vote, MTKAIF receiver, codec steps with UL0, Android's added codec registers);
+  2. SID 9 0x079e bit 0 cleared (bit 2 set);
+  3. the routes 0x2680/0x26a0;
+  4. VUL9 on.
+- k129 turns it into /dev/hakios-mic (boot-arg lapismic=2), which HakiosAudio.driver's "Codec" input reads.
+  - The path goes up on open and down on the last close.
+  - VUL9's first slot is turned into 16-bit mono, gain << 2 by default (lapismic_gain=N).
+  - AUDIO_ENGEN 0x14 is now OR-ed by both the speakers and the microphone.

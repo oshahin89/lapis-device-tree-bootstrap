@@ -428,7 +428,7 @@ au_thread(void *arg __unused, wait_result_t wr __unused)
 		for (uint32_t o = 0; o <= 0x10; o += 4) {
 			au_wr(au_afe, o, 0);
 		}
-		au_wr(au_afe, 0x14, 9);
+		au_wr(au_afe, 0x14, au_rd(au_afe, 0x14) | 9u);	/* (k129: OR-ed, the microphone's bits kept) */
 		au_wr(au_afe, 0x38, 0x375);
 		au_wr(au_afe, 0x1204, 0xb8);
 		au_wr(au_afe, 0x13c4, 0x80098465);
@@ -2659,6 +2659,372 @@ au_mic_thread(void *arg __unused, wait_result_t wr __unused)
 	thread_block(THREAD_CONTINUE_NULL);
 }
 
+/*
+ * ---- the microphone for Darwin: /dev/hakios-mic (k129; boot-arg lapismic=2) ----
+ *
+ * What k121..k128's probe found (device/lapis_mic_bringup.md), as a device: HakiosAudio.driver's input "Codec" (the
+ * built-in microphone port) opens /dev/hakios-mic while Darwin records and reads 16-bit mono samples at 48 kHz from it
+ * (components/audio/audio_plugin.c codec_read(); the same contract as hakios's mic.c, mic=4). While it is open a thread
+ * here powers the path up, as k128 heard it:
+ *   the pins (164/166/170/171 function 1), audio_h ungated, the iOS 16 probe's AFE and Android's recording AFE
+ *   (lapis_mic_afe_ref), the audio vote, the MTKAIF receiver, the codec's steps with UL0 turned on, the codec registers
+ *   Android adds, the clock chip's 0x079e as Android's (bit 2 on, bit 0 OFF: what woke the codec, k127), the UL0 ->
+ *   VUL9 routes 0x2680/0x26a0 (k128: the sound came with them), VUL9 on
+ * then copies what VUL9 writes (2 x 32-bit slots a frame, 24-bit samples; the first slot) behind its cursor every 5 ms,
+ * shifted to 16 bits with a gain (lapismic_gain=N, a left shift, default 2), into a ring the reads take from. On the
+ * last close it puts back what it changed. The speakers start meanwhile as they like (only the two set-ups wait on each
+ * other: au_mic_busy); AUDIO_ENGEN 0x14 is OR-ed by both (the speakers' 9, the microphone's 3).
+ */
+#include <sys/conf.h>
+#include <sys/uio.h>
+#include <miscfs/devfs/devfs.h>
+
+#define MD_RING_FRAMES  16384u          /* 341 ms, a power of two */
+#define MD_KEEP         1920u           /* 40 ms: how far behind a reader is kept */
+#define MD_MOST         4800u           /* 100 ms: more waiting, and the oldest is skipped */
+
+static int16_t md_ring[MD_RING_FRAMES];
+static volatile uint64_t md_written;
+static uint64_t md_read;
+static bool md_primed;
+static volatile uint32_t md_wants;
+static int md_chan;
+static unsigned md_gain = 2;
+
+static const uint32_t md_afe_off[] = {
+	0x04, 0x1204, 0x1190, 0x11f0,
+	0x1194, 0x1198, 0x119c, 0x11a0, 0x11f4, 0x11f8, 0x11fc, 0x1200,
+	0x0bd4, 0x0bec, 0x0bf0, 0x0bf4, 0x0bf8, 0x0bfc, 0x0bd0,
+	0x2500, 0x2520, 0x4f10, 0x4f14, 0x4f20, 0x4f24, 0x2680, 0x26a0,
+};
+static const uint32_t md_afe_val[] = {
+	0, 0xb8, 0x00010000, 0x00010000,
+	0x00707063, 0x730, 0x34330, 0x06300000, 0x00707063, 0x730, 0x34330, 0x06303100,
+	0x7fff0412, 0, 0x3fb8, 0x3fb80000, 0x3fb80000, 0xc048, 0x60400,
+	1u << 16, 1u << 17, 0, AU_MIC_RING_PA, 0, AU_MIC_RING_PA + AU_MIC_RING_SIZE - 1, 0x10000, 0x20000,
+};
+static uint32_t md_afe_saved[sizeof(md_afe_off) / sizeof(md_afe_off[0])];
+static uint32_t md_ref_saved[sizeof(au_mic_afe_android) / sizeof(au_mic_afe_android[0])];
+static const struct { uint16_t reg; uint8_t mask, value; } md_codec[] = {
+	{ 0x00d0, 0x3f, 0x09 }, { 0x25a0, 0x30, 0x20 }, { 0x2514, 0x01, 0x01 },
+	{ 0x25a2, 0x01, 0x01 }, { 0x25a2, 0x04, 0x04 }, { 0x25a2, 0x20, 0x20 },
+	{ 0x230c, 0x06, 0 }, { 0x2519, 0x71, 0x21 },
+	{ 0x238f, 0xc0, 0x40 }, { 0x2388, 0x01, 0x01 },
+	{ 0x23de, 0x07, 0x01 }, { 0x23db, 0x3f, 0x22 },
+	{ 0x2508, 0xc1, 0x41 }, { 0x250a, 0xc1, 0xc1 },
+	{ 0x2509, 0xd7, 0xd1 }, { 0x250b, 0x77, 0x51 },
+	{ 0x23d0, 0x7f, 0x02 }, { 0x23d1, 0x7f, 0x02 },
+	{ 0x23bc, 0xff, 0x10 }, { 0x23bd, 0xff, 0x02 },
+	{ 0x23d3, 0xff, 0x12 }, { 0x23d3, 0xff, 0x13 },
+	{ 0x238e, 0x02, 0 }, { 0x238b, 0x01, 0x01 },
+	/* Android's recording adds (k121) */
+	{ 0x00b6, 0xc0, 0xc0 }, { 0x00b9, 0xc0, 0x00 }, { 0x0191, 0xff, 0x42 }, { 0x042b, 0xff, 0x09 },
+	{ 0x230f, 0x20, 0x20 }, { 0x240b, 0xff, 0x80 }, { 0x240c, 0xff, 0xc0 },
+	{ 0x2432, 0xff, 0x12 }, { 0x2433, 0xff, 0x60 }, { 0x243a, 0xff, 0x09 }, { 0x252a, 0xff, 0x13 },
+};
+
+static void
+md_sleep_ms(unsigned ms)
+{
+	uint64_t deadline;
+	clock_interval_to_deadline(ms, NSEC_PER_MSEC, &deadline);
+	(void)assert_wait_deadline(&md_chan, THREAD_UNINT, deadline);
+	thread_block(THREAD_CONTINUE_NULL);
+}
+
+static uint32_t md_gpio_saved[2], md_cfg12, md_control;
+
+/* the path up; false (and all of it put back by md_off) on a fault */
+static bool
+md_on(void)
+{
+	static const uint32_t gpio_off[2] = { 0x440, 0x450 }, gpio_mask[2] = { 0x0f0f0000, 0x0000ff00 },
+	    gpio_mode[2] = { 0x01010000, 0x00001100 };
+
+	au_mic_undone = 0;
+	for (unsigned i = 0; i < 2; i++) {
+		md_gpio_saved[i] = au_rd(au_gpio, gpio_off[i]);
+		au_wr(au_gpio, gpio_off[i], (md_gpio_saved[i] & ~gpio_mask[i]) | gpio_mode[i]);
+	}
+	md_cfg12 = au_rd(au_topck, 0xd0);
+	if (md_cfg12 & (1u << 23)) {
+		au_wr(au_topck, 0xd8, 1u << 23);
+	}
+	md_control = au_rd(au_afe, 0x4f30);
+	for (unsigned i = 0; i < sizeof(au_mic_afe_android) / sizeof(au_mic_afe_android[0]); i++) {
+		uint32_t reg = au_mic_afe_android[i].reg, value = au_mic_afe_android[i].value;
+		md_ref_saved[i] = au_rd(au_afe, reg);
+		if (reg == 0x0014) {
+			value |= md_ref_saved[i];     /* AUDIO_ENGEN: the speakers' bits kept */
+		} else if (reg <= 0x0010) {
+			continue;                     /* the clock gates: opened below, never closed by us */
+		}
+		au_wr(au_afe, reg, value);
+	}
+	for (uint32_t o = 0; o <= 0x10; o += 4) {
+		au_wr(au_afe, o, 0);
+	}
+	for (unsigned i = 0; i < sizeof(md_afe_off) / sizeof(md_afe_off[0]); i++) {
+		md_afe_saved[i] = au_rd(au_afe, md_afe_off[i]);
+		if (md_afe_off[i] != 0x04) {
+			au_wr(au_afe, md_afe_off[i], md_afe_val[i]);
+		}
+	}
+	if (!(au_pmic_rd(4, 0x189a) & 1)) {
+		(void)au_pmic_wr(4, 0x189b, 1);
+	}
+	if (!au_mic_set(9, 0x079e, 0x05, 0x04)) {
+		return false;
+	}
+	au_wr(au_afe, 0x1204, 0xb9);
+	au_wr(au_afe, 0x1190, 0x80010000);
+	au_wr(au_afe, 0x11f0, 0x80010000);
+	for (unsigned i = 0; i < sizeof(md_codec) / sizeof(md_codec[0]); i++) {
+		if (md_codec[i].reg == 0x230c) {
+			au_wr(au_afe, 0x0bd0, 0x60401);
+		}
+		if (!au_mic_set(5, md_codec[i].reg, md_codec[i].mask, md_codec[i].value)) {
+			return false;
+		}
+		md_sleep_ms(2);
+	}
+	au_wr(au_afe, 0x4f30, AU_MIC_ON | 0x100a49);
+	return true;
+}
+
+static void
+md_off(void)
+{
+	static const uint32_t gpio_off[2] = { 0x440, 0x450 }, gpio_mask[2] = { 0x0f0f0000, 0x0000ff00 };
+
+	au_wr(au_afe, 0x4f30, md_control & ~AU_MIC_ON);
+	while (au_mic_undone) {
+		au_mic_undone--;
+		(void)au_pmic_wr(au_mic_undo[au_mic_undone].sid, au_mic_undo[au_mic_undone].reg, au_mic_undo[au_mic_undone].old);
+	}
+	for (unsigned i = sizeof(md_afe_off) / sizeof(md_afe_off[0]); i-- > 0;) {
+		if (md_afe_off[i] != 0x04) {
+			au_wr(au_afe, md_afe_off[i], md_afe_saved[i]);
+		}
+	}
+	for (unsigned i = sizeof(au_mic_afe_android) / sizeof(au_mic_afe_android[0]); i-- > 0;) {
+		uint32_t reg = au_mic_afe_android[i].reg;
+		if (reg > 0x0014) {
+			au_wr(au_afe, reg, md_ref_saved[i]);
+		}
+	}
+	for (unsigned i = 0; i < 2; i++) {
+		au_wr(au_gpio, gpio_off[i], (au_rd(au_gpio, gpio_off[i]) & ~gpio_mask[i]) | (md_gpio_saved[i] & gpio_mask[i]));
+	}
+	if (md_cfg12 & (1u << 23)) {
+		au_wr(au_topck, 0xd4, 1u << 23);
+	}
+}
+
+/* while Darwin listens: VUL9's new frames into the ring, every 5 ms; false on a fault */
+static bool
+md_pump(volatile uint32_t *ring)
+{
+	uint32_t last = au_rd(au_afe, 0x4f1c), frames_s = 0, peak = 0, seconds = 0, faults = 0;
+	uint64_t t0 = mach_absolute_time(), tick = t0;
+
+	if (last < AU_MIC_RING_PA || last >= AU_MIC_RING_PA + AU_MIC_RING_SIZE) {
+		last = AU_MIC_RING_PA;
+	}
+	last = AU_MIC_RING_PA + ((last - AU_MIC_RING_PA) & ~7u);
+	while (md_wants) {
+		uint32_t cur = au_rd(au_afe, 0x4f1c);
+		if (au_rd(au_afe, 0x4f18) != 0 || cur < AU_MIC_RING_PA || cur >= AU_MIC_RING_PA + AU_MIC_RING_SIZE) {
+			if (++faults > 50) {
+				printf("LAPIS MIC: VUL9's cursor is off its ring (%#x): the microphone stops\n", cur);
+				return false;
+			}
+			md_sleep_ms(5);
+			continue;
+		}
+		cur = AU_MIC_RING_PA + ((cur - AU_MIC_RING_PA) & ~7u);
+		uint32_t bytes = (cur + AU_MIC_RING_SIZE - last) % AU_MIC_RING_SIZE, n = bytes / 8;
+		int16_t buf[512];
+		uint32_t at = (last - AU_MIC_RING_PA) / 4, k = 0;
+		uint64_t w = md_written;
+
+		for (uint32_t f = 0; f < n; f++) {
+			int32_t s = (int32_t)(ring[at] << 8) >> 8;      /* 24 bits, sign-extended */
+			int32_t v = s >> (md_gain >= 8 ? 0 : 8 - md_gain);
+			uint32_t mag = (uint32_t)(s < 0 ? -s : s);
+
+			if (v > 32767) {
+				v = 32767;
+			} else if (v < -32768) {
+				v = -32768;
+			}
+			peak = mag > peak ? mag : peak;
+			buf[k++] = (int16_t)v;
+			if (k == 512) {
+				for (uint32_t j = 0; j < k; j++) {
+					md_ring[(w + j) % MD_RING_FRAMES] = buf[j];
+				}
+				w += k;
+				k = 0;
+			}
+			at = (at + 2) % (AU_MIC_RING_SIZE / 4);
+		}
+		for (uint32_t j = 0; j < k; j++) {
+			md_ring[(w + j) % MD_RING_FRAMES] = buf[j];
+		}
+		w += k;
+		__atomic_store_n(&md_written, w, __ATOMIC_RELEASE);
+		frames_s += n;
+		last = cur;
+		uint64_t now = mach_absolute_time(), ns;
+		absolutetime_to_nanoseconds(now - tick, &ns);
+		if (ns >= 1000000000ULL) {
+			if (seconds++ < 3 || seconds % 30 == 0) {
+				printf("LAPIS MIC: %u s: %u frames, peak24 %u\n", seconds, frames_s, peak);
+			}
+			frames_s = 0;
+			peak = 0;
+			tick = now;
+		}
+		md_sleep_ms(5);
+	}
+	return true;
+}
+
+static void
+md_thread(void *arg __unused, wait_result_t wr __unused)
+{
+	volatile uint32_t *ring;
+	unsigned runs = 0;
+
+	for (int i = 0; i < 600 && (!au_afe || !au_gpio || !au_topck || !au_scp); i++) {
+		md_sleep_ms(100);
+	}
+	au_pmif = ml_io_map(AU_PMIF_PA, 0x1000);
+	ring = (volatile uint32_t *)ml_io_map(AU_MIC_RING_PA, AU_MIC_RING_SIZE);
+	if (!au_afe || !au_pmif || !ring || au_pmic_rd(5, 0x0b) != 0x69) {
+		printf("LAPIS MIC: no microphone this run (AFE %d, PMIF %d, codec %#x)\n", au_afe != 0, au_pmif != 0,
+		    au_pmif ? au_pmic_rd(5, 0x0b) : -1);
+		goto out;
+	}
+	for (;;) {
+		while (!md_wants) {
+			md_sleep_ms(20);
+		}
+		if ((au_rd(au_scp, 0xe18) & 0xc0000000u) != 0xc0000000u) {
+			printf("LAPIS MIC: audio domain off (PWR_CON %#x)\n", au_rd(au_scp, 0xe18));
+			md_sleep_ms(1000);
+			continue;
+		}
+		while (__atomic_exchange_n(&au_mic_busy, 1, __ATOMIC_ACQUIRE)) {
+			md_sleep_ms(5);
+		}
+		if (!au_clocks_done) {
+			au_clocks_on();
+		}
+		bool up = md_on();
+		au_mic_busy = 0;
+		if (runs++ < 20) {
+			printf("LAPIS MIC: Darwin listens: the path %s (VUL9 %#x, codec 23d5 %#x)\n", up ? "up" : "FAILED",
+			    au_rd(au_afe, 0x4f30), au_pmic_rd(5, 0x23d5));
+		}
+		bool ok = up && md_pump(ring);
+		while (__atomic_exchange_n(&au_mic_busy, 1, __ATOMIC_ACQUIRE)) {
+			md_sleep_ms(5);
+		}
+		md_off();
+		au_mic_busy = 0;
+		if (runs <= 20) {
+			printf("LAPIS MIC: Darwin stopped listening: the path down, put back\n");
+		}
+		lapis_log_flush_now();
+		if (!ok) {
+			while (md_wants) {
+				md_sleep_ms(100);
+			}
+		}
+	}
+out:
+	(void)thread_terminate(current_thread());
+	thread_block(THREAD_CONTINUE_NULL);
+}
+
+static int
+md_dev_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
+{
+	uint64_t written = __atomic_load_n(&md_written, __ATOMIC_ACQUIRE), avail, want;
+	bool dry;
+
+	if (uio_resid(uio) < 2) {
+		return 0;
+	}
+	want = (uint64_t)uio_resid(uio) / 2;
+	avail = written - md_read;
+	if (avail > MD_MOST) {
+		md_read = written - MD_KEEP;
+		avail = MD_KEEP;
+	}
+	if (!md_primed && avail < MD_KEEP) {
+		return 0;
+	}
+	dry = avail < want;
+	while (want > 0 && avail > 0) {
+		uint64_t at = md_read % MD_RING_FRAMES, n = want < avail ? want : avail;
+		int error;
+
+		n = n < MD_RING_FRAMES - at ? n : MD_RING_FRAMES - at;
+		error = uiomove((caddr_t)&md_ring[at], (int)(n * 2), uio);
+		if (error != 0) {
+			return error;
+		}
+		md_read += n;
+		want -= n;
+		avail -= n;
+	}
+	md_primed = !dry;
+	return 0;
+}
+
+static int
+md_dev_open(__unused dev_t dev, __unused int flags, __unused int type, __unused struct proc *p)
+{
+	md_read = __atomic_load_n(&md_written, __ATOMIC_ACQUIRE);
+	md_primed = false;
+	md_wants = 1;
+	return 0;
+}
+
+static int
+md_dev_close(__unused dev_t dev, __unused int flags, __unused int type, __unused struct proc *p)
+{
+	md_wants = 0;
+	return 0;
+}
+
+static const struct cdevsw md_cdevsw = {
+	.d_open = md_dev_open, .d_close = md_dev_close, .d_read = md_dev_read, .d_write = eno_rdwrt,
+	.d_ioctl = eno_ioctl, .d_stop = eno_stop, .d_reset = eno_reset, .d_select = eno_select,
+	.d_mmap = eno_mmap, .d_strategy = eno_strat, .d_type = 0
+};
+
+static void
+md_start(void)
+{
+	thread_t thread;
+	int major;
+
+	(void)PE_parse_boot_argn("lapismic_gain", &md_gain, sizeof(md_gain));
+	major = cdevsw_add(-1, &md_cdevsw);
+	if (major < 0 || devfs_make_node(makedev(major, 0), DEVFS_CHAR, UID_ROOT, GID_WHEEL, 0666, "hakios-mic") == NULL) {
+		printf("LAPIS MIC: /dev/hakios-mic cannot be made\n");
+		return;
+	}
+	if (kernel_thread_start(md_thread, NULL, &thread) == KERN_SUCCESS) {
+		thread_deallocate(thread);
+		printf("LAPIS MIC: the microphone is Darwin's (/dev/hakios-mic, gain << %u): up while Darwin records\n", md_gain);
+	}
+}
+
 void
 hakios_lapis_sound_init(void)
 {
@@ -2683,7 +3049,9 @@ hakios_lapis_sound_init(void)
 		hakios_audio_set_sink("lapis speakers (TFA9865 x2)", lapis_sink);
 		int mic = 0;
 		(void)PE_parse_boot_argn("lapismic", &mic, sizeof(mic));
-		if (mic && kernel_thread_start(au_mic_thread, NULL, &thread) == KERN_SUCCESS) {
+		if (mic == 2) {
+			md_start();
+		} else if (mic && kernel_thread_start(au_mic_thread, NULL, &thread) == KERN_SUCCESS) {
 			thread_deallocate(thread);
 			printf("LAPIS MIC: probe in %s\n", "45 s (lapismic_delay=N)");
 		}
