@@ -729,6 +729,35 @@ au_mic_compare(void)
 	    (unsigned)(sizeof(au_mic_android) / sizeof(au_mic_android[0])), failed);
 }
 
+/* the AFE while Android records (device/xnu-lapis/driver/lapis_mic_reference.h; equal to 2026-12-07's capture), but
+ * UL0 (0x0bd0) and the MTKAIF receiver (0x1190, 0x11f0, 0x1204), which the probe turns on in Android's order */
+static const struct { uint16_t reg; uint32_t value; } au_mic_afe_android[] = {
+	{ 0x0000, 0x00000000 }, { 0x0004, 0x00000000 }, { 0x0008, 0x00000000 }, { 0x000c, 0x00000000 },
+	{ 0x0010, 0x00000000 }, { 0x0014, 0x00000003 }, { 0x0020, 0x00000000 }, { 0x0024, 0x000000ff },
+	{ 0x0028, 0x00000000 }, { 0x002c, 0x00000000 }, { 0x0b80, 0x000001f0 }, { 0x0b84, 0x00000000 },
+	{ 0x0b88, 0x00000000 }, { 0x0b8c, 0x00000000 }, { 0x0b98, 0x00000000 }, { 0x0b9c, 0x00000000 },
+	{ 0x0ba0, 0x80070404 }, { 0x0bac, 0x00000000 }, { 0x0bb0, 0x00070a85 }, { 0x0bbc, 0x00000000 },
+	{ 0x0bc0, 0x00000000 }, { 0x0bc4, 0x00000000 }, { 0x0bc8, 0x00000000 }, { 0x0bcc, 0x00000000 },
+	{ 0x0bd4, 0x7fff0412 }, { 0x0bd8, 0x00000000 }, { 0x0bec, 0x00000000 }, { 0x0bf0, 0x00003fb8 },
+	{ 0x0bf4, 0x3fb80000 }, { 0x0bf8, 0x3fb80000 }, { 0x0bfc, 0x0000c048 }, { 0x0c00, 0x004b0044 },
+	{ 0x0c04, 0xff80ffcc }, { 0x0c08, 0x00c6000d }, { 0x0c0c, 0xfeef0049 }, { 0x0c10, 0x0125ff0d },
+	{ 0x0c14, 0xff3a01ef }, { 0x0c18, 0xffa3fcdb }, { 0x0c1c, 0x026e0439 }, { 0x0c20, 0xfa84fb4d },
+	{ 0x0c24, 0x094203df }, { 0x0c28, 0xf2c1ff03 }, { 0x0c2c, 0x1068fafb }, { 0x0c30, 0xef5f0fd7 },
+	{ 0x0c34, 0x04d8dba9 }, { 0x0c38, 0x7fff55fe }, { 0x0c3c, 0x7fff55fe }, { 0x0c40, 0x00000000 },
+	{ 0x0c44, 0x00000000 }, { 0x0c48, 0x00000000 }, { 0x0c50, 0x00000000 }, { 0x0c54, 0x7fff0412 },
+	{ 0x0c58, 0x00000000 }, { 0x0c5c, 0x00000000 }, { 0x1194, 0x00707063 }, { 0x1198, 0x00000730 },
+	{ 0x119c, 0x00034330 }, { 0x11a0, 0x06300000 }, { 0x11a4, 0x00000000 }, { 0x11a8, 0x00000000 },
+	{ 0x11ac, 0x00000000 }, { 0x11b0, 0x00000000 }, { 0x11b4, 0x00000000 }, { 0x11b8, 0x00000000 },
+	{ 0x11bc, 0x00000000 }, { 0x11c0, 0x00000000 }, { 0x11c4, 0x00000000 }, { 0x11c8, 0x00000000 },
+	{ 0x11cc, 0x00000000 }, { 0x11d0, 0x00000000 }, { 0x11d4, 0x00000000 }, { 0x11d8, 0x00000000 },
+	{ 0x11dc, 0x00000000 }, { 0x11e0, 0x00000000 }, { 0x11e4, 0x00000000 }, { 0x11e8, 0x00000000 },
+	{ 0x11ec, 0x00000000 }, { 0x11f4, 0x00707063 }, { 0x11f8, 0x00000730 }, { 0x11fc, 0x00034330 },
+	{ 0x1200, 0x06303100 }, { 0x1280, 0x000000b0 }, { 0x1284, 0x000010b0 }, { 0x1288, 0x00000092 },
+	{ 0x128c, 0x00e58336 }, { 0x1290, 0x000000b0 }, { 0x1294, 0x00e58336 }, { 0x1298, 0xf872f872 },
+	{ 0x129c, 0xf872f872 }, { 0x2500, 0x00010000 }, { 0x2520, 0x00020000 },
+};
+static uint32_t au_mic_afe_saved[sizeof(au_mic_afe_android) / sizeof(au_mic_afe_android[0])];
+
 static void
 au_mic_probe(void)
 {
@@ -769,6 +798,7 @@ au_mic_probe(void)
 	    gpio_mode[2] = { 0x01010000, 0x00001100 };
 	bool old_live = false, new_live = false, full_live = false, tone_live = false, dma = false;
 	uint32_t ul_con2 = 0;
+	bool afe_written = false;
 	unsigned mmio = 0;
 	int id;
 
@@ -809,6 +839,26 @@ au_mic_probe(void)
 	for (; mmio < sizeof(offsets) / sizeof(offsets[0]); mmio++) {
 		old[mmio] = au_rd(au_afe, offsets[mmio]);
 		au_wr(au_afe, offsets[mmio], values[mmio]);
+	}
+	/* k122: 0x0000 read 0x80 (Android 0) and 0x0014, 0x2500, 0x2520 did not hold what was written; VUL9 never moved,
+	 * even with UL0's own sine. k123: all of Android's recording AFE written (0x0000 first), then read back */
+	for (unsigned i = 0; i < sizeof(au_mic_afe_android) / sizeof(au_mic_afe_android[0]); i++) {
+		au_mic_afe_saved[i] = au_rd(au_afe, au_mic_afe_android[i].reg);
+		au_wr(au_afe, au_mic_afe_android[i].reg, au_mic_afe_android[i].value);
+	}
+	afe_written = true;
+	{
+		unsigned differ = 0;
+		for (unsigned i = 0; i < sizeof(au_mic_afe_android) / sizeof(au_mic_afe_android[0]); i++) {
+			uint32_t v = au_rd(au_afe, au_mic_afe_android[i].reg);
+			if (v != au_mic_afe_android[i].value && ++differ <= 40) {
+				printf("LAPIS MIC: afe %#x wrote %#x reads %#x (was %#x)\n", au_mic_afe_android[i].reg,
+				    au_mic_afe_android[i].value, v, au_mic_afe_saved[i]);
+			}
+		}
+		printf("LAPIS MIC: afe %u of %u registers do not hold Android's value\n", differ,
+		    (unsigned)(sizeof(au_mic_afe_android) / sizeof(au_mic_afe_android[0])));
+		lapis_log_flush_now();
 	}
 	/* the audio vote (MT6363 0x189a bit 0: set 0x189b), the codec's oscillator (SID 9 0x079e bit 2) */
 	if (!(au_pmic_rd(4, 0x189a) & 1)) {
@@ -875,6 +925,9 @@ stop:
 		if (!au_pmic_wr(au_mic_undo[au_mic_undone].sid, au_mic_undo[au_mic_undone].reg, au_mic_undo[au_mic_undone].old)) {
 			au_mic_faults++;
 		}
+	}
+	for (unsigned i = sizeof(au_mic_afe_android) / sizeof(au_mic_afe_android[0]); afe_written && i-- > 0;) {
+		au_wr(au_afe, au_mic_afe_android[i].reg, au_mic_afe_saved[i]);
 	}
 	while (mmio) {
 		mmio--;

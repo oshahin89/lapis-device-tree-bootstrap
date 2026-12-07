@@ -438,3 +438,16 @@ Read through debugfs regmap on Android (`/sys/kernel/debug/regmap/0-05` = MT6369
   - a "full" phase that writes all 122 of Android's recording codec registers (0x00b6 through SET 0x00b7);
   - a "ul-tone" phase (the UL0 source's own sine, which takes the codec out of the path);
   - the AFE VUL9/UL0/top registers read back in each phase.
+
+### k122 on the phone (2026-12-07)
+
+- VUL9 still never moved, in all four phases: old, added, full, and ul-tone. ul-tone failing means the AFE side itself is
+  dead for capture, whatever the codec does.
+- Writing every codec register cut the codec's differences from Android's recording to 7. The ones left look like
+  status or self-clearing registers (0x00b6, 0x042b, 0x2432, 0x243a, 0x2442, 0x2529, 0x252a).
+- AFE readback while measuring:
+  - 0x0000 = 0x80 (Android 0).
+  - 0x0014 = 0, though 3 was written.
+  - 0x2500 = 0 and 0x2520 = 0, though the UL0 -> VUL9 routes were written.
+  - VUL9's base, end and enable held, and its cursor (0x4f1c) stayed 0.
+- k123 writes all 91 of Android's recording AFE registers (0x0000 first) and says which of them do not hold.
