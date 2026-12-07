@@ -549,3 +549,15 @@ Full list in `artifacts/.xnu27-k125/pmic_diff.txt`. The ul-tone phase carried si
   - The path goes up on open and down on the last close.
   - VUL9's first slot is turned into 16-bit mono, gain << 2 by default (lapismic_gain=N).
   - AUDIO_ENGEN 0x14 is now OR-ed by both the speakers and the microphone.
+
+### k129 on the phone (2026-12-07): THE MICROPHONE WORKS ON iOS 27
+
+- User-confirmed: a Voice Memos recording plays back clear and loud.
+- The log:
+  - The path came up on open, and the codec monitor was moving (0x23d5).
+  - VUL9 gives 48078..48197 frames a second, so it runs at 48 kHz.
+  - The plug-in got 12.98 s of the 13.08 s it asked for. Its first samples came 0.06 s after the start, and only 2 reads
+    were short.
+  - The peak was 1329/32768 at gain << 2; iOS's own chain brings the level up.
+  - The path went down and was put back on close.
+- From now on: boot-arg lapismic=2 in every image.
