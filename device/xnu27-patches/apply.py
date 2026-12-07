@@ -972,6 +972,22 @@ def lapis_bt(root):
          '\t\t}\n'
          '\t\treturn length;\n'
          '\t}\n')
+    # k112: next stall at BD_VSC_MATCHTABLE_CONFIG (0xfe2c), one at a time no more: of bluetoothd's 615 vendor command
+    # senders, 581 hand a parser that looks at the status first and, when it failed, reads no data and calls back (logs
+    # "status %!"). So a vendor command is answered done only when it is one seen to work that way (k106-k112 logs, and the
+    # X6826B's): fce2 (by sub), fdfd, fff2, fdda, fce9, fd47, fd0e, fd1b, fd48, fc01; every other fails, Unknown HCI
+    # Command (k113)
+    edit(root, 'bsd/dev/board/bt_hci.h',
+         '\t{\n\t\tuint8_t sub = n >= 5 ? c[4] : 0;\n',
+         '\tif (op != 0xfce2 && op != 0xfdfd && op != 0xfff2 && op != 0xfdda && op != 0xfce9 && op != 0xfd47 && op != 0xfd0e &&\n'
+         '\t    op != 0xfd1b && op != 0xfd48 && op != 0xfc01) {\t/* lapis: any other vendor command fails (k113) */\n'
+         '\t\tunsigned length = bt_command_complete(event, room, op, 0, -1);\n'
+         '\n'
+         '\t\tif (length != 0) {\n'
+         '\t\t\tevent[6] = 0x01;\n'
+         '\t\t}\n'
+         '\t\treturn length;\n'
+         '\t}\n')
     # k104 panicked at boot with BlueTool swapped and nothing of it in the log: the swap is flushed to the log as it
     # happens (k105), so the log says whether bluetool was reached
     edit(root, 'bsd/kern/kern_exec.c',
