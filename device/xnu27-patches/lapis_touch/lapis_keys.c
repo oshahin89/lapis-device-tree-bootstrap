@@ -19,6 +19,9 @@
 #include <machine/machine_routines.h>
 #include <pexpert/pexpert.h>
 #include <sys/board/input.h>
+#include <sys/conf.h>
+#include <sys/uio.h>
+#include <miscfs/devfs/devfs.h>
 
 extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
 extern kern_return_t thread_terminate(thread_t);
@@ -153,6 +156,152 @@ keys_sample(bool now[K_COUNT])
 	return true;
 }
 
+
+/*
+ * The flashlight (k130; boot-arg lapistorch=1): an OCP8135B, two GPIOs (Android's live pinctrl maps, device ocp8135b):
+ * ENM = GPIO 21 (torch), ENF = GPIO 155 (flash). Android's torch (dmesg, 2026-12-07): ENF low, ENM to its PWM function
+ * (func1, PWM2) at 131/199 after a moment "high by full pwm"; off: both low. Here ENM is a plain output, high for any
+ * level above 0 (the chip's own torch current, no PWM: ~100/66 of Android's), ENF always low -- never the flash.
+ * Darwin's flashlight: libhakios-capture.dylib in cameracaptured writes the level (0..1000) to /dev/hakios-torch;
+ * Control Center has the button when the device tree's /product/camera says "flash" (tools/lapis27_adt_flash.py).
+ * The light goes off by itself after lapistorch_max_s seconds (default 600); asked anew (0, then more) it comes back.
+ */
+#define TORCH_ENM           21u
+#define TORCH_ENF           155u
+static bool torch_on_req;
+static uint32_t torch_level, torch_max_s = 600;
+static uint64_t torch_since;
+static bool torch_ready, torch_timed_out;
+
+static void
+torch_pin(unsigned pin, bool high)
+{
+	uint32_t bank = (pin / 32) * 0x10, bit = 1u << (pin % 32);
+	keys_wr(keys.gpio, 0x100 + bank + (high ? 4 : 8), bit);         /* DOUT_SET / DOUT_CLR */
+}
+
+static void
+torch_setup(void)
+{
+	static const unsigned pins[] = { TORCH_ENF, TORCH_ENM };
+	for (unsigned i = 0; i < 2; i++) {
+		unsigned pin = pins[i];
+		uint32_t bank = (pin / 32) * 0x10, bit = 1u << (pin % 32);
+		torch_pin(pin, false);
+		keys_wr(keys.gpio, 0x300 + (pin / 8) * 0x10 + 8, 0xfu << ((pin % 8) * 4));     /* MODE_CLR: function 0 */
+		keys_wr(keys.gpio, 0x000 + bank + 4, bit);                                    /* DIR_SET: output */
+	}
+	torch_ready = true;
+	printf("LAPIS TORCH: ENM gpio%u ENF gpio%u outputs, low (mode %x/%x dir %x/%x)\n", TORCH_ENM, TORCH_ENF,
+	    (keys_rd(keys.gpio, 0x300 + (TORCH_ENM / 8) * 0x10) >> ((TORCH_ENM % 8) * 4)) & 0xf,
+	    (keys_rd(keys.gpio, 0x300 + (TORCH_ENF / 8) * 0x10) >> ((TORCH_ENF % 8) * 4)) & 0xf,
+	    (keys_rd(keys.gpio, (TORCH_ENM / 32) * 0x10) >> (TORCH_ENM % 32)) & 1,
+	    (keys_rd(keys.gpio, (TORCH_ENF / 32) * 0x10) >> (TORCH_ENF % 32)) & 1);
+}
+
+static LCK_GRP_DECLARE(torch_group, "lapis-torch");
+static LCK_MTX_DECLARE(torch_lock, &torch_group);
+
+static unsigned torch_said;
+
+static void
+torch_apply(void)
+{
+	bool on = torch_ready && torch_level > 0 && !torch_timed_out;
+	if (on == torch_on_req) {
+		return;
+	}
+	torch_pin(TORCH_ENF, false);
+	torch_pin(TORCH_ENM, on);
+	torch_on_req = on;
+	torch_since = mach_absolute_time();
+	if (torch_said++ < 40) {
+		printf("LAPIS TORCH: %s (level %u; ENM dout %u din %u)\n", on ? "on" : "off", torch_level,
+		    (keys_rd(keys.gpio, 0x100 + (TORCH_ENM / 32) * 0x10) >> (TORCH_ENM % 32)) & 1,
+		    (keys_rd(keys.gpio, 0x200 + (TORCH_ENM / 32) * 0x10) >> (TORCH_ENM % 32)) & 1);
+	}
+}
+
+/* the keys' thread, every 20 ms: the time limit */
+static void
+torch_tick(void)
+{
+	uint64_t ns;
+	if (!torch_on_req) {
+		return;
+	}
+	absolutetime_to_nanoseconds(mach_absolute_time() - torch_since, &ns);
+	if (ns / NSEC_PER_SEC >= torch_max_s) {
+		lck_mtx_lock(&torch_lock);
+		torch_timed_out = true;
+		torch_apply();
+		lck_mtx_unlock(&torch_lock);
+		printf("LAPIS TORCH: on for %u s: off until asked anew\n", torch_max_s);
+	}
+}
+
+static int
+torch_write(__unused dev_t dev, struct uio *uio, __unused int ioflag)
+{
+	uint32_t level = 0;
+	int error;
+	if (uio_resid(uio) < (user_ssize_t)sizeof(level)) {
+		return EINVAL;
+	}
+	error = uiomove((caddr_t)&level, sizeof(level), uio);
+	if (error != 0) {
+		return error;
+	}
+	lck_mtx_lock(&torch_lock);
+	torch_level = level > 1000 ? 1000 : level;
+	if (torch_level == 0) {
+		torch_timed_out = false;
+	}
+	torch_apply();
+	lck_mtx_unlock(&torch_lock);
+	return 0;
+}
+
+static int
+torch_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
+{
+	uint32_t lit = torch_on_req ? torch_level : 0;
+	if (uio_resid(uio) < (user_ssize_t)sizeof(lit)) {
+		return EINVAL;
+	}
+	return uiomove((caddr_t)&lit, sizeof(lit), uio);
+}
+
+static int
+torch_open(__unused dev_t dev, __unused int flags, __unused int type, __unused struct proc *p)
+{
+	return torch_ready ? 0 : ENXIO;
+}
+
+static int
+torch_close(__unused dev_t dev, __unused int flags, __unused int type, __unused struct proc *p)
+{
+	return 0;
+}
+
+static const struct cdevsw torch_cdevsw = {
+	.d_open = torch_open, .d_close = torch_close, .d_read = torch_read, .d_write = torch_write,
+	.d_ioctl = eno_ioctl, .d_stop = eno_stop, .d_reset = eno_reset, .d_select = eno_select,
+	.d_mmap = eno_mmap, .d_strategy = eno_strat, .d_type = 0
+};
+
+static void
+torch_start(void)
+{
+	int major = cdevsw_add(-1, &torch_cdevsw);
+	(void)PE_parse_boot_argn("lapistorch_max_s", &torch_max_s, sizeof(torch_max_s));
+	if (major < 0 || devfs_make_node(makedev(major, 0), DEVFS_CHAR, UID_ROOT, GID_WHEEL, 0666, "hakios-torch") == NULL) {
+		printf("LAPIS TORCH: /dev/hakios-torch cannot be made\n");
+		return;
+	}
+	torch_setup();
+}
+
 static void
 keys_thread(void *arg, wait_result_t wr)
 {
@@ -176,6 +325,13 @@ keys_thread(void *arg, wait_result_t wr)
 	keys.use_kp = (keys_rd(keys.kpd, KEYS_KP_MEM1) & KEYS_VOLDN_KP) != 0;
 	printf("LAPIS KEYS: pmic id=%02x top=%02x use pmic=%d gpio54=%d kp=%d\n",
 	    id, top, keys.use_pmic, keys.use_gpio, keys.use_kp);
+	{
+		int want_torch = 0;
+		(void)PE_parse_boot_argn("lapistorch", &want_torch, sizeof(want_torch));
+		if (want_torch) {
+			torch_start();
+		}
+	}
 
 	for (;;) {
 		bool now[K_COUNT];
@@ -192,6 +348,7 @@ keys_thread(void *arg, wait_result_t wr)
 				keys.pending[k] = now[k];
 			}
 		}
+		torch_tick();
 		keys_wait_ms(KEYS_PERIOD_MS);
 	}
 out:
