@@ -515,3 +515,21 @@ Full list in `artifacts/.xnu27-k125/pmic_diff.txt`. The ul-tone phase carried si
     clock power-downs being cleared. 0x00b6 bits 6/7 never set.
   - SID 9 (the clock chip?) 0x079e bit 0.
 - k127 adds two phases, "top" and "xo", reading each register back.
+
+### k127 on the phone (2026-12-07): THE MICROPHONE IS HEARD ON iOS 27
+
+- **"xo" woke the codec.** It writes SID 9 0x079e = 0xbc (iOS had 0xbd: bit 0 set). Right after it:
+  - the codec's monitors move (0x23d4..d6);
+  - the AFE's receive status counts (0x0be4 0xc0002563, 0x0be8 0x6000287d).
+  VUL9 was still zero in that phase.
+- **"afe-all" then carried the microphone.** It writes the rest of Android's recording AFE (24 registers). Result:
+  2034/2047 changing words, every word nonzero, peak24 5031/5524. That is the room's level, with nobody speaking.
+- Which of afe-all's writes is needed is not known yet. Candidates:
+  - 0x2680 = 0x10000 and 0x26a0 = 0x20000 (they look like interconnect routes);
+  - 0x1188, 0x12a0/0x12a8, 0x0108, 0x01f0/0x01f4, 0x0038, 0x0368.
+- "top" was not needed: 0x0399/0x039a/0x039c did not even hold.
+- The recipe so far:
+  1. pins, vote, and the iOS 16 probe's AFE plus Android's reference AFE;
+  2. the MTKAIF receiver, the codec steps and Android's codec blocks;
+  3. **SID 9 0x079e bit 0 cleared**;
+  4. the remaining Android AFE.
