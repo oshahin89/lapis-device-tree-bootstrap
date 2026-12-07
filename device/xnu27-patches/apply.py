@@ -894,6 +894,17 @@ def lapis_bt(root):
     edit(root, 'bsd/dev/board/drivers.c', '\t\thakios_lapis_wifi_init();\n',
          '\t\textern void hakios_lapis_bt_init(void);\t/* lapis: Bluetooth, apply.py 21, boot-arg lapisbt=1 */\n'
          '\t\thakios_lapis_bt_init();\n', before=False)
+    # the service's line printed the Bluetooth address: not into the logs (k103)
+    path = os.path.join(root, 'iokit/Kernel/BoardBluetooth.cpp')
+    with open(path) as f:
+        bb = f.read()
+    if 'lapis: no address in the log' not in bb:
+        a = bb.index('\tIOLog("bt: service \\"bluetooth\\" registered (address')
+        b = bb.index('\n', bb.index(');', a))
+        bb = bb[:a] + '\tIOLog("bt: service \\"bluetooth\\" registered (transport H4BC)\\n");\t/* lapis: no address in the log */' + bb[b:]
+        with open(path, 'w') as f:
+            f.write(bb)
+        print('apply.py: iokit/Kernel/BoardBluetooth.cpp: the address kept out of the log')
 
 
 # 22: the data volume between boots. hakios's var_store (init/var_store.c, in /hakios/bin) packs /private/var into

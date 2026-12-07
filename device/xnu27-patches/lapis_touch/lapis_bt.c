@@ -13,6 +13,12 @@
  * It runs once the Wi-Fi has brought conn_infra up (lapis_wifi_is_up), and keeps conn_infra awake for Bluetooth
  * (CONN_INFRA_WAKEUP_BT) from then on. Each step is said BEFORE it is done and the log is flushed: a hang leaves the
  * step it hung in as the last line. Boot-arg lapisbt=1.
+ *
+ * B4 (k103, lapisbt=2): the controller handed to hakios's Darwin side (bsd/dev/board/bt_host.c, include/board/bt.h):
+ * BEIF is a byte stream, so packets are put back together from their H4 headers (k97: HCI_Reset's Command Complete
+ * came in two reads); the firmware's own WMT events (0xe4) are kept from bluetoothd; the controller is given the
+ * address the device tree says (/chosen mac-address-bluetooth0, which the service "bluetooth" says too) by MediaTek's
+ * 0xfc1a, never printed.
  */
 #include <kern/clock.h>
 #include <kern/thread.h>
@@ -21,6 +27,8 @@
 #include <pexpert/pexpert.h>
 #include <libkern/libkern.h>
 #include <sys/errno.h>
+#include <pexpert/device_tree.h>
+#include <sys/board/bt.h>
 
 extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
 extern kern_return_t thread_terminate(thread_t);
@@ -171,6 +179,8 @@ lb_power_on(void)
 	delay(200);
 	lb_dump("before");
 	lb_sysram("before");
+	/* which radios are on, as conninfra.ko's subsys_status_update says (bit 0 BT, bit 3 Wi-Fi): k102's cold boot had 0 */
+	wr(SYSRAM_RADIO, rd(SYSRAM_RADIO) | (1u << 0) | (1u << 3));
 	if (rd(SYSRAM_CLOCK_TYPE) == 0) {
 		/*
 		 * k101: after an iOS -> iOS restart (conn_infra powered on from cold by lapis_wifi.c, its SYSRAM zeroed) the BGF
@@ -373,6 +383,93 @@ lb_receive(uint8_t *p, uint32_t room, unsigned wait_ms)
 	return 0;
 }
 
+/* ---- whole H4 packets out of the byte stream ---- */
+static uint8_t lb_fifo[4096];
+static uint32_t lb_fifo_n;
+static unsigned lb_resyncs, lb_wmt_dropped;
+
+/* a whole packet at the FIFO's head: its length; 0: not yet; -1: the first byte is no H4 type */
+static int
+lb_frame_length(void)
+{
+	uint32_t need;
+
+	if (lb_fifo_n == 0) {
+		return 0;
+	}
+	switch (lb_fifo[0]) {
+	case 0x04:              /* event: code, length */
+		if (lb_fifo_n < 3) {
+			return 0;
+		}
+		need = 3u + lb_fifo[2];
+		break;
+	case 0x02:              /* ACL: handle (2), length (2) */
+		if (lb_fifo_n < 5) {
+			return 0;
+		}
+		need = 5u + (lb_fifo[3] | (uint32_t)lb_fifo[4] << 8);
+		break;
+	case 0x03:              /* SCO: handle (2), length (1) */
+		if (lb_fifo_n < 4) {
+			return 0;
+		}
+		need = 4u + lb_fifo[3];
+		break;
+	case 0x05:              /* ISO: handle (2), length (2, 14 bits) */
+		if (lb_fifo_n < 5) {
+			return 0;
+		}
+		need = 5u + ((lb_fifo[3] | (uint32_t)lb_fifo[4] << 8) & 0x3fffu);
+		break;
+	default:
+		return -1;
+	}
+	if (need > sizeof(lb_fifo)) {
+		return -1;
+	}
+	return lb_fifo_n >= need ? (int)need : 0;
+}
+
+/* one whole packet, WAIT_MS at most: its length, 0 when none came */
+static int
+lb_frame_receive(uint8_t *h4, unsigned room, unsigned wait_ms, bool keep_wmt)
+{
+	for (unsigned t = 0;; t++) {
+		int n;
+
+		if (lb_fifo_n < sizeof(lb_fifo)) {
+			lb_fifo_n += lb_receive(lb_fifo + lb_fifo_n, (uint32_t)sizeof(lb_fifo) - lb_fifo_n, 0);
+		}
+		while ((n = lb_frame_length()) != 0) {
+			if (n < 0) {        /* not a packet's start: one byte dropped, the stream found again */
+				lb_resyncs++;
+				memmove(lb_fifo, lb_fifo + 1, --lb_fifo_n);
+				continue;
+			}
+			bool wmt = lb_fifo[0] == 0x04 && lb_fifo[1] == 0xe4;
+			bool fits = (unsigned)n <= room;
+			if (fits && (keep_wmt || !wmt)) {
+				memcpy(h4, lb_fifo, (size_t)n);
+			}
+			memmove(lb_fifo, lb_fifo + n, lb_fifo_n - (uint32_t)n);
+			lb_fifo_n -= (uint32_t)n;
+			if (!fits) {
+				continue;
+			}
+			if (!keep_wmt && wmt) {
+				lb_wmt_dropped++;
+				continue;
+			}
+			return n;
+		}
+		if (t >= wait_ms) {
+			return 0;
+		}
+		lb_sleep_ms(1);
+	}
+}
+
 static void
 lb_exchange(const char *what, const uint8_t *cmd, uint32_t len)
 {
@@ -387,7 +484,7 @@ lb_exchange(const char *what, const uint8_t *cmd, uint32_t len)
 		LB_SAY("LAPIS BT: %s: no room (%d)\n", what, error);
 		return;
 	}
-	n = lb_receive(in, sizeof(in), 1000);
+	n = (uint32_t)lb_frame_receive(in, sizeof(in), 1000, true);
 	for (uint32_t i = 0; i < n && i < 64; i++) {
 		snprintf(line + 3 * i, 4, "%02x ", in[i]);
 	}
@@ -396,6 +493,69 @@ lb_exchange(const char *what, const uint8_t *cmd, uint32_t len)
 	}
 	LB_SAY("LAPIS BT: %s: %u bytes back%s %s (fw rx_pop %u, tx_push %u; sw irq %08x)\n", what, n, n ? ":" : "", line,
 	    fw_ctrl()->rx_pop, fw_ctrl()->tx_push, rd(BGF_SW_IRQ_STATUS));
+}
+
+static int lb_mode;
+
+/* bt_host's controller: one whole H4 packet each way */
+static int
+lb_ctrl_send(const uint8_t *h4, unsigned length)
+{
+	for (unsigned t = 0; t < 200; t++) {
+		int e = lb_send(h4, length);
+		if (e != ENOSPC) {
+			return e;
+		}
+		lb_sleep_ms(1);         /* the firmware has not taken what is in the ring yet */
+	}
+	return ENOSPC;
+}
+
+static int
+lb_ctrl_receive(uint8_t *h4, unsigned room, unsigned wait_ms)
+{
+	return lb_frame_receive(h4, room, wait_ms, false);
+}
+
+static const struct board_bt_controller lb_controller = {
+	.name = "the MT6878 BGFSYS controller on BEIF", .send = lb_ctrl_send, .receive = lb_ctrl_receive,
+};
+
+/* B4: the address the device tree gives (never printed), then the controller to Darwin */
+static void
+lb_hand_over(void)
+{
+	DTEntry chosen;
+	void const *value = NULL;
+	unsigned int size = 0;
+
+	if (SecureDTLookupEntry(NULL, "/chosen", &chosen) == kSuccess &&
+	    SecureDTGetProperty(chosen, "mac-address-bluetooth0", &value, &size) == kSuccess && size >= 6) {
+		const uint8_t *a = value;
+		/* MediaTek's Write BD_ADDR (0xfc1a): the address little-endian, as HCI carries it */
+		uint8_t cmd[10] = { 0x01, 0x1a, 0xfc, 0x06, a[5], a[4], a[3], a[2], a[1], a[0] };
+		uint8_t in[64];
+		int n;
+
+		(void)lb_send(cmd, sizeof(cmd));
+		n = lb_frame_receive(in, sizeof(in), 1000, true);
+		LB_SAY("LAPIS BT: B4: the device tree's address given to the controller (0xfc1a): %s, status %02x\n",
+		    n >= 7 && in[1] == 0x0e ? "answered" : n > 0 ? "an other answer" : "no answer", n >= 7 ? in[6] : 0xffu);
+	} else {
+		LB_SAY("LAPIS BT: B4: no /chosen mac-address-bluetooth0: the controller keeps its own address\n");
+	}
+	int e = board_bt_start(&lb_controller);
+	LB_SAY("LAPIS BT: B4: board_bt_start: %d%s\n", e, e == 0 ? " (the controller is Darwin's: bluetoothd may open it)" : "");
+	if (e == 0) {
+		/* the thread stays for a line now and then: how the stream went */
+		for (unsigned minutes = 1;; minutes++) {
+			lb_sleep_ms(60000);
+			if (minutes <= 5 || minutes % 10 == 0) {
+				printf("LAPIS BT: %u min: %u bytes waiting, %u bytes dropped to find a packet start, %u WMT events kept "
+				    "from bluetoothd\n", minutes, lb_fifo_n, lb_resyncs, lb_wmt_dropped);
+			}
+		}
+	}
 }
 
 static void
@@ -439,6 +599,9 @@ lb_thread(void *arg, wait_result_t wr_)
 	lb_exchange("Read_Local_Version", read_version, sizeof(read_version));
 	lb_exchange("Read_Buffer_Size", read_buffer_size, sizeof(read_buffer_size));
 	LB_SAY("LAPIS BT: B3 done (see the answers above)\n");
+	if (lb_mode >= 2) {
+		lb_hand_over();
+	}
 out:
 	(void)thread_terminate(current_thread());
 	thread_block(THREAD_CONTINUE_NULL);
@@ -459,6 +622,7 @@ hakios_lapis_bt_init(void)
 	if (!enabled) {
 		return;
 	}
+	lb_mode = enabled;
 	if (kernel_thread_start(lb_thread, NULL, &thread) == KERN_SUCCESS) {
 		thread_deallocate(thread);
 	} else {

@@ -240,6 +240,13 @@ skipped(const char *rel)
 	return strncmp(rel, "Keychains/", 10) == 0 && (strcasestr(name, "analytic") != NULL);
 }
 
+/* what each look saw, path by path, to say which file a save is for (k102: saves every 8 s with nothing changed) */
+#define SEEN_MOST 2048
+struct seen { uint64_t path, h; };
+static struct seen seen_now[SEEN_MOST], seen_saved[SEEN_MOST];
+static unsigned seen_now_n, seen_saved_n;
+static char seen_names[SEEN_MOST][96];
+
 /* everything under ROOT/rel, the directory itself first; with sig, a signature of names, sizes, times, inodes only */
 static void
 walk(const char *rel, int depth, uint64_t *sig)
@@ -262,6 +269,16 @@ walk(const char *rel, int depth, uint64_t *sig)
 		h ^= (uint64_t)st.st_mtimespec.tv_sec * 31 + (uint64_t)st.st_mtimespec.tv_nsec;
 		h ^= (uint64_t)st.st_ino << 17;
 		*sig += h * 0xff51afd7ed558ccdULL;
+		if (seen_now_n < SEEN_MOST) {
+			uint64_t ph = 1469598103934665603ULL;
+			for (const char *c = rel; *c; c++) {
+				ph = (ph ^ (uint8_t)*c) * 1099511628211ULL;
+			}
+			seen_now[seen_now_n].path = ph;
+			seen_now[seen_now_n].h = h;
+			strlcpy(seen_names[seen_now_n], rel, sizeof(seen_names[0]));
+			seen_now_n++;
+		}
 	} else {
 		pack_path(rel, &st);
 	}
@@ -282,6 +299,7 @@ static uint64_t
 signature(void)
 {
 	uint64_t sig = 0;
+	seen_now_n = 0;
 	for (int i = 0; DIRS[i] != NULL; i++) {
 		if (dir_wanted(i)) {
 			walk(DIRS[i], 0, &sig);
@@ -588,6 +606,8 @@ static void
 watch(void)
 {
 	uint64_t saved = signature(), seen = saved;
+	memcpy(seen_saved, seen_now, seen_now_n * sizeof(seen_now[0]));
+	seen_saved_n = seen_now_n;
 	time_t last = 0;
 
 	printf("prefsync: watching the settings: saved a few seconds after they change\n");
@@ -596,6 +616,19 @@ watch(void)
 		uint64_t now = signature();
 		/* changed, and the same for one look (a writer done), and not too soon after the last save */
 		if (now != saved && now == seen && time(NULL) - last >= MIN_GAP_S) {
+			unsigned said = 0;
+			for (unsigned i = 0; i < seen_now_n && said < 3; i++) {
+				int same = 0;
+				for (unsigned j = 0; j < seen_saved_n && !same; j++) {
+					same = seen_saved[j].path == seen_now[i].path && seen_saved[j].h == seen_now[i].h;
+				}
+				if (!same) {
+					printf("prefsync: changed: %s\n", seen_names[i]);
+					said++;
+				}
+			}
+			memcpy(seen_saved, seen_now, seen_now_n * sizeof(seen_now[0]));
+			seen_saved_n = seen_now_n;
 			if (save()) {
 				saved = now;
 			}
