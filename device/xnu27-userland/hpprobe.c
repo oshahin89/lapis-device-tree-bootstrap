@@ -113,6 +113,40 @@ corehaptics(void)
 		fprintf(stderr, "hpprobe: CHHapticEngine playPatternFromData at %llu: %d (%s)\n", (unsigned long long)t0, ok, describe(err));
 		spin(3);
 	}
+	{	/* k96: the same pattern from an engine with UIKit's options (Locality FullGamut, UsageCategory UIFeedback) */
+		Class str = objc_getClass("NSString"), dict = objc_getClass("NSDictionary");
+		id (*mkstr)(id, SEL, const char *) = (id (*)(id, SEL, const char *))objc_msgSend;
+		id keys[2], values[2], options, fg;
+
+		keys[0] = mkstr((id)str, sel_registerName("stringWithUTF8String:"), "Locality");
+		values[0] = mkstr((id)str, sel_registerName("stringWithUTF8String:"), "FullGamut");
+		keys[1] = mkstr((id)str, sel_registerName("stringWithUTF8String:"), "UsageCategory");
+		values[1] = mkstr((id)str, sel_registerName("stringWithUTF8String:"), "UIFeedback");
+		for (int variant = 0; variant < 2 && data != NULL; variant++) {
+			options = ((id (*)(id, SEL, id *, id *, unsigned long))objc_msgSend)((id)dict,
+			    sel_registerName("dictionaryWithObjects:forKeys:count:"), values, keys, variant == 0 ? 1 : 2);
+			err = NULL;
+			fg = ((id (*)(id, SEL, id, id *))objc_msgSend)(((msg0)objc_msgSend)((id)engine_c, sel_registerName("alloc")),
+			    sel_registerName("initWithOptions:error:"), options, &err);
+			fprintf(stderr, "hpprobe: k96: CHHapticEngine with %s: %s (%s)\n", variant == 0 ? "Locality FullGamut" :
+			    "Locality FullGamut + UsageCategory UIFeedback", fg ? "made" : "nil", describe(err));
+			if (fg == NULL) {
+				continue;
+			}
+			err = NULL;
+			((signed char (*)(id, SEL, id *))objc_msgSend)(fg, sel_registerName("startAndReturnError:"), &err);
+			for (int i = 0; i < 2; i++) {
+				uint64_t t0 = mach_absolute_time();
+				signed char ok;
+
+				err = NULL;
+				ok = ((signed char (*)(id, SEL, id, id *))objc_msgSend)(fg, sel_registerName("playPatternFromData:error:"), data, &err);
+				fprintf(stderr, "hpprobe: k96: variant %d playPatternFromData at %llu: %d (%s)\n", variant,
+				    (unsigned long long)t0, ok, describe(err));
+				spin(3);
+			}
+		}
+	}
 }
 
 /* k91: UIKit's feedback generators, as SpringBoard's long press would */

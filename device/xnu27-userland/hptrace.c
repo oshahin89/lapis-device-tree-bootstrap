@@ -10,6 +10,8 @@
  * k93: k92 showed SpringBoard's -[_UIFeedbackCoreHapticsEngine _internal_createCoreHapticsEngine] answering nil (the
  * long press's feedback then has no engine). Also traced: CHHapticEngine's initializers with their options and the
  * NSError they give back, and CoreHaptics' supportsHapticServer / supports1stPartyHaptics.
+ * k96: k95 showed UIKit's whole path succeeding (pattern, privileged player), yet nothing reaching the motor; its
+ * engines alone ask for Locality FullGamut. The engines' options lose their Locality here (the fix tried).
  */
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
@@ -106,6 +108,7 @@ static struct hp_hook hooks[] = {
 #define HOOKS (sizeof(hooks) / sizeof(hooks[0]))
 #define SAY_EACH 40
 static char process[64] = "?";
+static bool remove_locality = true;     /* k96: the fix tried: UIKit's engines without Locality FullGamut */
 static char types[HOOKS][48];
 
 static void
@@ -162,6 +165,26 @@ traced(unsigned n, id self, SEL sel, uint64_t a, uint64_t b, uint64_t c, uint64_
 			orig(e);
 		};
 		args[h->blk - 1] = (uint64_t)(void *)Block_copy(wrap);
+	}
+	if (strcmp(h->cls, "CHHapticEngine") == 0 && (strcmp(h->sel, "initWithAudioSession:sessionIsShared:options:error:") == 0 ||
+	    strcmp(h->sel, "initWithOptions:error:") == 0)) {
+		/* k96: UIKit's engines ask for Locality FullGamut, and nothing they play reaches the motor; hpprobe's engine
+		 * (no Locality) does. Ask for the default locality instead. */
+		int at = h->sel[4] == 'O' ? 0 : 2;
+		id options = (id)(void *)args[at];
+
+		if (options != NULL && remove_locality) {
+			id key = ((id (*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSString"),
+			    sel_registerName("stringWithUTF8String:"), "Locality");
+
+			if (((id (*)(id, SEL, id))objc_msgSend)(options, sel_registerName("objectForKey:"), key) != NULL) {
+				id copy = ((id (*)(id, SEL))objc_msgSend)(options, sel_registerName("mutableCopy"));
+
+				((void (*)(id, SEL, id))objc_msgSend)(copy, sel_registerName("removeObjectForKey:"), key);
+				args[at] = (uint64_t)(void *)copy;
+				say("hptrace: k96: Locality taken out of a CHHapticEngine's options\n");
+			}
+		}
 	}
 	r = h->original(self, sel, args[0], args[1], args[2], args[3]);
 	if (said < SAY_EACH) {
