@@ -2376,7 +2376,7 @@ au_mic_probe(void)
 	    gpio_mode[2] = { 0x01010000, 0x00001100 };
 	bool old_live = false, new_live = false, full_live = false, tone_live = false, dma = false;
 	uint32_t ul_con2 = 0;
-	bool afe_written = false, afe_full_written = false, all_live = false, codec2_live = false, ldo_live = false;
+	bool afe_written = false, afe_full_written = false, all_live = false, codec2_live = false, ldo_live = false, top_live = false, xo_live = false;
 	unsigned mmio = 0;
 	int id;
 
@@ -2521,6 +2521,28 @@ au_mic_probe(void)
 		ldo_live = au_mic_measure(ring, "ldo");
 		au_mic_pmic_diff(5, 0x2300, au_mic_sid5_android + 0x2300, 0x500, 80);
 	}
+	/* k126: the codec's 0x2300..0x27ff is now Android's but for status bytes, and still nothing. Left: the MT6369's top
+	 * (0x0023/24, 0x00ca, 0x038b, 0x0395..0x039c: 0x0399 0xdf -> 0x05 looks like clock power-downs cleared) and the
+	 * clock chip's (SID 9) 0x079e bit 0. k127: "top" then "xo", each said back and measured */
+	{
+		static const uint16_t top[] = { 0x0023, 0x0024, 0x00ca, 0x038b, 0x0395, 0x0398, 0x0399, 0x039a, 0x039c };
+		for (unsigned i = 0; i < sizeof(top) / sizeof(top[0]); i++) {
+			int before = au_pmic_rd(5, top[i]);
+			if (!au_mic_set(5, top[i], 0xff, au_mic_sid5_android[top[i]])) {
+				goto stop;
+			}
+			au_sleep_ms(2);
+			printf("LAPIS MIC: top %#x %#x -> %#x (android %#x), 00b6 %#x\n", top[i], before, au_pmic_rd(5, top[i]),
+			    au_mic_sid5_android[top[i]], au_pmic_rd(5, 0x00b6));
+		}
+		au_sleep_ms(100);
+		top_live = au_mic_measure(ring, "top");
+		if (!au_mic_set(9, 0x079e, 0xff, au_mic_sid9_android[0x079e])) {
+			goto stop;
+		}
+		au_sleep_ms(100);
+		xo_live = au_mic_measure(ring, "xo");
+	}
 
 	/* k123: VUL9 runs (all of Android's ref AFE held), every word zero, the codec's monitors too. k124: the whole AFE
 	 * 0x0000..0x3ffc against Android's recording, said, then written as Android's (UL0 left on) */
@@ -2595,8 +2617,9 @@ stop:
 	for (uint32_t i = 0; i < AU_MIC_RING_SIZE / 4; i++) {
 		ring[i] = 0;
 	}
-	printf("LAPIS MIC: done: live: old %d, added %d, full %d, codec2 %d, ldo %d, afe-all %d, ul-tone %d; put back, "
-	    "%u faults\n", old_live, new_live, full_live, codec2_live, ldo_live, all_live, tone_live, au_mic_faults);
+	printf("LAPIS MIC: done: live: old %d, added %d, full %d, codec2 %d, ldo %d, top %d, xo %d, afe-all %d, ul-tone %d; "
+	    "put back, %u faults\n", old_live, new_live, full_live, codec2_live, ldo_live, top_live, xo_live, all_live,
+	    tone_live, au_mic_faults);
 	lapis_log_flush_now();
 }
 

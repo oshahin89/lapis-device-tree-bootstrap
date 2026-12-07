@@ -503,3 +503,15 @@ Full list in `artifacts/.xnu27-k125/pmic_diff.txt`. The ul-tone phase carried si
 - k126 does two more things:
   - "codec2": writes the 0x2580..0x25ff and 0x2680..0x26ff blocks as Android's;
   - "ldo": writes the MT6369's eleven operating-mode bytes as Android's (the voltage-like bytes are left alone).
+
+### k126 on the phone (2026-12-07)
+
+- After "codec2" and "ldo", the codec's 0x2300..0x27ff matches Android's recording in all but 14 bytes. Those 14 are
+  status or monitors (0x23b2/b6, 0x23d4..d6, 0x2437/0x243f) or bytes that do not hold (0x2432, 0x243a, 0x2442,
+  0x2529/a, 0x241a, 0x2426).
+- Still all zeros in every phase; ul-tone carried signal again.
+- So the codec's audio registers are not the fault. What is left lies outside them:
+  - the MT6369's top: 0x0023/24, 0x00ca, 0x038b, and 0x0395..0x039c. 0x0399 goes 0xdf -> 0x05, which looks like
+    clock power-downs being cleared. 0x00b6 bits 6/7 never set.
+  - SID 9 (the clock chip?) 0x079e bit 0.
+- k127 adds two phases, "top" and "xo", reading each register back.
