@@ -26,6 +26,17 @@ Android: `bt_drv_6878.ko` = MiCode MTK_kernel_modules `connectivity/bt/mt66xx/bt
   BGFSYS_ON_TOP power (0x42540080), ISO/ack polls, `CONN_INFRA_CFG_BT_PWRCTLCR0` BT_FUNC_EN, then MCU idle poll.
 - Then `_send_wmt_power_cmd` (WMT func on) and the calibration/antenna/connfem WMT commands of `btmtk_set_power_on()`.
 
+## B1 result (Android, 2026-12-07; device/captures/lapis_bt_android_toggle_2026-12-07.txt, not committed)
+
+- BT on: `bt_hw_and_mcu_on support bin to img` -> FW version `t-neptune-sp-soc7_0-2411-tc8sp-RAYAS_SOC7_0_E1_ASIC_MT6631-...`,
+  bgfsys version 0x02090000, MCU pc moves (0xf000006a -> 0x00902b72), sw_dbg_ctl 0x1d1e; patch file `soc7_0_ram_bt_1_1_hdr.bin`.
+- **BEIF ring at phys 0x869a0000, 32 KB (16304-byte buffers), key 0x55665566, host_ctrl_offset 32**: inside the CONNSYS EMI
+  reservation 0x85e00000 + 0xd00000 that LK fills from the `connsys_bt_a` / `connsys_wifi_a` partitions -- the same LK images
+  lapis_wifi.c already uses under XNU. So the BT firmware is most likely already in EMI when iOS boots; B2 only powers BGFSYS on.
+- Android's sequence after BEIF: BT_FW.cfg, connfem (BT vid/pid 0: ignored), WMT antenna cmd (chip 6878, A-die 6631), TSSI cfg,
+  WMT power on, UTC sync, blank status; then HCI (first vendor command `01 2D FC 01 01` -> `0E 08 01 2D FC 00 ...`).
+- BT off: WMT power off, `bgfsys_power_off`, `ConnInfra power off`.
+
 ## Steps
 
 - **B1 (Android, read-only):** capture a stock BT-on: `dmesg` `[BT_Drv]` lines while toggling BT in Android, the BEIF EMI address and
