@@ -632,7 +632,7 @@ au_pmic_wr(uint32_t sid, uint32_t addr, uint8_t value)
 }
 
 /* what was changed, put back in reverse */
-static struct { uint8_t sid; uint16_t reg; uint8_t old; } au_mic_undo[256];
+static struct { uint8_t sid; uint16_t reg; uint8_t old; } au_mic_undo[512];
 static unsigned au_mic_undone, au_mic_faults;
 
 static bool
@@ -2376,7 +2376,7 @@ au_mic_probe(void)
 	    gpio_mode[2] = { 0x01010000, 0x00001100 };
 	bool old_live = false, new_live = false, full_live = false, tone_live = false, dma = false;
 	uint32_t ul_con2 = 0;
-	bool afe_written = false, afe_full_written = false, all_live = false;
+	bool afe_written = false, afe_full_written = false, all_live = false, codec2_live = false, ldo_live = false;
 	unsigned mmio = 0;
 	int id;
 
@@ -2493,6 +2493,35 @@ au_mic_probe(void)
 	au_mic_pmic_diff(4, 0x1800, au_mic_sid4_android, sizeof(au_mic_sid4_android), 120);
 	au_mic_pmic_diff(9, 0x0000, au_mic_sid9_android, sizeof(au_mic_sid9_android), 120);
 
+	/* k125: two codec blocks are all reset values on iOS and Android's are full: 0x2589..0x25a1 and 0x268a..0x26ce
+	 * (Android's codec driver sets them; iOS never has). k126 writes them as Android's ("codec2"), then the MT6369's
+	 * own operating-mode bits that differ ("ldo": 0x1ba3 0x1ba7 0x1c07 0x1c0b 0x1c43 0x1d1d 0x1d21 0x1d25 0x1d26
+	 * 0x1d8f 0x1da3; voltage-like bytes left alone) */
+	for (uint32_t r = 0x2580; r < 0x2700; r++) {
+		int v;
+		if ((r >= 0x2600 && r < 0x2680) || r == 0x25a2 || (v = au_pmic_rd(5, r)) < 0 || v == au_mic_sid5_android[r]) {
+			continue;
+		}
+		if (!au_mic_set(5, (uint16_t)r, 0xff, au_mic_sid5_android[r])) {
+			goto stop;
+		}
+		au_sleep_ms(1);
+	}
+	au_sleep_ms(100);
+	codec2_live = au_mic_measure(ring, "codec2");
+	{
+		static const uint16_t ldo[] = { 0x1ba3, 0x1ba7, 0x1c07, 0x1c0b, 0x1c43, 0x1d1d, 0x1d21, 0x1d25, 0x1d26, 0x1d8f, 0x1da3 };
+		for (unsigned i = 0; i < sizeof(ldo) / sizeof(ldo[0]); i++) {
+			if (!au_mic_set(5, ldo[i], 0xff, au_mic_sid5_android[ldo[i]])) {
+				goto stop;
+			}
+			au_sleep_ms(2);
+		}
+		au_sleep_ms(100);
+		ldo_live = au_mic_measure(ring, "ldo");
+		au_mic_pmic_diff(5, 0x2300, au_mic_sid5_android + 0x2300, 0x500, 80);
+	}
+
 	/* k123: VUL9 runs (all of Android's ref AFE held), every word zero, the codec's monitors too. k124: the whole AFE
 	 * 0x0000..0x3ffc against Android's recording, said, then written as Android's (UL0 left on) */
 	{
@@ -2566,8 +2595,8 @@ stop:
 	for (uint32_t i = 0; i < AU_MIC_RING_SIZE / 4; i++) {
 		ring[i] = 0;
 	}
-	printf("LAPIS MIC: done: live: old %d, added %d, full %d, afe-all %d, ul-tone %d; put back, %u faults\n",
-	    old_live, new_live, full_live, all_live, tone_live, au_mic_faults);
+	printf("LAPIS MIC: done: live: old %d, added %d, full %d, codec2 %d, ldo %d, afe-all %d, ul-tone %d; put back, "
+	    "%u faults\n", old_live, new_live, full_live, codec2_live, ldo_live, all_live, tone_live, au_mic_faults);
 	lapis_log_flush_now();
 }
 

@@ -485,3 +485,21 @@ Read through debugfs regmap on Android (`/sys/kernel/debug/regmap/0-05` = MT6369
   - SID 5 (the codec) 0x0000..0x2fff;
   - SID 4 (MT6363) 0x1800..0x1fff;
   - SID 9 0x0000..0x12ff.
+
+### k125 on the phone (2026-12-07): the PMICs against Android's recording
+
+Full list in `artifacts/.xnu27-k125/pmic_diff.txt`. The ul-tone phase carried signal again.
+
+- **SID 5 (MT6369): 97 differences.**
+  - Two codec blocks are all reset values on iOS but full on Android:
+    - 0x2589..0x25a1 (e.g. 0x258e 0xaa, 0x25a1 0x44);
+    - 0x268a..0x26ce (e.g. 0x268e/0x2690 0xff, 0x2692 0xf0, 0x26a3/0x26a4, 0x26ce 0x38).
+    These look like what Android's codec driver writes at its own start-up, which iOS never runs.
+  - Operating-mode bytes in the MT6369's regulator area: 0x1ba3/0x1ba7/0x1c07/0x1c0b/0x1c43, 0x1d1d..0x1d26 and
+    0x1d8f..0x1db5.
+  - 0x1090..0x10c9 are probably AUXADC results.
+- **SID 4: 54 differences, SID 9: 27.** These are regulator modes and voltages and the clock chip; none of them is
+  written yet.
+- k126 does two more things:
+  - "codec2": writes the 0x2580..0x25ff and 0x2680..0x26ff blocks as Android's;
+  - "ldo": writes the MT6369's eleven operating-mode bytes as Android's (the voltage-like bytes are left alone).
