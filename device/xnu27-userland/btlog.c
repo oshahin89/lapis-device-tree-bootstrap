@@ -2,7 +2,7 @@
  * libhakios-btlog: bluetoothd's own log lines (os_log) about its start-up, errors and restarts, to the console (k109, B5).
  * Inserted into bluetoothd by /hakios/etc/inject.conf; since k118 into lockdownd too, every line of its (About > Name
  * hangs Settings in k117: what lockdownd says when asked to set the name); since k119 into wifid, its lines about
- * joining (a saved network is not joined after a restart) with numbers only: no string argument is said there, so no
+ * joining (a saved network is not joined after a restart; all of them since k120) with numbers only: no string argument is said there, so no
  * network's name.
  *
  * k107/k108: bluetoothd sends 38 commands, all answered with status 0, then the vendor commands bt_host answers
@@ -44,19 +44,17 @@ btlog_start(void)
 static bool
 wanted_wifid(const char *f)
 {
-	static const char *const words[] = {
-		"oin", "nown", "ssword", "eychain", "ocked", "nlock", "riority", "andidate", "ssociat", "isabled",
+	/* k120: every line but these (k119's words found 7 lines, none before the user's own join): numbers only */
+	static const char *const noise[] = {
+		"Power Debug", "WiFiUsage", "TBDataSource", "TBCoreData", "Settlement", "LQM", "Lexicon", "telemetry",
 	};
 
-	if (strstr(f, "Power Debug") != NULL || strstr(f, "WiFiUsage") != NULL) {
-		return false;
-	}
-	for (unsigned i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
-		if (strstr(f, words[i]) != NULL) {
-			return true;
+	for (unsigned i = 0; i < sizeof(noise) / sizeof(noise[0]); i++) {
+		if (strstr(f, noise[i]) != NULL) {
+			return false;
 		}
 	}
-	return false;
+	return true;
 }
 
 static bool
