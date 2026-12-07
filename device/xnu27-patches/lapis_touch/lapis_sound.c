@@ -2316,7 +2316,7 @@ static const uint8_t au_mic_sid9_android[0x1300] = {
 };
 
 /* SID's registers FIRST.. against Android's recording, the differences said (MOST at most) */
-static void
+static void __unused
 au_mic_pmic_diff(uint32_t sid, uint32_t first, const uint8_t *android, uint32_t count, unsigned most)
 {
 	unsigned differ = 0, failed = 0;
@@ -2334,6 +2334,22 @@ au_mic_pmic_diff(uint32_t sid, uint32_t first, const uint8_t *android, uint32_t 
 	printf("LAPIS MIC: pmic %u %#x..%#x: %u differ from Android's recording, %u not read\n", sid, first,
 	    first + count - 1, differ, failed);
 	lapis_log_flush_now();
+}
+
+/* Android's recording value into each listed AFE register (kept for putting back with afe-all's) */
+static void
+au_mic_afe_group(const uint16_t *regs, unsigned count)
+{
+	for (unsigned k = 0; k < count; k++) {
+		unsigned i = regs[k] / 4;
+		uint32_t v = au_rd(au_afe, regs[k]);
+		if (!au_mic_afe_full_set[i]) {
+			au_mic_afe_full_saved[i] = v;
+			au_mic_afe_full_set[i] = 1;
+		}
+		au_wr(au_afe, regs[k], au_mic_afe_full[i]);
+		printf("LAPIS MIC: afe %#x %#x -> %#x (android %#x)\n", regs[k], v, au_rd(au_afe, regs[k]), au_mic_afe_full[i]);
+	}
 }
 
 static void
@@ -2376,7 +2392,7 @@ au_mic_probe(void)
 	    gpio_mode[2] = { 0x01010000, 0x00001100 };
 	bool old_live = false, new_live = false, full_live = false, tone_live = false, dma = false;
 	uint32_t ul_con2 = 0;
-	bool afe_written = false, afe_full_written = false, all_live = false, codec2_live = false, ldo_live = false, top_live = false, xo_live = false;
+	bool afe_written = false, afe_full_written = false, all_live = false, codec2_live = false, ldo_live = false, xo_live = false, route_live = false, rx_live = false, topafe_live = false;
 	unsigned mmio = 0;
 	int id;
 
@@ -2472,6 +2488,29 @@ au_mic_probe(void)
 	new_live = au_mic_measure(ring, "new");
 	au_mic_compare();
 
+	/* k127: the microphone heard after "xo" (SID 9 0x079e bit 0 cleared: the codec woke) and "afe-all" (the rest of
+	 * Android's recording AFE). k128 narrows it: xo first, then the AFE candidates in three groups, then the codec
+	 * replays, then the rest of the AFE, each measured (top dropped: it did not hold) */
+	if (!au_mic_set(9, 0x079e, 0xff, au_mic_sid9_android[0x079e])) {
+		goto stop;
+	}
+	au_sleep_ms(100);
+	xo_live = au_mic_measure(ring, "xo");
+	{
+		static const uint16_t route[] = { 0x2680, 0x26a0 }, rx[] = { 0x1188, 0x12a0, 0x12a8 },
+		    top_afe[] = { 0x0038, 0x003c, 0x0108, 0x01f0, 0x01f4, 0x0368 };
+		au_mic_afe_group(route, sizeof(route) / sizeof(route[0]));
+		afe_full_written = true;
+		au_sleep_ms(100);
+		route_live = au_mic_measure(ring, "g-route");
+		au_mic_afe_group(rx, sizeof(rx) / sizeof(rx[0]));
+		au_sleep_ms(100);
+		rx_live = au_mic_measure(ring, "g-rx");
+		au_mic_afe_group(top_afe, sizeof(top_afe) / sizeof(top_afe[0]));
+		au_sleep_ms(100);
+		topafe_live = au_mic_measure(ring, "g-top");
+	}
+
 	/* k122: every register of Android's recording written, in address order (0x00b6 through its SET register 0x00b7:
 	 * k121's read-modify-write of 0x00b6 did not hold) */
 	(void)au_pmic_wr(5, 0x00b7, 0xc0);
@@ -2487,12 +2526,6 @@ au_mic_probe(void)
 	au_sleep_ms(100);
 	full_live = au_mic_measure(ring, "full");
 	au_mic_compare();
-	/* k124: UL0's sine reaches VUL9 (the AFE path works); the MTKAIF receiver hears nothing (0x1188, 0x0be4/8 stay 0)
-	 * and the codec's monitors stay 0: the codec does not send. k125: the three PMICs whole against Android's */
-	au_mic_pmic_diff(5, 0x0000, au_mic_sid5_android, sizeof(au_mic_sid5_android), 300);
-	au_mic_pmic_diff(4, 0x1800, au_mic_sid4_android, sizeof(au_mic_sid4_android), 120);
-	au_mic_pmic_diff(9, 0x0000, au_mic_sid9_android, sizeof(au_mic_sid9_android), 120);
-
 	/* k125: two codec blocks are all reset values on iOS and Android's are full: 0x2589..0x25a1 and 0x268a..0x26ce
 	 * (Android's codec driver sets them; iOS never has). k126 writes them as Android's ("codec2"), then the MT6369's
 	 * own operating-mode bits that differ ("ldo": 0x1ba3 0x1ba7 0x1c07 0x1c0b 0x1c43 0x1d1d 0x1d21 0x1d25 0x1d26
@@ -2519,31 +2552,7 @@ au_mic_probe(void)
 		}
 		au_sleep_ms(100);
 		ldo_live = au_mic_measure(ring, "ldo");
-		au_mic_pmic_diff(5, 0x2300, au_mic_sid5_android + 0x2300, 0x500, 80);
 	}
-	/* k126: the codec's 0x2300..0x27ff is now Android's but for status bytes, and still nothing. Left: the MT6369's top
-	 * (0x0023/24, 0x00ca, 0x038b, 0x0395..0x039c: 0x0399 0xdf -> 0x05 looks like clock power-downs cleared) and the
-	 * clock chip's (SID 9) 0x079e bit 0. k127: "top" then "xo", each said back and measured */
-	{
-		static const uint16_t top[] = { 0x0023, 0x0024, 0x00ca, 0x038b, 0x0395, 0x0398, 0x0399, 0x039a, 0x039c };
-		for (unsigned i = 0; i < sizeof(top) / sizeof(top[0]); i++) {
-			int before = au_pmic_rd(5, top[i]);
-			if (!au_mic_set(5, top[i], 0xff, au_mic_sid5_android[top[i]])) {
-				goto stop;
-			}
-			au_sleep_ms(2);
-			printf("LAPIS MIC: top %#x %#x -> %#x (android %#x), 00b6 %#x\n", top[i], before, au_pmic_rd(5, top[i]),
-			    au_mic_sid5_android[top[i]], au_pmic_rd(5, 0x00b6));
-		}
-		au_sleep_ms(100);
-		top_live = au_mic_measure(ring, "top");
-		if (!au_mic_set(9, 0x079e, 0xff, au_mic_sid9_android[0x079e])) {
-			goto stop;
-		}
-		au_sleep_ms(100);
-		xo_live = au_mic_measure(ring, "xo");
-	}
-
 	/* k123: VUL9 runs (all of Android's ref AFE held), every word zero, the codec's monitors too. k124: the whole AFE
 	 * 0x0000..0x3ffc against Android's recording, said, then written as Android's (UL0 left on) */
 	{
@@ -2561,8 +2570,10 @@ au_mic_probe(void)
 			if (v == au_mic_afe_full[i] || i * 4 == 0x0bd0) {
 				continue;
 			}
-			au_mic_afe_full_saved[i] = v;
-			au_mic_afe_full_set[i] = 1;
+			if (!au_mic_afe_full_set[i]) {
+				au_mic_afe_full_saved[i] = v;
+				au_mic_afe_full_set[i] = 1;
+			}
 			au_wr(au_afe, i * 4, au_mic_afe_full[i]);
 			written++;
 		}
@@ -2617,9 +2628,9 @@ stop:
 	for (uint32_t i = 0; i < AU_MIC_RING_SIZE / 4; i++) {
 		ring[i] = 0;
 	}
-	printf("LAPIS MIC: done: live: old %d, added %d, full %d, codec2 %d, ldo %d, top %d, xo %d, afe-all %d, ul-tone %d; "
-	    "put back, %u faults\n", old_live, new_live, full_live, codec2_live, ldo_live, top_live, xo_live, all_live,
-	    tone_live, au_mic_faults);
+	printf("LAPIS MIC: done: live: old %d, added %d, xo %d, g-route %d, g-rx %d, g-top %d, full %d, codec2 %d, ldo %d, "
+	    "afe-all %d, ul-tone %d; put back, %u faults\n", old_live, new_live, xo_live, route_live, rx_live, topafe_live,
+	    full_live, codec2_live, ldo_live, all_live, tone_live, au_mic_faults);
 	lapis_log_flush_now();
 }
 
