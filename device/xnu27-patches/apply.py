@@ -958,6 +958,20 @@ def lapis_bt(root):
          '\t\t    sub == 0x3d || sub == 0x40 || sub == 0x42 || sub == 0x48)) {\t/* lapis: _BCM_ByteStreamEventParser\'s: 2 bytes, the sub first (k111) */\n'
          '\t\t\tdata = 2;\n'
          '\t\t\tfirst = sub;\n')
+    # k111: bluetoothd's stack started, Bluetooth "On", LE scans begun; then BD_VSC_LE_META_LPCORE_GET_STATS (0xfe3b),
+    # answered done with no data, stalled it. Its parser (_BCM_LEMetaGetLPCoreStatistics's) reads a long record on success
+    # but on a failed status says "EnhancedProfilingStats VSC failed" and calls back with zeros: so it fails, Unknown HCI
+    # Command (k112)
+    edit(root, 'bsd/dev/board/bt_hci.h',
+         '\tif ((op >> 10) != 0x3f || !(quirks & BT_Q_VENDOR)) {\n',
+         '\tif (op == 0xfe3b && (quirks & BT_Q_VENDOR)) {\t/* lapis: LPCore statistics: failed, its parser takes that (k112) */\n'
+         '\t\tunsigned length = bt_command_complete(event, room, op, 0, -1);\n'
+         '\n'
+         '\t\tif (length != 0) {\n'
+         '\t\t\tevent[6] = 0x01;\n'
+         '\t\t}\n'
+         '\t\treturn length;\n'
+         '\t}\n')
     # k104 panicked at boot with BlueTool swapped and nothing of it in the log: the swap is flushed to the log as it
     # happens (k105), so the log says whether bluetool was reached
     edit(root, 'bsd/kern/kern_exec.c',

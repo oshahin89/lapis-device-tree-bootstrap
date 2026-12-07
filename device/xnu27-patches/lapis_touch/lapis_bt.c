@@ -508,7 +508,7 @@ static unsigned lb_said_out, lb_said_in;
 static int
 lb_ctrl_send(const uint8_t *h4, unsigned length)
 {
-	if (lb_said_out < 80) {
+	if (lb_said_out < 300) {
 		lb_said_out++;
 		if (h4[0] == 0x01 && length >= 4) {
 			LB_SAY("LAPIS BT: B5: bluetoothd's command %u: opcode %02x%02x, %u bytes\n", lb_said_out, h4[2], h4[1], length);
@@ -531,7 +531,7 @@ lb_ctrl_receive(uint8_t *h4, unsigned room, unsigned wait_ms)
 {
 	int n = lb_frame_receive(h4, room, wait_ms, false);
 
-	if (n > 0 && lb_said_in < 80) {
+	if (n > 0 && lb_said_in < 300) {
 		lb_said_in++;
 		if (h4[0] == 0x04 && h4[1] == 0x0e && n >= 7) {
 			LB_SAY("LAPIS BT: B5: to bluetoothd %u: command complete %02x%02x, status %02x, %d bytes\n", lb_said_in,
