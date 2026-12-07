@@ -86,6 +86,22 @@ static struct hp_hook hooks[] = {
 	{ "CHHapticEngine", "startIdleTimerWithHandler:" },
 	{ "CHHapticEngine", "stopPrewarm" },
 	{ "CHHapticEngine", "finishInit:" },
+	/* k95: k94 showed every engine starting with no error and players dequeued, yet nothing reaches the motor on
+	 * the long press: UIKit's player, from the feedback to the pattern and the CoreHaptics player */
+	{ "_UIFeedbackCoreHapticsPlayer", "_internal_createPatternForFeedbackData:feedback:engine:" },
+	{ "_UIFeedbackCoreHapticsPlayer", "_internal_createPlayerWithPattern:" },
+	{ "_UIFeedbackCoreHapticsPlayer", "_internal_createEventsForFeedbackData:engine:parameters:parameterCurves:" },
+	{ "_UIFeedbackCoreHapticsPlayer", "_internal_createEventsForLibraryFeedbackData:engine:parameters:parameterCurves:" },
+	{ "_UIFeedbackCoreHapticsPlayer", "_internal_createEventsForFileFeedbackData:engine:parameters:parameterCurves:" },
+	{ "_UIFeedbackCoreHapticsPlayer", "_internal_createEventsForLegacyFeedbackData:" },
+	{ "_UIFeedbackCoreHapticsPlayer", "_internal_createEventsForTransientHapticData:" },
+	{ "_UIFeedbackCoreHapticsPlayer", "_internal_immediateParametersForFeedbackData:" },
+	{ "_UIFeedbackCoreHapticsPlayer", "_stopFeedback:" },
+	{ "_UIFeedbackCoreHapticsPlayer", "initWithEngine:" },
+	{ "CHHapticPattern", "initWithEvents:parameters:error:", false, 3 },
+	{ "CHHapticPattern", "initWithEvents:parameterCurves:error:", false, 3 },
+	{ "CHHapticPattern", "initWithDictionary:error:", false, 2 },
+	{ "CHHapticEngine", "createPrivilegedPlayerWithPlayable:error:", false, 2 },
 };
 #define HOOKS (sizeof(hooks) / sizeof(hooks[0]))
 #define SAY_EACH 40
@@ -103,7 +119,8 @@ static void
 show(char *out, size_t size, char type, uint64_t v)
 {
 	if (type == '@' && v != 0 && (strstr(object_getClassName((id)v), "Dictionary") != NULL ||
-	    strstr(object_getClassName((id)v), "Error") != NULL || strstr(object_getClassName((id)v), "String") != NULL)) {
+	    strstr(object_getClassName((id)v), "Error") != NULL || strstr(object_getClassName((id)v), "String") != NULL ||
+	    strstr(object_getClassName((id)v), "Array") != NULL)) {
 		id d = ((id (*)(id, SEL))objc_msgSend)((id)v, sel_registerName("description"));
 		const char *text = d ? ((const char *(*)(id, SEL))objc_msgSend)(d, sel_registerName("UTF8String")) : NULL;
 		snprintf(out, size, "<%s %s>", object_getClassName((id)v), text ? text : "?");
@@ -177,13 +194,16 @@ IMP_N(0) IMP_N(1) IMP_N(2) IMP_N(3) IMP_N(4) IMP_N(5) IMP_N(6) IMP_N(7) IMP_N(8)
 IMP_N(12) IMP_N(13) IMP_N(14) IMP_N(15) IMP_N(16) IMP_N(17) IMP_N(18) IMP_N(19) IMP_N(20) IMP_N(21) IMP_N(22)
 IMP_N(23) IMP_N(24) IMP_N(25) IMP_N(26) IMP_N(27) IMP_N(28) IMP_N(29) IMP_N(30) IMP_N(31) IMP_N(32) IMP_N(33)
 IMP_N(34) IMP_N(35) IMP_N(36) IMP_N(37) IMP_N(38) IMP_N(39) IMP_N(40) IMP_N(41) IMP_N(42) IMP_N(43) IMP_N(44)
-IMP_N(45) IMP_N(46) IMP_N(47) IMP_N(48)
+IMP_N(45) IMP_N(46) IMP_N(47) IMP_N(48) IMP_N(49) IMP_N(50) IMP_N(51) IMP_N(52) IMP_N(53) IMP_N(54) IMP_N(55)
+IMP_N(56) IMP_N(57) IMP_N(58) IMP_N(59) IMP_N(60) IMP_N(61) IMP_N(62)
 static const IMP imps[] = { (IMP)imp0, (IMP)imp1, (IMP)imp2, (IMP)imp3, (IMP)imp4, (IMP)imp5, (IMP)imp6,
 	(IMP)imp7, (IMP)imp8, (IMP)imp9, (IMP)imp10, (IMP)imp11, (IMP)imp12, (IMP)imp13, (IMP)imp14, (IMP)imp15,
 	(IMP)imp16, (IMP)imp17, (IMP)imp18, (IMP)imp19, (IMP)imp20, (IMP)imp21, (IMP)imp22, (IMP)imp23, (IMP)imp24,
 	(IMP)imp25, (IMP)imp26, (IMP)imp27, (IMP)imp28, (IMP)imp29, (IMP)imp30, (IMP)imp31, (IMP)imp32, (IMP)imp33,
 	(IMP)imp34, (IMP)imp35, (IMP)imp36, (IMP)imp37, (IMP)imp38, (IMP)imp39, (IMP)imp40, (IMP)imp41, (IMP)imp42,
-	(IMP)imp43, (IMP)imp44, (IMP)imp45, (IMP)imp46, (IMP)imp47, (IMP)imp48 };
+	(IMP)imp43, (IMP)imp44, (IMP)imp45, (IMP)imp46, (IMP)imp47, (IMP)imp48, (IMP)imp49, (IMP)imp50, (IMP)imp51,
+	(IMP)imp52, (IMP)imp53, (IMP)imp54, (IMP)imp55, (IMP)imp56, (IMP)imp57, (IMP)imp58, (IMP)imp59, (IMP)imp60,
+	(IMP)imp61, (IMP)imp62 };
 _Static_assert(sizeof(imps) / sizeof(imps[0]) == HOOKS, "one IMP a hook");
 
 /* the type encoding without its offsets: answer, self, _cmd, arguments */
