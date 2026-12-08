@@ -30,7 +30,7 @@ extern void _os_log_impl(void *dso, void *log, int type, const char *format, uin
 extern void _os_log_error_impl(void *dso, void *log, int type, const char *format, uint8_t *buf, uint32_t size);
 extern void _os_log_fault_impl(void *dso, void *log, int type, const char *format, uint8_t *buf, uint32_t size);
 
-static bool in_bluetoothd, in_lockdownd, in_wifid, in_torch;
+static bool in_bluetoothd, in_lockdownd, in_wifid, in_torch, in_orient, in_locationd;
 static unsigned said;
 #define SAY_MOST 600
 
@@ -42,6 +42,9 @@ btlog_start(void)
 	in_bluetoothd = name != NULL && strcmp(name, "bluetoothd") == 0;
 	in_lockdownd = name != NULL && strcmp(name, "lockdownd") == 0;
 	in_wifid = name != NULL && strcmp(name, "wifid") == 0;
+	/* k146: the orientation from backboardd's HID service on: locationd's notifier, backboardd's auto-rotate */
+	in_locationd = name != NULL && strcmp(name, "locationd") == 0;
+	in_orient = in_locationd || (name != NULL && strcmp(name, "backboardd") == 0);
 	in_torch = name != NULL && (strcmp(name, "SpringBoard") == 0 || strcmp(name, "cameracaptured") == 0 ||
 	    strcmp(name, "ControlCenterControlsExtension") == 0 || strcmp(name, "linkd") == 0 || strcmp(name, "chronod") == 0);
 }
@@ -50,8 +53,25 @@ btlog_start(void)
 static bool
 wanted_torch(const char *f)
 {
-	static const char *const words[] = { "lashlight", "orch", "FigFlash", "ntent", "erform", "ontrol" };
+	static const char *const words[] = { "lashlight", "orch", "FigFlash", "ntent", "erform", "ontrol", "rientation", "otation" };
 
+	for (unsigned i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
+		if (strstr(f, words[i]) != NULL) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* k146: orientation lines only; numbers and plain strings, no objects (locationd's may hold places) */
+static bool
+wanted_orient(const char *f)
+{
+	static const char *const words[] = { "rientation", "otation", "otate", "DeviceMotion", "ccelerometer", "No gyro", "stale" };
+
+	if (strstr(f, "deltaWeightThreshold") != NULL || strstr(f, "FaceUp/Down") != NULL) {
+		return false;  /* (each sample's) */
+	}
 	for (unsigned i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
 		if (strstr(f, words[i]) != NULL) {
 			return true;
@@ -134,13 +154,17 @@ watched(const char *how, const char *format, const uint8_t *buf, uint32_t size)
 	unsigned arg = 0, count = buf[1];
 	int fd;
 
-	if (said >= (in_torch ? 300u : SAY_MOST) || (in_torch ? !wanted_torch(format) : in_wifid ? !wanted_wifid(format) : !in_lockdownd && !wanted(format))) {
+	if (in_orient && (said >= 400u || !wanted_orient(format))) {
+		return;
+	}
+	if (!in_orient && (said >= (in_torch ? 300u : SAY_MOST) || (in_torch ? !wanted_torch(format) : in_wifid ? !wanted_wifid(format) : !in_lockdownd && !wanted(format)))) {
 		return;
 	}
 	for (const char *f = format; *f != 0 && arg < count && at + 2 <= end; f++) {
 		char conversion;
 		uint8_t length;
 		bool hidden = false;    /* %{private}...: not said (names, addresses) */
+		bool pub = false;       /* %{public}...: k147, the only objects said for locationd and backboardd */
 
 		if (*f != '%') {
 			continue;
@@ -150,6 +174,7 @@ watched(const char *how, const char *format, const uint8_t *buf, uint32_t size)
 			continue;
 		}
 		if (*f == '{') {
+			pub = strncmp(f, "{public", 7) == 0;
 			hidden = strncmp(f, "{private", 8) == 0 || strncmp(f, "{sensitive", 10) == 0 || strstr(f, "ADDR") == f + 1 ||
 			    (strncmp(f, "{bluetooth:", 11) == 0 && strncmp(f, "{bluetooth:OI_STATUS}", 21) != 0);
 			while (*f != 0 && *f != '}') {
@@ -173,7 +198,9 @@ watched(const char *how, const char *format, const uint8_t *buf, uint32_t size)
 		if (in_torch && (at[0] & 1) != 0) {
 			hidden = true;  /* (the argument's own private flag: Swift's Logger marks it there, not in the format) */
 		}
-		if (in_torch && !hidden && conversion == '@' && length == 8) {
+		if (in_orient && !pub && strchr("sS@P", conversion) != NULL) {
+			snprintf(text + strlen(text), sizeof(text) - strlen(text), " (private)");
+		} else if ((in_torch || in_orient) && !hidden && conversion == '@' && length == 8) {
 			const void *object;
 
 			memcpy(&object, at + 2, 8);
@@ -206,7 +233,7 @@ watched(const char *how, const char *format, const uint8_t *buf, uint32_t size)
 		arg++;
 	}
 	said++;
-	snprintf(line, sizeof(line), "%s %s: %.200s |%s\n", in_lockdownd ? "ldlog" : in_wifid ? "wflog" : in_torch ? "fllog" : "btlog", how, format, text);
+	snprintf(line, sizeof(line), "%s%s %s: %.200s |%s\n", in_orient ? (in_locationd ? "L " : "B ") : "", in_orient ? "orlog" : in_lockdownd ? "ldlog" : in_wifid ? "wflog" : in_torch ? "fllog" : "btlog", how, format, text);
 	for (char *c = line; *c != 0 && c[1] != 0; c++) {
 		if (*c == '\n') {
 			*c = ' ';
@@ -223,7 +250,7 @@ watched(const char *how, const char *format, const uint8_t *buf, uint32_t size)
 static void                                                                                                    \
 name##_watched(void *dso, void *log, int type, const char *format, uint8_t *buf, uint32_t size)               \
 {                                                                                                              \
-	if ((in_bluetoothd || in_lockdownd || in_wifid || in_torch) && format != NULL && buf != NULL && size >= 2) {                                    \
+	if ((in_bluetoothd || in_lockdownd || in_wifid || in_torch || in_orient) && format != NULL && buf != NULL && size >= 2) {                                    \
 		watched(how, format, buf, size);                                                               \
 	}                                                                                                      \
 	name(dso, log, type, format, buf, size);                                                               \
@@ -232,11 +259,20 @@ WATCHED(_os_log_impl, "log")
 WATCHED(_os_log_error_impl, "error")
 WATCHED(_os_log_fault_impl, "fault")
 
+/* k147: locationd's orientation lines are debug and info: let them be made there (each still filtered above) */
+extern bool os_log_type_enabled(void *log, uint8_t type);
+static bool
+os_log_type_enabled_watched(void *log, uint8_t type)
+{
+	return in_locationd ? true : os_log_type_enabled(log, type);
+}
+
 __attribute__((used)) static const struct {
 	const void *replacement;
 	const void *replacee;
 } btlog_interpose[] __attribute__((section("__DATA,__interpose"))) = {
 	{ (const void *)_os_log_impl_watched, (const void *)_os_log_impl },
+	{ (const void *)os_log_type_enabled_watched, (const void *)os_log_type_enabled },
 	{ (const void *)_os_log_error_impl_watched, (const void *)_os_log_error_impl },
 	{ (const void *)_os_log_fault_impl_watched, (const void *)_os_log_fault_impl },
 };
