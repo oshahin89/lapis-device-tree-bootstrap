@@ -198,6 +198,45 @@ hook_class(Class cls)
 	free(methods);
 }
 
+/*
+ * k209: the Camera app keeps to Photo. Its Video modes start the back camera's "Video-FullSensor-FES-30" format
+ * (1920x1080), whose outputs cameracaptured could not make ("output pixel format () doesn't match the
+ * pixelBufferPool's pixel format (420f)"): it aborted on every relaunch and SpringBoard stopped answering (k205,
+ * k208). -[CAMCaptureCapabilities isSupportedMode:withDevice:] says no to every mode but 0 (CAMCaptureModeStill),
+ * so the mode dial shows Photo alone and a remembered Video mode falls back to it.
+ */
+static IMP supported_mode_original;
+
+static BOOL_t
+photo_only(id self, SEL sel, long mode, long device)
+{
+	if (mode != 0) {
+		static unsigned told;
+		if (told++ < 8) {
+			say("nodepth: %s[%d]: Camera mode %ld refused (Photo only)\n", getprogname(), getpid(), mode);
+		}
+		return 0;
+	}
+	return ((BOOL_t (*)(id, SEL, long, long))supported_mode_original)(self, sel, mode, device);
+}
+
+static void
+hook_camera_modes(void)
+{
+	Class cls;
+	Method m;
+
+	if (supported_mode_original != NULL || (cls = objc_lookUpClass("CAMCaptureCapabilities")) == NULL) {
+		return;
+	}
+	m = class_getInstanceMethod(cls, sel_registerName("isSupportedMode:withDevice:"));
+	if (m == NULL) {
+		return;
+	}
+	supported_mode_original = method_setImplementation(m, (IMP)photo_only);
+	say("nodepth: %s[%d]: -[CAMCaptureCapabilities isSupportedMode:withDevice:]: Photo only\n", getprogname(), getpid());
+}
+
 static bool
 capture_image(const char *path)
 {
@@ -213,6 +252,11 @@ image_added(const struct mach_header *mh, intptr_t slide)
 	const char **names;
 
 	(void)slide;
+	if (dladdr(mh, &info) != 0 && info.dli_fname != NULL && strstr(info.dli_fname, "/Camera") != NULL) {
+		pthread_mutex_lock(&lock);
+		hook_camera_modes();
+		pthread_mutex_unlock(&lock);
+	}
 	if (dladdr(mh, &info) == 0 || !capture_image(info.dli_fname)) {
 		return;
 	}

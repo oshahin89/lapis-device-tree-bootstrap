@@ -40,6 +40,12 @@ goes back to stock boot_a with `kNN_after.sh`; images are built as in device/lap
   under /private/var/mobile/Library/LapisShaders, which var_store keeps, and Mesa's own cache moved there from
   /var/tmp. The first boot fills it (stay 5+ minutes for var_store's save); later boots should start smooth.
   Log: "shader cache: N read from disk, M made". LAPIS_SPEC_NOCACHE turns it off. Untested.
+- k208 second boot: 536 shaders read from disk, 64 made; at unlock 15-37 ms a specialisation (k207: 0.2-2.8 s).
+  The freeze that boot was the camera: Camera.app (opened from the lock screen) went to Video's 1920x1080 format
+  and cameracaptured aborted on each relaunch ("output pixel format () doesn't match the pixelBufferPool's pixel
+  format (420f)"), after which SpringBoard stopped answering.
+- k209: nodepth.c makes -[CAMCaptureCapabilities isSupportedMode:withDevice:] refuse every mode but Photo.
+  Built (artifacts/.xnu27-k209), not pushed yet (phone was not on USB).
 - One non-fatal GPU fault each boot: `CSG1 CS0 ... fault 0x858` (DATA_INVALID); not chased yet.
 
 ## Where the pieces live
