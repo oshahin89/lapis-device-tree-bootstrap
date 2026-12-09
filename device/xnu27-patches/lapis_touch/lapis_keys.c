@@ -22,6 +22,7 @@
 #include <sys/conf.h>
 #include <sys/uio.h>
 #include <miscfs/devfs/devfs.h>
+#include <sys/sysctl.h>
 
 extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
 extern kern_return_t thread_terminate(thread_t);
@@ -629,10 +630,25 @@ static unsigned scp_samples;
 /* lapisscp=4: the samples for Darwin (imu.c's hw.sensors.*, through apply.py's seam) */
 extern void lapis_imu_hub_start(void);
 extern void lapis_imu_hub_sample(const int32_t a[3], const int32_t *gyro);
+extern void lapis_imu_hub_mag(const int32_t m[3], int accuracy);
 static bool scp_darwin;
 static int32_t scp_gyro[3];
 static uint64_t scp_gyro_at;
-static unsigned scp_acc_n, scp_gyro_n;
+static unsigned scp_acc_n, scp_gyro_n, scp_mag_n, scp_uncal_n;
+
+/*
+ * k167: the ambient light sensor (the SCP's sip1328_als, type 5). Its latest reading for Darwin's light service
+ * (device/xnu27-userland/hid_als.h): hw.sensors.lux (-1 before the first), hw.sensors.lux_number (counts them).
+ * k168: the reading is in thousandths of a lux (17000..82000 where Android's display service said about 12 lux):
+ * hw.sensors.lux is it over 1000, and the whole reading goes to the backlight's automatic curve (hakios_als_report,
+ * bsd/dev/board/backlight.c), which Settings' Auto-Brightness switches on (hw.backlight.auto).
+ */
+extern void hakios_als_report(uint32_t millilux, const char *source);
+SYSCTL_DECL(_hw_sensors);
+static int32_t scp_lux = -1;
+static uint32_t scp_als_n;
+SYSCTL_INT(_hw_sensors, OID_AUTO, lux, CTLFLAG_RD | CTLFLAG_LOCKED, &scp_lux, 0, "the ambient light, lux (-1: none yet)");
+SYSCTL_UINT(_hw_sensors, OID_AUTO, lux_number, CTLFLAG_RD | CTLFLAG_LOCKED, &scp_als_n, 0, "how many light readings so far");
 
 static vm_offset_t
 scp_shm_map(uint64_t pa, uint32_t size)
@@ -693,6 +709,34 @@ scp_data_read(uint32_t wp)
 			}
 			lapis_imu_hub_sample(a, scp_gyro_at && ns < 100000000ULL ? scp_gyro : NULL);
 			scp_acc_n++;
+		} else if (scp_darwin && (w[0] & 0xff) == 5 && ((w[0] >> 8) & 0xff) == 0) {    /* k167: ambient light, lux */
+			if (scp_als_n < 5 || scp_als_n % 500 == 0) {
+				printf("LAPIS SCP: light %d.%03d lux (then %d %d %d %d %d)\n", (int)w[3] / 1000, (int)w[3] % 1000, (int)w[4],
+				    (int)w[5], (int)w[6], (int)w[7], (int)w[8]);
+			}
+			if ((int32_t)w[3] >= 0) {
+				__atomic_store_n(&scp_lux, (int32_t)w[3] / 1000, __ATOMIC_SEQ_CST);
+				hakios_als_report(w[3], "sip1328_als");
+			}
+			__atomic_add_fetch(&scp_als_n, 1, __ATOMIC_SEQ_CST);
+		} else if (scp_darwin && (w[0] & 0xff) == 14 && ((w[0] >> 8) & 0xff) == 0) {   /* k165: uncalibrated, nT */
+			int32_t m[3] = { (int32_t)w[3], (int32_t)w[4], (int32_t)w[5] };
+
+			if (scp_uncal_n < 5 || scp_uncal_n % 3000 == 0) {
+				printf("LAPIS SCP: uncalibrated magnetometer %d %d %d nT, accuracy %u (then %d %d %d)\n", m[0], m[1], m[2],
+				    (w[0] >> 16) & 0xff, (int)w[6], (int)w[7], (int)w[8]);
+			}
+			lapis_imu_hub_mag(m, 0);
+			scp_uncal_n++;
+		} else if (scp_darwin && scp_uncal_n == 0 && (w[0] & 0xff) == 2 && ((w[0] >> 8) & 0xff) == 0) {    /* k150: the magnetometer, nT (k165: until the uncalibrated one comes) */
+			int32_t m[3] = { (int32_t)w[3], (int32_t)w[4], (int32_t)w[5] };
+
+			if (scp_mag_n < 5 || scp_mag_n % 3000 == 0) {
+				printf("LAPIS SCP: magnetometer %d %d %d nT, accuracy %u (raw %d %d %d)\n", m[0], m[1], m[2],
+				    (w[0] >> 16) & 0xff, (int)w[6], (int)w[7], (int)w[8]);
+			}
+			lapis_imu_hub_mag(m, (int)((w[0] >> 16) & 0xff));
+			scp_mag_n++;
 		}
 		rp = (rp + item) % size;
 	}
@@ -783,10 +827,23 @@ scp_sensors(int level)
 		printf("LAPIS SCP: accelerometer enable: %d\n", r);
 		r = scp_ctrl(4, 1, &batch, sizeof(batch));
 		printf("LAPIS SCP: gyroscope enable: %d\n", r);
+		r = scp_ctrl(2, 1, &batch, sizeof(batch));      /* k150: the magnetometer (qmc6308), 50 Hz */
+		printf("LAPIS SCP: magnetometer enable: %d\n", r);
+		/*
+		 * k165: and its uncalibrated stream (type 14, uncali_mag): the calibrated one (type 2) is the field less the
+		 * SCP's own estimate of the phone's offset, an estimate that comes and goes and drifts (k163-k164: raw ~450 uT
+		 * one moment, ~43 uT the next, half-way in between later), which no offset kept by Darwin can follow. Darwin is
+		 * given the uncalibrated samples only once they come (and works the offset out itself, hid_compass.h).
+		 */
+		r = scp_ctrl(14, 1, &batch, sizeof(batch));
+		printf("LAPIS SCP: uncalibrated magnetometer enable: %d\n", r);
+		r = scp_ctrl(5, 1, &batch, sizeof(batch));      /* k167: the ambient light sensor (sip1328_als) */
+		printf("LAPIS SCP: light sensor enable: %d\n", r);
 		for (unsigned t = 0, last_acc = 0;; t += 10) {
 			scp_take();
 			if (t % 60000 == 0 && t) {
-				printf("LAPIS SCP: %u s: %u accelerometer, %u gyroscope samples\n", t / 1000, scp_acc_n, scp_gyro_n);
+				printf("LAPIS SCP: %u s: %u accelerometer, %u gyroscope, %u magnetometer samples\n", t / 1000, scp_acc_n,
+				    scp_gyro_n, scp_mag_n);
 			}
 			if (t % 5000 == 0) {
 				if (t && scp_acc_n == last_acc) {

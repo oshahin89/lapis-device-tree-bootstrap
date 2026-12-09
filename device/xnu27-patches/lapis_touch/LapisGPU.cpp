@@ -850,6 +850,49 @@ LapisGPUUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments 
 			}
 		}
 		IOBufferMemoryDescriptor * memory = handle ? lgNewMemory(bytes) : NULL;
+		/*
+		 * lapis k206: k205 ran out (free 26 MB, 1 GB of file pages that could have been given back) and every
+		 * full-screen texture after that was refused: the frame was never drawn and the screen stood still.
+		 * Wait for the pageout to free some, up to a second, before giving up.
+		 */
+		if (memory == NULL && handle) {
+			static unsigned waited, saved;
+			unsigned tries = 0;
+
+			while (memory == NULL && tries < 20) {
+				IOLockUnlock(gLapisGPULock);    /* (the GPU's other work goes on meanwhile) */
+				IOSleep(50);
+				memory = lgNewMemory(bytes);
+				IOLockLock(gLapisGPULock);
+				tries++;
+				if (fBuffers[handle - 1].memory != NULL) {      /* the slot taken meanwhile: another */
+					uint32_t other = 0;
+
+					for (uint32_t n = 0; n < LG_BUFFERS; n++) {
+						if (fBuffers[n].memory == NULL) {
+							other = n + 1;
+							break;
+						}
+					}
+					if (other == 0) {
+						if (memory != NULL) {
+							memory->release();
+							memory = NULL;
+						}
+						break;
+					}
+					handle = other;
+				}
+			}
+			waited++;
+			if (memory != NULL) {
+				saved++;
+			}
+			if (waited <= 20 || waited % 50 == 0) {
+				IOLog("LapisGPU: a buffer of %llu bytes %s after %u ms waiting for memory (%u of %u waits did)\n", bytes,
+				    memory ? "made" : "still not made", tries * 50, saved, waited);
+			}
+		}
 		if (memory == NULL) {
 			IOLog("LapisGPU: no buffer of %llu bytes (handle %u)\n", bytes, handle);
 			ret = kIOReturnNoMemory;

@@ -499,3 +499,39 @@ brightness_init(void)
 	lapis_hook_all();
 	objc_addLoadImageFunc(image_loaded);
 }
+
+/*
+ * lapis k168: the Auto-Brightness switch. Settings (Accessibility > Display & Text Size, AccessibilitySettings.bundle's
+ * AXDisplayController) shows it only when MGGetBoolAnswer("ambient-light-sensor") is true, and MobileGestalt, which
+ * knows no such phone, says no. The phone has one now (the SCP's sip1328_als, lapis_keys.c k167/k168), and the
+ * kernel's automatic curve (hw.backlight.auto, hw.backlight.lux) is what the switch turns on: yes, when the kernel
+ * has had a light reading at all (hw.sensors.lux_number). Every other key is MobileGestalt's own answer.
+ * Interposed: AccessibilitySettings is not in the shared cache, so its call to libMobileGestalt goes through here.
+ */
+extern int MGGetBoolAnswer(CFStringRef key);
+
+static int
+lapis_MGGetBoolAnswer(CFStringRef key)
+{
+	int number = 0;
+
+	if (key != NULL && CFGetTypeID(key) == CFStringGetTypeID() &&
+	    CFStringCompare(key, CFSTR("ambient-light-sensor"), 0) == kCFCompareEqualTo &&
+	    read_value("hw.sensors.lux_number", &number) && number > 0) {
+		static bool said;
+
+		if (!said) {
+			said = true;
+			say("hakios-brightness: MGGetBoolAnswer(ambient-light-sensor): yes (the SCP's light sensor)\n");
+		}
+		return 1;
+	}
+	return MGGetBoolAnswer(key);
+}
+
+__attribute__((used)) static const struct {
+	const void *replacement;
+	const void *replacee;
+} lapis_brightness_interpose[] __attribute__((section("__DATA,__interpose"))) = {
+	{ (const void *)lapis_MGGetBoolAnswer, (const void *)MGGetBoolAnswer },
+};

@@ -42,6 +42,7 @@ Apple or hakios file, applied once (a second run finds its own marker and skips 
    blue ENXIO (list not in), red EIO (device error), yellow EINVAL, white ETIMEDOUT, grey other.
 """
 import os
+import subprocess
 import sys
 
 MARK = 'lapis:'
@@ -310,8 +311,12 @@ def main(root):
          '\t\tprintf("backlight: lapis: Darwin\'s swap brightness %llu.%03llu (%#llx): level %u\\n", milli / 1000, milli % 1000,\n'
          '\t\t    bits, level);\n'
          '\t}\n'
-         '\tautomatic = 0;\t/* (no light sensor here: the slider is the light) */\n'
-         '\tuser_level = level;\n'
+         '\tif (automatic) {\n'
+         '\t\t/* k168: the light sensor works (lapis_keys.c): a slider move while automatic moves the curve, as on an iPhone */\n'
+         '\t\tauto_offset = (int32_t)level - (int32_t)bl_auto_level(ambient_mlx);\n'
+         '\t} else {\n'
+         '\t\tuser_level = level;\n'
+         '\t}\n'
          '\tbl_poke();\n'
          '}\n'
          '\n')
@@ -1410,6 +1415,61 @@ lapis_imu_hub_sample(const int32_t a[3], const int32_t *gyro)
 	}
 }
 
+/*
+ * k150: the hub's magnetometer (the SCP's qmc6308, gain 1000: Android's micro-tesla x 1000 = nano-tesla). Android's
+ * axes for a magnetic field are Darwin's (only gravity's sign differs, and a field has none): taken as they come.
+ * hw.sensors.mag "NUMBER TIME X Y Z ACCURACY" (nT, TIME mach_absolute_time, ACCURACY the hub's 0..3) for backboardd's
+ * library's compass service; hw.sensors.compass 1 from the first sample.
+ */
+static volatile int32_t compass_for_darwin;
+static int32_t shown_nt[3], shown_mag_accuracy;
+static uint32_t shown_mag_number;
+static uint64_t shown_mag_time;
+
+void
+lapis_imu_hub_mag(const int32_t m[3], int accuracy)
+{
+	lck_spin_lock(&shown_lock);
+	for (unsigned i = 0; i < 3; i++) {
+		shown_nt[i] = m[i];
+	}
+	shown_mag_accuracy = accuracy;
+	shown_mag_time = mach_absolute_time();
+	shown_mag_number++;
+	lck_spin_unlock(&shown_lock);
+	if (!__atomic_load_n(&compass_for_darwin, __ATOMIC_SEQ_CST)) {
+		say("imu: the SCP's magnetometer answers (%d %d %d nT, accuracy %d): given to Darwin (hw.sensors.compass 1)\n",
+		    m[0], m[1], m[2], accuracy);
+		__atomic_store_n(&compass_for_darwin, 1, __ATOMIC_SEQ_CST);
+	}
+}
+
+static int
+sysctl_mag SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	char text[128];
+	int32_t nt[3], accuracy;
+	uint32_t number;
+	uint64_t time;
+
+	lck_spin_lock(&shown_lock);
+	number = shown_mag_number;
+	time = shown_mag_time;
+	accuracy = shown_mag_accuracy;
+	for (unsigned i = 0; i < 3; i++) {
+		nt[i] = shown_nt[i];
+	}
+	lck_spin_unlock(&shown_lock);
+	snprintf(text, sizeof(text), "%u %llu %d %d %d %d", number, (unsigned long long)time, nt[0], nt[1], nt[2], accuracy);
+	return SYSCTL_OUT(req, text, strlen(text) + 1);
+}
+
+SYSCTL_PROC(_hw_sensors, OID_AUTO, mag, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_mag, "A",
+    "the latest magnetometer sample: its number, mach_absolute_time, x y z in nano-tesla on Darwin's axes, accuracy 0..3");
+SYSCTL_INT(_hw_sensors, OID_AUTO, compass, CTLFLAG_RD | CTLFLAG_LOCKED, __DEVOLATILE(int32_t *, &compass_for_darwin), 0,
+    "1 once the magnetometer's samples are in hw.sensors.mag");
+
 """
 
 
@@ -1802,6 +1862,23 @@ def lapis_touch(root):
          '\t\t\t\ts = xr;\n'
          '\t\t\t}\n'
          '\t\t}\n')
+
+    # 23: memory with the GPU on (k204-k208): MiniIOSurface says who looks up preview-sized surfaces; ramfs reports its
+    # biggest directories and files with the memory line and takes its pages from the private data range first (its
+    # single pages had fragmented the shared range the GPU's full-screen buffers come from); LapisGPU (copied above)
+    # waits up to a second for memory. One patch over the files as the steps above leave them.
+    lapis_memory(root)
+
+
+def lapis_memory(root):
+    marker = os.path.join(root, 'bsd/miscfs/ramfs/ramfs.c')
+    with open(marker) as f:
+        if 'ramfs_report_big' in f.read():
+            print('apply.py: lapis_memory_k208.patch already in')
+            return
+    patch = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lapis_memory_k208.patch')
+    subprocess.run(['patch', '-p1', '-s', '-d', root, '-i', patch], check=True)
+    print('apply.py: lapis_memory_k208.patch applied')
 
 
 if __name__ == '__main__':

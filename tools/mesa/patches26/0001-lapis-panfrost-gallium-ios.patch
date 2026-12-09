@@ -108,7 +108,7 @@ diff -ruN a/src/gallium/meson.build b/src/gallium/meson.build
 diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis/lapis_target.c
 --- a/src/gallium/targets/lapis/lapis_target.c
 +++ b/src/gallium/targets/lapis/lapis_target.c
-@@ -0,0 +1,2644 @@
+@@ -0,0 +1,2821 @@
 +/*
 + * Copyright 2026 the lapis port authors
 + * SPDX-License-Identifier: MIT
@@ -123,6 +123,7 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 + * program's line into the kernel's log).
 + */
 +#include <stdarg.h>
++#include <sys/stat.h>
 +#include <stdio.h>
 +#include <string.h>
 +#include <time.h>
@@ -592,7 +593,9 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +      glsl_type_singleton_init_or_ref();
 +      /* panfrost's compiled shaders kept across runs and boots (G4: a pipeline cost the window server ~1.2 s, 870 ms of
 +       * it panfrost's own compile); /var/tmp is everybody's to write */
-+      setenv("MESA_SHADER_CACHE_DIR", "/var/tmp/lapis-mesa-shaders", 0);
++      /* (k208: under /private/var/mobile/Library, which var_store keeps: /var/tmp is swept each boot) */
++      mkdir("/private/var/mobile/Library/LapisShaders", 0777);
++      setenv("MESA_SHADER_CACHE_DIR", "/private/var/mobile/Library/LapisShaders/mesa", 0);
 +      struct pipe_screen *screen = lapis_gallium_screen();
 +      struct pipe_context *ctx = screen ? screen->context_create(screen, NULL, 0) : NULL;
 +      if (ctx) {
@@ -1857,6 +1860,163 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +}
 +
 +/* one stage of a pipeline: AIR -> NIR -> a panfrost shader state */
++/*
++ * k208: a stage's finished NIR kept on disk across boots. A CoreAnimation specialisation cost the window server
++ * 0.1-2.8 s (AIR, the fold, the optimisation) every boot, and its draws were left out of the frames meanwhile: icons
++ * flickered for the first minutes. Each stage's NIR after the optimisation, with what the rest of stage_new reads of
++ * air_to_nir's info (resources, vertex attributes, the entry point), goes to a file named by a BLAKE3 hash of everything
++ * that made it; the next time (this boot or a later one: var_store keeps /private/var) it is read back instead.
++ */
++#include "compiler/nir/nir_serialize.h"
++#include "util/blob.h"
++#include "util/mesa-blake3.h"
++
++#define LAPIS_SPEC_DIR    "/private/var/mobile/Library/LapisShaders"
++#define LAPIS_SPEC_MAGIC  0x4c535043u   /* 'LSPC' */
++#define LAPIS_SPEC_VER    1u
++
++static unsigned lapis_spec_hits, lapis_spec_misses, lapis_spec_saved;
++
++static void
++spec_key(blake3_hash sha, mesa_shader_stage want, const void *bc, size_t size,
++         const struct lapis_gpu_render_desc *consts_desc, const struct lapis_known *known)
++{
++   struct mesa_blake3 c;
++   uint32_t v = LAPIS_SPEC_VER, st = (uint32_t)want;
++   _mesa_blake3_init(&c);
++   _mesa_blake3_update(&c, "lapis-spec", 10);
++   _mesa_blake3_update(&c, &v, sizeof(v));
++   _mesa_blake3_update(&c, &st, sizeof(st));
++   _mesa_blake3_update(&c, bc, size);
++   if (consts_desc) {
++      const struct lapis_gpu_constant *k = want == MESA_SHADER_VERTEX ? consts_desc->vs_consts : consts_desc->fs_consts;
++      unsigned n = want == MESA_SHADER_VERTEX ? consts_desc->num_vs_consts : consts_desc->num_fs_consts;
++      for (unsigned i = 0; i < n; i++) {
++         _mesa_blake3_update(&c, &k[i].index, sizeof(k[i].index));
++         _mesa_blake3_update(&c, &k[i].bits, sizeof(k[i].bits));
++         if (k[i].name)
++            _mesa_blake3_update(&c, k[i].name, strlen(k[i].name) + 1);
++      }
++      if (want == MESA_SHADER_FRAGMENT) {
++         uint32_t n_rt = consts_desc->num_rt;
++         _mesa_blake3_update(&c, &n_rt, sizeof(n_rt));
++         for (unsigned i = 0; i < n_rt && i < 8; i++) {
++            uint32_t f[3] = { consts_desc->rt_format[i], consts_desc->rt[i].blend_enabled, consts_desc->rt[i].src_rgb };
++            _mesa_blake3_update(&c, f, sizeof(f));
++         }
++      }
++   }
++   if (known && known->bytes && known->len) {
++      uint32_t b = known->binding, l = (uint32_t)known->len;
++      _mesa_blake3_update(&c, &b, sizeof(b));
++      _mesa_blake3_update(&c, &l, sizeof(l));
++      for (size_t i = 0; i < known->len; i++) {
++         uint8_t m = known->mask ? known->mask[i] : 1, byte = m ? known->bytes[i] : 0;
++         _mesa_blake3_update(&c, &m, 1);
++         _mesa_blake3_update(&c, &byte, 1);
++      }
++   }
++   _mesa_blake3_final(&c, sha);
++}
++
++static void
++spec_path(char *path, size_t len, const blake3_hash sha)
++{
++   char hex[BLAKE3_HEX_LEN];
++   _mesa_blake3_format(hex, sha);
++   snprintf(path, len, LAPIS_SPEC_DIR "/%s.nir", hex);
++}
++
++static nir_shader *
++spec_load(void *mem, struct lapis_gpu *gpu, mesa_shader_stage want, const blake3_hash sha, struct air_shader_info *info)
++{
++   char path[160];
++   spec_path(path, sizeof(path), sha);
++   int fd = open(path, O_RDONLY);
++   if (fd < 0)
++      return NULL;
++   struct stat sb;
++   nir_shader *nir = NULL;
++   uint8_t *data = NULL;
++   if (fstat(fd, &sb) == 0 && sb.st_size > 16 && sb.st_size < (64 << 20) && (data = malloc(sb.st_size)) &&
++       read(fd, data, sb.st_size) == sb.st_size) {
++      struct blob_reader r;
++      blob_reader_init(&r, data, sb.st_size);
++      uint32_t magic = blob_read_uint32(&r), ver = blob_read_uint32(&r);
++      char *entry = blob_read_string(&r);
++      uint32_t nres = blob_read_uint32(&r), nva = blob_read_uint32(&r);
++      if (magic == LAPIS_SPEC_MAGIC && ver == LAPIS_SPEC_VER && !r.overrun && nres < 1024 && nva < 64) {
++         struct air_resource *res = nres ? ralloc_array(mem, struct air_resource, nres) : NULL;
++         struct air_vertex_attribute *va = nva ? ralloc_array(mem, struct air_vertex_attribute, nva) : NULL;
++         if (nres)
++            blob_copy_bytes(&r, res, nres * sizeof(*res));
++         if (nva)
++            blob_copy_bytes(&r, va, nva * sizeof(*va));
++         if (!r.overrun) {
++            nir = nir_deserialize(mem, gpu->screen->nir_options[want], &r);
++            if (nir && (r.overrun || nir->info.stage != want))
++               nir = NULL;
++         }
++         if (nir) {
++            memset(info, 0, sizeof(*info));
++            info->stage = want;
++            info->entry_point = ralloc_strdup(mem, entry);
++            info->num_resources = nres;
++            info->resources = res;
++            info->num_vertex_attributes = nva;
++            info->vertex_attributes = va;
++         }
++      }
++   }
++   free(data);
++   close(fd);
++   return nir;
++}
++
++static void
++spec_save(nir_shader *nir, const blake3_hash sha, const char *entry, const struct air_shader_info *info)
++{
++   static int dir_made;
++   static unsigned seq;
++   if (!dir_made) {
++      mkdir(LAPIS_SPEC_DIR, 0777);
++      dir_made = 1;
++   }
++   struct blob b;
++   blob_init(&b);
++   blob_write_uint32(&b, LAPIS_SPEC_MAGIC);
++   blob_write_uint32(&b, LAPIS_SPEC_VER);
++   blob_write_string(&b, entry ? entry : "function");
++   blob_write_uint32(&b, info->num_resources);
++   blob_write_uint32(&b, info->num_vertex_attributes);
++   for (unsigned i = 0; i < info->num_resources; i++) {
++      struct air_resource ar = info->resources[i];
++      ar.name = ar.type_name = NULL;
++      blob_write_bytes(&b, &ar, sizeof(ar));
++   }
++   for (unsigned i = 0; i < info->num_vertex_attributes; i++) {
++      struct air_vertex_attribute va = info->vertex_attributes[i];
++      va.name = va.type_name = va.function_constant = NULL;
++      blob_write_bytes(&b, &va, sizeof(va));
++   }
++   nir_serialize(&b, nir, true);
++   if (!b.out_of_memory) {
++      char path[160], tmp[200];
++      spec_path(path, sizeof(path), sha);
++      snprintf(tmp, sizeof(tmp), "%s.%d.%u", path, getpid(), __atomic_fetch_add(&seq, 1, __ATOMIC_RELAXED));
++      int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
++      if (fd >= 0) {
++         bool ok = write(fd, b.data, b.size) == (ssize_t)b.size;
++         close(fd);
++         if (ok && rename(tmp, path) == 0)
++            __atomic_fetch_add(&lapis_spec_saved, 1, __ATOMIC_RELAXED);
++         else
++            unlink(tmp);
++      }
++   }
++   blob_finish(&b);
++}
++
 +static bool
 +stage_new(struct lapis_gpu *gpu, struct lapis_gpu_stage *st, mesa_shader_stage want, const void *bc,
 +          size_t size, const char *entry, struct lapis_gpu_render *r, const struct lapis_gpu_render_desc *desc,
@@ -1874,7 +2034,19 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +                     want == MESA_SHADER_VERTEX ? consts_desc->num_vs_consts : consts_desc->num_fs_consts, &opts);
 +   int64_t profile_start = os_time_get_nano();
 +   nir_shader *nir = NULL;
-+   if (want == MESA_SHADER_FRAGMENT && known && !entry && consts_desc)
++   /* k208: from disk, for the programs hakios_metal.h makes (no entry name: bitcode alone) */
++   bool spec_on = !entry && consts_desc && getenv("LAPIS_SPEC_NOCACHE") == NULL, from_disk = false;
++   blake3_hash spec_sha;
++   if (spec_on) {
++      spec_key(spec_sha, want, bc, size, consts_desc, known);
++      nir = spec_load(mem, gpu, want, spec_sha, &info);
++      from_disk = nir != NULL;
++      unsigned h = from_disk ? __atomic_add_fetch(&lapis_spec_hits, 1, __ATOMIC_RELAXED) : lapis_spec_hits;
++      unsigned m = from_disk ? lapis_spec_misses : __atomic_add_fetch(&lapis_spec_misses, 1, __ATOMIC_RELAXED);
++      if ((h + m) <= 4 || (h + m) % 50 == 0)
++         lapis_drm_log("shader cache: %u read from disk, %u made (%u saved)", h, m, lapis_spec_saved);
++   }
++   if (!nir && want == MESA_SHADER_FRAGMENT && known && !entry && consts_desc)
 +      nir = fs_cache_get(mem, fs_key(bc, size, consts_desc->fs_consts, consts_desc->num_fs_consts), size, &info);
 +   if (!nir)
 +      nir = air_to_nir(mem, bc, size, entry, &opts, gpu->screen->nir_options[want], &info, &why);
@@ -1909,9 +2081,13 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +         if (consts_desc->rt[i].blend_enabled && consts_desc->rt[i].src_rgb == 1)   /* MTLBlendFactorOne */
 +            xs.premultiplied |= 1u << i;
 +      }
-+      if (xs.xr)
++      if (xs.xr && !from_disk)
 +         NIR_PASS(_, nir, nir_shader_intrinsics_pass, xr_encode_instr, nir_metadata_control_flow, &xs);
 +   }
++   bool progress;
++   unsigned rounds = 0;
++   if (from_disk)
++      goto optimised;
 +   if (known && known->bytes && known->len) {
 +      NIR_PASS(_, nir, nir_opt_copy_prop);
 +      NIR_PASS(_, nir, nir_opt_constant_folding);
@@ -1928,8 +2104,6 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +      } while (cut && ++cuts < 8);
 +   }
 +   shift_ubos(nir);
-+   bool progress;
-+   unsigned rounds = 0;
 +   do {
 +      progress = false;
 +      NIR_PASS(progress, nir, nir_opt_copy_prop);
@@ -1939,6 +2113,9 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +      NIR_PASS(progress, nir, nir_opt_dead_cf);
 +      NIR_PASS(progress, nir, nir_opt_if, nir_opt_if_optimize_phi_true_false);
 +   } while (progress && ++rounds < 16);
++   if (spec_on)
++      spec_save(nir, spec_sha, info.entry_point, &info);
++optimised:;
 +   int64_t profile_opt = os_time_get_nano();
 +   for (unsigned i = 0; i < info.num_resources && st->num_res < LAPIS_GPU_MAX_RES; i++) {
 +      if (info.resources[i].kind == AIR_RESOURCE_CONSTANT_BUFFER &&

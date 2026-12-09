@@ -14,7 +14,7 @@
  *   reset         GPIO 24 (high = running)
  *   MCLK 24 MHz   pin 96, function 1 (CMMCLK3); topckgen's camtg4: CLK_CFG_2 (0x10000030) bits 16-19 = 1 (univpll / 104),
  *                 gate bit 23 (set = off; _SET 0x34 / _CLR 0x38), CLK_CFG_UPDATE (0x10000004) bit 10
- *   AFVDD 2.8 V   MT6369's VIBR (the lens's motor): not needed for the ID, not touched
+ *   AFVDD 2.8 V   MT6369's VIBR (the lens's motor): k203 switches it on for the VCM (vcm_on())
  *   order         reset low; DOVDD; DVDD; AVDD; reset high; MCLK -- as Android's do_hw_power_on; off the other way round
  *   I2C8's clock  imp_iic_wrap_w_s (0x11e04000) gate bit 3 (write 1 to +0xe04 = on)
  *
@@ -80,7 +80,9 @@
  *                 k193: k192's frame (the stream's first; FBC: WCNT 1, 80 dropped) was cut into shifted bands: the
  *                 buffer is given only 1.2 s into the stream, so one settled frame is written.
  *                 k194: an exposure sweep (4 frames out as parts C-F) and /dev/hakios-camera (lapiscam=6: the stream
- *                 stays on; read() = one new frame, ioctl = exposure/gain).
+ *                 stays on). k195: the device is hakios's (RWFRAME1, RAW10) and made at init, for cameracaptured.
+ *                 k201: the whole sensor (4080x3060) written, binned 2x2 to 2040x1530 for the device. k202: read cached.
+ *                 k203: the lens's motor (VCM at 0x0c, AFVDD MT6369 VIBR): hakios's autofocus drives it.
  *                 While the sensor streams: CAMSV's FBC (read/write counts), done/err/SOF status, frame size; after: what
  *                 of the buffer was written and a few of its bytes.
  *
@@ -103,6 +105,7 @@
 #include <sys/uio.h>
 #include <sys/ioccom.h>
 #include <miscfs/devfs/devfs.h>
+#include <sys/board/camera.h>
 #include "kernel.h"
 #include "cache.h"
 #include "lapis_s5khpe_seq.h"
@@ -143,8 +146,8 @@ void hakios_lapis_camera_init(void);
 #define LC_CAMV_PA          0x1b204000UL       /* cam_vcore: DCM disable bits (= clock on) at 0x2c */
 #define LC_SV_TAG           2u
 #define LC_SV_INNER         0x8000u
-#define LC_SV_W             1024u
-#define LC_SV_H             768u
+#define LC_SV_W             4080u       /* k201: the whole sensor (k191-k200: 1024x768 from its centre) */
+#define LC_SV_H             3060u
 #define LC_SV_X             ((4080u - LC_SV_W) / 2u)
 #define LC_SV_Y             ((3060u - LC_SV_H) / 2u)
 #define LC_SV_FILL          0x5a5a5a5au
@@ -1372,7 +1375,7 @@ sv_finish(void)
  * in one group hold; the sweep below writes four frames out (parts C-F), and /dev/hakios-camera (lapiscam=6) sets them
  * by ioctl.
  */
-#define LC_EXP_MAX          0x1800u     /* below the frame's 0x190a lines */
+#define LC_EXP_MAX          (0x190au - 32u)  /* the frame (0x190a lines) less the margin */
 static uint32_t lc_exp = 0x784, lc_gain = 0x90;
 
 static bool
@@ -1436,19 +1439,210 @@ sv_sweep(void)
 }
 
 /*
- * /dev/hakios-camera (lapiscam=6: the sensor keeps streaming after the test). read() of at least one frame takes a
- * new frame and returns it as CAMSV wrote it: LC_SV_H lines of lc_stride bytes, RAW14 (RAW10 for dt 0x2b) packed LSB
- * first, Bayer GBRG, 1024x768 from the sensor's centre. ioctl HAKIOS_CAM_SET {exposure lines, analog gain (0x20 =
- * 1x)}, HAKIOS_CAM_INFO {width, height, stride, bits, exposure, gain}.
+ * /dev/hakios-camera (lapiscam=6), as hakios's camera (sys/board/camera.h, "RWFRAME1") so that its cameracaptured
+ * side (libhakios-capture: its own ISP, auto-exposure and white balance) gives the frames to iOS's camera. k194's
+ * node came 45 s into the boot: cameracaptured had already looked for it and left the camera to Apple. k195: the node
+ * is made at init; until the sensor streams, a read waits a second and says EAGAIN (which it does not count as a
+ * failure). A read of a header's size gets the header; one of a frame's, a new frame: CAMSV's RAW14 (packed, LSB
+ * first) made into MIPI RAW10 (format 1, four pixels in five bytes), black 1024 >> 4 = 64. write(): commands;
+ * HAKIOS_CAMERA_EXPOSURE sets the exposure and gain (the frame's length stays the mode's), the rest are taken and do
+ * nothing (one sensor, no focus motor yet).
  */
-#define HAKIOS_CAM_SET      _IOW('C', 1, uint32_t[2])
-#define HAKIOS_CAM_INFO     _IOR('C', 2, uint32_t[6])
+#define LC_LINE_NS          4100u       /* ~38 frames a second (the frame counter: 19 every 500 ms) of 0x190a lines */
+#define LC_FRAME_LINES      0x190au
+#define LC_MARGIN           32u
+/*
+ * k203: the lens's motor (the VCM driver at I2C8 0x0c, Android's main_vcm, "slave_addr: 0x18"), as Android drives it
+ * (device/captures/lapis_camera_i2c8_trace_2026-12-08.txt): AFVDD = MT6369 (SPMI 5) VIBR at 2.8 V (mt6369-regulator.ko:
+ * enable 0x1bc1 bit 0, voltage 0x1d99 bits 0-3, index 9 = 2.8 V), then 02=02 06=40 07=7c 02=00 10=01, and a position
+ * of 10 bits as 03 = high, 04 = low. The module's calibration (CAM_CAL): infinity 310, macro 702. hakios's FOCUS is
+ * the same scale (0 furthest .. 1023), and its contrast autofocus runs once the header's focus is a position.
+ */
+#define LC_VCM_ADDR         0x0c
+#define LC_VCM_START        400u        /* (about a metre: Android's search settled 400-490 on a desk) */
+static uint32_t lc_focus = HAKIOS_CAMERA_NO_FOCUS;
+
+static bool
+vcm_pos(uint32_t p)
+{
+	if (p > 1023u) {
+		p = 1023u;
+	}
+	if (!i2_write8(lc_i2c8, LC_VCM_ADDR, 0x03, (uint8_t)(p >> 8)) || !i2_write8(lc_i2c8, LC_VCM_ADDR, 0x04, (uint8_t)(p & 0xff))) {
+		return false;
+	}
+	lc_focus = p;
+	return true;
+}
+
+static void
+vcm_on(void)
+{
+	static const uint8_t init[][2] = { { 0x02, 0x02 }, { 0x06, 0x40 }, { 0x07, 0x7c }, { 0x02, 0x00 }, { 0x10, 0x01 } };
+	int en = lc_pmic_rd(5, 0x1bc1), sel = lc_pmic_rd(5, 0x1d99);
+
+	printf("LAPIS CAM: AFVDD (MT6369 VIBR) as found: enable %#x, voltage %#x\n", en, sel);
+	if (en < 0 || sel < 0) {
+		printf("LAPIS CAM: AFVDD: MT6369 does not answer: no focus\n");
+		return;
+	}
+	if (!lc_pmic_wr(5, 0x1d99, (uint8_t)((sel & 0xf0) | 9)) || (!(en & 1) && !lc_pmic_wr(5, 0x1bc1, (uint8_t)(en | 1)))) {
+		printf("LAPIS CAM: AFVDD not switched on: no focus\n");
+		return;
+	}
+	lc_sleep_ms(3);
+	printf("LAPIS CAM: AFVDD now: enable %#x, voltage %#x\n", lc_pmic_rd(5, 0x1bc1), lc_pmic_rd(5, 0x1d99));
+	for (unsigned i = 0; i < sizeof(init) / sizeof(init[0]); i++) {
+		if (!i2_write8(lc_i2c8, LC_VCM_ADDR, init[i][0], init[i][1])) {
+			printf("LAPIS CAM: VCM: no answer at %#x (write %u): no focus\n", LC_VCM_ADDR, i);
+			return;
+		}
+		lc_sleep_ms(1);
+	}
+	if (!vcm_pos(LC_VCM_START)) {
+		printf("LAPIS CAM: VCM: position not written: no focus\n");
+		return;
+	}
+	printf("LAPIS CAM: VCM on, lens at %u (infinity 310, macro 702)\n", lc_focus);
+}
+
+/* k201: what /dev/hakios-camera gives: the whole sensor binned 2x2 (each colour's four pixels averaged) */
+#define LC_OUT_W            (LC_SV_W / 2u)
+#define LC_OUT_H            (LC_SV_H / 2u)
+#define LC_R10_STRIDE       (LC_OUT_W / 4u * 5u)
 static volatile uint32_t lc_live, lc_busy;
+static uint64_t lc_seq;
+static uint8_t *lc_r10;
+
+static bool
+lc_take(unsigned ms)
+{
+	for (unsigned t = 0; __atomic_exchange_n(&lc_busy, 1u, __ATOMIC_ACQ_REL); t += 2) {
+		if (t >= ms) {
+			return false;
+		}
+		lc_sleep_ms(2);
+	}
+	return true;
+}
+
+static void
+lc_give(void)
+{
+	__atomic_store_n(&lc_busy, 0u, __ATOMIC_RELEASE);
+}
+
+static void
+cam_header(struct hakios_camera_frame *h)
+{
+	bzero(h, sizeof(*h));
+	memcpy(h->magic, HAKIOS_CAMERA_MAGIC, 8);
+	h->header_bytes = sizeof(*h);
+	h->width = LC_OUT_W;
+	h->height = LC_OUT_H;
+	h->stride = LC_R10_STRIDE;
+	h->format = 1;
+	h->bayer = 2;                           /* GBRG */
+	h->black = 64;
+	h->sequence = lc_seq;
+	h->time = mach_absolute_time();
+	h->exposure_lines = lc_exp;
+	h->line_ns = LC_LINE_NS;
+	h->gain = lc_gain;
+	h->gain_unity = 0x20;
+	h->gain_max = 0x400;
+	h->frame_lines = h->frame_lines_min = h->frame_lines_max = LC_FRAME_LINES;
+	h->margin = LC_MARGIN;
+	h->sensor = 0;
+	h->focus = lc_focus;
+	memcpy(h->chip, "S5KHPE", 7);
+	h->darwin_back = 0;
+	h->darwin_front = HAKIOS_CAMERA_NONE;
+}
+
+/*
+ * k201: the frame CAMSV wrote (the whole 4080x3060, RAW14: 4 pixels in 7 bytes, LSB first) binned 2x2 into lc_r10 as
+ * MIPI RAW10, 2040x1530: each output 2x2 Bayer cell is a 4x4 block's, each of its pixels the average of that block's
+ * four of its colour (so GBRG stays GBRG, and the black level 1024 >> 4 = 64). The buffer is uncached: each line is
+ * copied in 64-bit loads to a cached copy, then unpacked from there.
+ */
+/*
+ * k202: k201 took ~130 ms a frame reading the write-combining (uncached) buffer: ~7 frames a second, and the Camera
+ * app's shutter never fired. The buffer is mapped a second time cacheable (lc_buf_c), only ever read, and cleaned +
+ * invalidated (FlushPoC_DcacheRegion, nothing dirty in it) before each frame is read, after CAMSV wrote it.
+ */
+extern void FlushPoC_DcacheRegion(vm_offset_t va, size_t length);
+static vm_offset_t lc_buf_c;
+
+static uint64_t lc_line_raw[2][(LC_SV_W * 14u / 8u + 63u) / 8u];
+static uint16_t lc_line_px[2][LC_SV_W];
+static uint64_t lc_conv_ns, lc_conv_count;
+
+static void
+cam_line(unsigned y, unsigned k)
+{
+	const volatile uint64_t *src = (const volatile uint64_t *)((lc_buf_c != 0 ? lc_buf_c : lc_buf) + (size_t)y * lc_stride);
+	const uint8_t *l = (const uint8_t *)lc_line_raw[k];
+	uint16_t *px = lc_line_px[k];
+	unsigned words = (LC_SV_W * 14u / 8u + 7u) / 8u;
+
+	for (unsigned i = 0; i < words; i++) {
+		lc_line_raw[k][i] = src[i];
+	}
+	for (unsigned x = 0; x < LC_SV_W; x += 4, l += 7) {
+		uint64_t w = 0;
+
+		for (unsigned i = 0; i < 7; i++) {
+			w |= (uint64_t)l[i] << (8 * i);
+		}
+		px[x] = (uint16_t)(w & 0x3fff);
+		px[x + 1] = (uint16_t)((w >> 14) & 0x3fff);
+		px[x + 2] = (uint16_t)((w >> 28) & 0x3fff);
+		px[x + 3] = (uint16_t)((w >> 42) & 0x3fff);
+	}
+}
+
+static void
+cam_to_raw10(void)
+{
+	uint64_t began = mach_absolute_time(), ns;
+
+	if (lc_buf_c != 0) {
+		FlushPoC_DcacheRegion(lc_buf_c, lc_stride * LC_SV_H);
+	}
+	for (unsigned oy = 0; oy < LC_OUT_H; oy++) {
+		/* output line oy = 2 cy + dy: input lines 4 cy + dy and 4 cy + dy + 2 */
+		unsigned y0 = (oy / 2u) * 4u + (oy & 1u);
+		uint8_t *o = lc_r10 + (size_t)oy * LC_R10_STRIDE;
+
+		cam_line(y0, 0);
+		cam_line(y0 + 2u, 1);
+		for (unsigned ox = 0; ox < LC_OUT_W; ox += 4, o += 5) {
+			uint8_t lo = 0;
+
+			for (unsigned i = 0; i < 4; i++) {
+				unsigned x = ox + i, x0 = (x / 2u) * 4u + (x & 1u);
+				uint32_t sum = (uint32_t)lc_line_px[0][x0] + lc_line_px[0][x0 + 2u] + lc_line_px[1][x0] + lc_line_px[1][x0 + 2u];
+				uint32_t v = sum >> 6;  /* the average (>> 2), 14 bits to 10 (>> 4) */
+
+				o[i] = (uint8_t)(v >> 2);
+				lo |= (uint8_t)((v & 3u) << (2 * i));
+			}
+			o[4] = lo;
+		}
+	}
+	absolutetime_to_nanoseconds(mach_absolute_time() - began, &ns);
+	lc_conv_ns += ns;
+	if (++lc_conv_count == 1 || lc_conv_count % 100 == 0) {
+		printf("LAPIS CAM: frame %llu binned to %ux%u in %llu ms (%llu ms each on average)\n", (unsigned long long)lc_conv_count,
+		    LC_OUT_W, LC_OUT_H, ns / 1000000, lc_conv_ns / lc_conv_count / 1000000);
+	}
+}
 
 static int
 cam_dev_open(__unused dev_t dev, __unused int flags, __unused int type, __unused struct proc *p)
 {
-	return __atomic_load_n(&lc_live, __ATOMIC_ACQUIRE) ? 0 : ENXIO;
+	return 0;
 }
 
 static int
@@ -1460,56 +1654,93 @@ cam_dev_close(__unused dev_t dev, __unused int flags, __unused int type, __unuse
 static int
 cam_dev_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 {
-	uint32_t frame = lc_stride * LC_SV_H;
+	struct hakios_camera_frame h;
+	uint64_t want = (uint64_t)uio_resid(uio);
 	int error;
 
-	if (!__atomic_load_n(&lc_live, __ATOMIC_ACQUIRE)) {
-		return ENXIO;
-	}
-	if ((uint64_t)uio_resid(uio) < frame) {
+	if (want < sizeof(h)) {
 		return EINVAL;
 	}
-	if (__atomic_exchange_n(&lc_busy, 1u, __ATOMIC_ACQ_REL)) {
-		return EBUSY;
+	if (!__atomic_load_n(&lc_live, __ATOMIC_ACQUIRE) || lc_r10 == NULL) {
+		lc_sleep_ms(1000);
+		return EAGAIN;
 	}
-	error = sv_grab(500) ? uiomove((caddr_t)lc_buf, (int)frame, uio) : EIO;
-	__atomic_store_n(&lc_busy, 0u, __ATOMIC_RELEASE);
+	if (want < sizeof(h) + (uint64_t)LC_R10_STRIDE * LC_OUT_H) {
+		cam_header(&h);
+		return uiomove((caddr_t)&h, (int)sizeof(h), uio);
+	}
+	if (!lc_take(1000)) {
+		return EAGAIN;
+	}
+	if (!sv_grab(500)) {
+		lc_give();
+		return EAGAIN;
+	}
+	lc_seq++;
+	cam_header(&h);
+	cam_to_raw10();
+	error = uiomove((caddr_t)&h, (int)sizeof(h), uio);
+	if (error == 0) {
+		error = uiomove((caddr_t)lc_r10, (int)(LC_R10_STRIDE * LC_OUT_H), uio);
+	}
+	lc_give();
 	return error;
 }
 
 static int
-cam_dev_ioctl(__unused dev_t dev, u_long cmd, caddr_t data, __unused int flag, __unused struct proc *p)
+cam_dev_write(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 {
-	uint32_t *v = (uint32_t *)(void *)data;
-	int error = 0;
+	struct hakios_camera_command c;
+	static unsigned said;
+	int error;
 
-	if (!__atomic_load_n(&lc_live, __ATOMIC_ACQUIRE)) {
-		return ENXIO;
+	if ((uint64_t)uio_resid(uio) < sizeof(c)) {
+		return EINVAL;
 	}
-	switch (cmd) {
-	case HAKIOS_CAM_SET:
-		if (__atomic_exchange_n(&lc_busy, 1u, __ATOMIC_ACQ_REL)) {
+	error = uiomove((caddr_t)&c, (int)sizeof(c), uio);
+	if (error != 0) {
+		return error;
+	}
+	uio_setresid(uio, 0);                   /* what follows (a KEEP's picture) is taken and dropped */
+	if (c.command == HAKIOS_CAMERA_FOCUS && lc_focus != HAKIOS_CAMERA_NO_FOCUS) {
+		static unsigned focus_said;
+
+		if (!lc_take(1000)) {
 			return EBUSY;
 		}
-		error = sensor_exposure(v[0], v[1]) ? 0 : EIO;
-		__atomic_store_n(&lc_busy, 0u, __ATOMIC_RELEASE);
+		error = vcm_pos(c.a) ? 0 : EIO;
+		lc_give();
+		if (focus_said++ < 40 || (focus_said % 100) == 0) {
+			printf("LAPIS CAM: focus %u%s\n", c.a, error ? " (not written)" : "");
+		}
 		return error;
-	case HAKIOS_CAM_INFO:
-		v[0] = LC_SV_W;
-		v[1] = LC_SV_H;
-		v[2] = lc_stride;
-		v[3] = lc_dt == 0x2b ? 10u : 14u;
-		v[4] = lc_exp;
-		v[5] = lc_gain;
-		return 0;
-	default:
-		return ENOTTY;
 	}
+	if (c.command != HAKIOS_CAMERA_EXPOSURE) {
+		if (said++ < 8) {
+			printf("LAPIS CAM: command %u (%u %u %u %u) taken, not done\n", c.command, c.a, c.b, c.c, c.d);
+		}
+		return 0;
+	}
+	if (!__atomic_load_n(&lc_live, __ATOMIC_ACQUIRE)) {
+		return 0;
+	}
+	if (c.a > LC_FRAME_LINES - LC_MARGIN) {
+		c.a = LC_FRAME_LINES - LC_MARGIN;
+	}
+	if (!lc_take(1000)) {
+		return EBUSY;
+	}
+	error = sensor_exposure(c.a, c.b) ? 0 : EIO;
+	lc_give();
+	if (said++ < 8 || (said % 200) == 0) {
+		printf("LAPIS CAM: exposure %u lines, gain %#x (asked %u, %#x)\n", lc_exp, lc_gain, c.a, c.b);
+	}
+	return error;
 }
 
 static const struct cdevsw cam_cdevsw = {
-	.d_open = cam_dev_open, .d_close = cam_dev_close, .d_read = cam_dev_read, .d_write = eno_rdwrt,
-	.d_ioctl = cam_dev_ioctl, .d_stop = eno_stop, .d_reset = eno_reset, .d_select = eno_select,
+	.d_open = cam_dev_open, .d_close = cam_dev_close, .d_read = cam_dev_read, .d_write = cam_dev_write,
+	.d_ioctl = eno_ioctl, .d_stop = eno_stop, .d_reset = eno_reset, .d_select = eno_select,
 	.d_mmap = eno_mmap, .d_strategy = eno_strat, .d_type = 0
 };
 
@@ -1522,9 +1753,25 @@ cam_dev_make(void)
 		printf("LAPIS CAM: /dev/hakios-camera cannot be made\n");
 		return;
 	}
+	printf("LAPIS CAM: /dev/hakios-camera made (RWFRAME1); frames once the sensor streams\n");
+}
+
+static void
+cam_dev_live(void)
+{
+	lc_r10 = kalloc_data(LC_R10_STRIDE * LC_OUT_H, Z_WAITOK);
+	if (lc_r10 == NULL) {
+		printf("LAPIS CAM: no memory for the RAW10 frame\n");
+		return;
+	}
+	vcm_on();
+	lc_buf_c = ml_io_map_unmappable((vm_offset_t)lc_buf_pa, lc_buf_size, VM_WIMG_DEFAULT);
+	if (lc_buf_c != 0) {
+		FlushPoC_DcacheRegion(lc_buf_c, lc_buf_size);
+	}
 	__atomic_store_n(&lc_live, 1u, __ATOMIC_RELEASE);
-	printf("LAPIS CAM: /dev/hakios-camera is up: %ux%u, stride %u, exposure %#x gain %#x; the sensor keeps streaming\n",
-	    LC_SV_W, LC_SV_H, lc_stride, lc_exp, lc_gain);
+	printf("LAPIS CAM: /dev/hakios-camera live: %ux%u RAW10 GBRG (the whole sensor binned 2x2), stride %u, exposure %u gain %#x; read %s\n",
+	    LC_OUT_W, LC_OUT_H, LC_R10_STRIDE, lc_exp, lc_gain, lc_buf_c != 0 ? "cached" : "uncached");
 }
 
 static void
@@ -1573,7 +1820,7 @@ stream_test(void)
 		}
 		lc_sleep_ms(100);
 	}
-	if (lc_sv != 0 && lc_mode >= 5) {
+	if (lc_sv != 0 && lc_mode == 5) {
 		sv_sweep();
 	}
 	if (lc_sv != 0 && lc_mode >= 6) {
@@ -1648,7 +1895,7 @@ lc_thread(void *arg __unused, wait_result_t wr __unused)
 		stream_test();
 	}
 	if (lc_sv != 0 && lc_mode >= 6) {
-		cam_dev_make();
+		cam_dev_live();
 		return;                                 /* powered and streaming: /dev/hakios-camera's */
 	}
 	if (lc_sv != 0) {
@@ -1669,6 +1916,9 @@ hakios_lapis_camera_init(void)
 	(void)PE_parse_boot_argn("lapiscam_delay", &lc_delay, sizeof(lc_delay));
 	(void)PE_parse_boot_argn("lapiscam_dt", &lc_dt, sizeof(lc_dt));
 	(void)PE_parse_boot_argn("lapiscam_buf", &lc_buf_want, sizeof(lc_buf_want));
+	if (lc_mode >= 6) {
+		cam_dev_make();                 /* now: cameracaptured looks for it when it starts */
+	}
 	if (kernel_thread_start(lc_thread, NULL, &thread) == KERN_SUCCESS) {
 		thread_deallocate(thread);
 		printf("LAPIS CAM: in %d s\n", lc_delay);

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""libhakios_orient27.py SRC_DIR: hakios's hid_orientation.h (in a copy of its userland src, ~/ios27/obj/src) made to
+"""libhakios_orient27.py SRC_DIR (k150: also the compass, hid_compass.h; k167: the ambient light, hid_als.h): hakios's hid_orientation.h (in a copy of its userland src, ~/ios27/obj/src) made to
 give iOS 27's locationd an orientation it can read.
 
 k148 (2026-12-08): with locationd running at last, it said "Received invalid orientation 0" for every event of ours.
@@ -11,6 +11,8 @@ function of its own for this: IOHIDEventCreateDeviceOrientationEventWithUsage. I
 the arguments are tried as (allocator, time, usage, options), then (allocator, time, page, usage, options), then the
 old way, and the first whose usage reads back is kept (said once on the console).
 """
+import os
+import shutil
 import sys
 
 OLD_SEND_START = '/* One orientation (1..6) sent through SERVICE, carrying the time STAMP. False: an event could not be made. */'
@@ -95,16 +97,40 @@ orientation_send(IOHIDServiceClientRef service, int orientation, uint64_t stamp)
 
 
 def main():
-    path = sys.argv[1].rstrip('/') + '/hid_orientation.h'
+    src = sys.argv[1].rstrip('/')
+    path = src + '/hid_orientation.h'
     s = open(path).read()
     if 'libhakios_orient27' in s:
-        print('already done')
-        return
-    a = s.index(OLD_SEND_START)
-    b = s.index(OLD_SEND_END)
-    s = s[:a] + NEW_SEND + s[b:]
-    open(path, 'w').write(s)
-    print('hid_orientation.h: iOS 27 orientation events')
+        print('hid_orientation.h: already done')
+    else:
+        a = s.index(OLD_SEND_START)
+        b = s.index(OLD_SEND_END)
+        s = s[:a] + NEW_SEND + s[b:]
+        open(path, 'w').write(s)
+        print('hid_orientation.h: iOS 27 orientation events')
+    # k150: the compass service (device/xnu27-userland/hid_compass.h), beside the gyroscope's
+    shutil.copyfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'hid_compass.h'), src + '/hid_compass.h')
+    path = src + '/inject.c'
+    s = open(path).read()
+    if 'hid_compass.h' not in s:
+        a = '#include "hid_gyro.h"\n'
+        b = '\t\tgyro_start(client);'
+        assert s.count(a) == 1 and s.count(b) == 1
+        s = s.replace(a, a + '#include "hid_compass.h"\n')
+        s = s.replace(b, '\t\tcompass_start(client);         /* (lapis k150: the magnetometer: hid_compass.h) */\n' + b)
+        open(path, 'w').write(s)
+        print('inject.c: the compass service')
+    # k167: the ambient light service (device/xnu27-userland/hid_als.h), beside the compass's
+    shutil.copyfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'hid_als.h'), src + '/hid_als.h')
+    s = open(path).read()
+    if 'hid_als.h' not in s:
+        a = '#include "hid_compass.h"\n'
+        b = '\t\tcompass_start(client);'
+        assert s.count(a) == 1 and s.count(b) == 1
+        s = s.replace(a, a + '#include "hid_als.h"\n')
+        s = s.replace(b, '\t\tals_start(client);             /* (lapis k167: the ambient light: hid_als.h) */\n' + b)
+        open(path, 'w').write(s)
+        print('inject.c: the ambient light service')
 
 
 if __name__ == '__main__':

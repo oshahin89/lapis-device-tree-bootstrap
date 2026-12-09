@@ -355,3 +355,12 @@ Plan when the GPU is taken up again, in order:
 3. CPU-side cost per submission: sync_all_maps cleans every mapping (350 maps, 74 MB, ~2.2 ms) before each submission -- clean only what the CPU wrote (Mesa's pools, the plug-in's buffers), not textures uploaded once.
 4. First-use costs: ordinary pipelines still compile on the render thread (5-80 ms); a specialisation takes 0.1-5 s on the workers (each translates the 93 KB AIR again for new constants: translate once per AIR with function constants as loads, then fold).
 5. Display ticks: SpringBoard's UIKit inProcessAnimationManager waits for a tick during the stalls; re-check once 2-4 are done before chasing it on its own.
+
+## G4 taken up again (2026-12-09, the user's call): k205-k208
+
+metal=1 on today's system boots and is smooth in Settings and on the home pages (k205). The freezes were memory
+address space, not the GPU: ramfs's pages fragmented the kernel's shared data range and LapisGPU could not get its
+full-screen buffers; k207 empties /private/var/dirs_cleaner at boot and moves ramfs to the private range first.
+What is left is first-use cost: uber-shader specialisations (0.1-2.8 s) leave draws out (icons flicker) for the
+first minute; k208 keeps finished NIR on disk across boots (lapis_target.c spec_load/spec_save). Details and next
+steps: device/lapis_ios27_k195_k208.md.
