@@ -11,6 +11,10 @@
  * k118: Settings waits in lockdown_set_value's recvfrom: lockdownd never answers. Its log stops at start-up
  * ("dirtied by changing -UseRaptorCerts") and its CPU time stands still. So in lockdownd every thread's stack is
  * said 30 s and 90 s after it starts (k119).
+ *
+ * k211: SpringBoard too. From k207 on (GPU on), a few seconds after the unlock the screen stands still and touches do
+ * nothing, while backboardd goes on drawing and the touches reach it: SpringBoard's main thread, watched from 20 s
+ * after its start (its own start-up keeps it busy longer than 3 s), and every thread's stack at 60 s and 90 s.
  */
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
@@ -119,6 +123,9 @@ static void *
 watch(void *unused)
 {
 	(void)unused;
+	if (strcmp(getprogname(), "SpringBoard") == 0) {
+		sleep(20);
+	}
 	for (;;) {
 		unsigned long before = atomic_load(&answered);
 		unsigned waited = 0, dumped = 0;
@@ -147,11 +154,12 @@ watch(void *unused)
 static void *
 dump_all(void *unused)
 {
-	static const unsigned at[] = { 30, 90 };
+	static const unsigned at_lockdownd[] = { 30, 90 }, at_springboard[] = { 60, 90 };
+	const unsigned *at = strcmp(getprogname(), "SpringBoard") == 0 ? at_springboard : at_lockdownd;
 	unsigned slept = 0;
 
 	(void)unused;
-	for (unsigned k = 0; k < sizeof(at) / sizeof(at[0]); k++) {
+	for (unsigned k = 0; k < 2; k++) {
 		thread_act_array_t threads;
 		mach_msg_type_number_t count = 0;
 		mach_port_t self = mach_thread_self();
@@ -193,8 +201,11 @@ hangdump_start(void)
 		}
 		return;
 	}
-	if (name == NULL || strcmp(name, "Preferences") != 0) {
+	if (name == NULL || (strcmp(name, "Preferences") != 0 && strcmp(name, "SpringBoard") != 0)) {
 		return;
+	}
+	if (strcmp(name, "SpringBoard") == 0 && pthread_create(&thread, NULL, dump_all, NULL) == 0) {
+		pthread_detach(thread);
 	}
 	main_thread = mach_thread_self();
 	if (pthread_create(&thread, NULL, watch, NULL) == 0) {
