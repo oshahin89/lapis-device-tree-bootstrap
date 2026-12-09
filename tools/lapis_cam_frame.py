@@ -3,9 +3,11 @@
 
 usage: lapis_cam_frame.py kNN_sweetlog.bin OUTDIR
 
-Part A: the whole grab window binned 8x (the 2x2 Bayer cell of each 8x8 block), part B: the centre 1:1.
-Writes, per part: a grey image of the raw values and one half-size colour image for each Bayer order (the sensor's
-is not known yet), stretched between the 1st and 99.5th percentile with a 2.2 gamma. Pure Python (zlib PNG).
+Part A: the whole grab window binned 8x (the 2x2 Bayer cell of each 8x8 block), part B: the centre 1:1;
+parts C-F (k194): the exposure sweep, binned as A.
+Writes, per part: a grey image of the raw values and one half-size colour image for each Bayer order (the main
+camera, 4080x3060 S5KHPE, is GBRG per Android's colorFilterArrangement), stretched between the 1st and 99.5th percentile with a 2.2 gamma; and *_grey_fixed.png on one fixed scale (black level 1024 to full scale) so exposures
+compare. Pure Python (zlib PNG).
 """
 import base64
 import re
@@ -22,7 +24,7 @@ def newest_boot_text(blob: bytes) -> str:
 
 def parts(text: str):
     found = {}
-    for m in re.finditer(r"LAPIS IMG ([AB]) begin (\d+) (\d+) bits (\d+) bytes (\d+)", text):
+    for m in re.finditer(r"LAPIS IMG ([A-Z]) begin (\d+) (\d+) bits (\d+) bytes (\d+)", text):
         found[m.group(1)] = dict(start=m.start(), w=int(m.group(2)), h=int(m.group(3)), bits=int(m.group(4)),
                                  size=int(m.group(5)), lines={})
     for p, info in found.items():
@@ -67,6 +69,9 @@ def main():
         print(f"part {p}: {w}x{h} {info['bits']}-bit, min {min(v)} max {max(v)} mean {sum(v) / len(v):.1f}")
         st = stretcher(v)
         png(out / f"part{p}_grey.png", w, h, ([st(px(x, y)) for x in range(w)] for y in range(h)), 1)
+        full = (1 << info["bits"]) - 1
+        fixed = lambda q: int(255 * min(max((q - 1024) / (full - 1024), 0.0), 1.0) ** (1 / 2.2))   # black 1024
+        png(out / f"part{p}_grey_fixed.png", w, h, ([fixed(px(x, y)) for x in range(w)] for y in range(h)), 1)
         for order in ("RGGB", "BGGR", "GRBG", "GBRG"):
             pos = {}
             for i, c in enumerate(order):
