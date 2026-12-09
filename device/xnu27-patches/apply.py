@@ -1428,6 +1428,19 @@ def lapis_touch(root):
     shutil.copyfile(os.path.join(here, 'lapis_touch/lapis_sound.c'), os.path.join(board, 'lapis_sound.c'))
     shutil.copyfile(os.path.join(here, 'lapis_touch/lapis_cpufreq.c'), os.path.join(board, 'lapis_cpufreq.c'))
     shutil.copyfile(os.path.join(here, 'lapis_touch/lapis_haptic.c'), os.path.join(board, 'lapis_haptic.c'))
+    shutil.copyfile(os.path.join(here, 'lapis_touch/lapis_camera.c'), os.path.join(board, 'lapis_camera.c'))
+    # k172: MediaTek's SENINF set-up for the main camera, recorded (lapis_touch/lapis_seninf_seq.h)
+    shutil.copyfile(os.path.join(here, 'lapis_touch/lapis_seninf_seq.h'), os.path.join(board, 'lapis_seninf_seq.h'))
+    # k171: Android's writes to the S5KHPE (not in the repository: Samsung's patch is in them) as lapis_s5khpe_seq.h
+    seq_path = os.path.join(repo, 'device/captures/lapis_s5khpe_stream_seq_2026-12-08.bin')
+    seq = open(seq_path, 'rb').read() if os.path.exists(seq_path) else b''
+    with open(os.path.join(board, 'lapis_s5khpe_seq.h'), 'w') as out:
+        out.write("/* lapis k171: generated from device/captures/lapis_s5khpe_stream_seq_2026-12-08.bin (Android's writes "
+                  "to the S5KHPE, i2c trace + imgsensor.ko tables) */\n")
+        out.write('static const unsigned char lapis_s5khpe_seq[] = {\n')
+        for off in range(0, len(seq), 16):
+            out.write('\t' + ', '.join(f'0x{x:02x}' for x in seq[off:off + 16]) + ',\n')
+        out.write('%s};\n' % ('' if seq else '\t0,\n'))
     shutil.copyfile(os.path.join(here, 'lapis_touch/lapis_gpu.c'), os.path.join(board, 'lapis_gpu.c'))
     shutil.copyfile(os.path.join(here, 'lapis_touch/LapisGPU.cpp'), os.path.join(root, 'iokit/Kernel/LapisGPU.cpp'))
     edit(root, 'iokit/conf/files', 'iokit/Kernel/BoardBattery.cpp\t\t\toptional iokitcpp\n',
@@ -1453,6 +1466,7 @@ def lapis_touch(root):
          'bsd/dev/board/lapis_sound.c\tstandard\n'
          'bsd/dev/board/lapis_cpufreq.c\tstandard\n'
          'bsd/dev/board/lapis_haptic.c\tstandard\n'
+         'bsd/dev/board/lapis_camera.c\tstandard\n'
          'bsd/dev/board/lapis_gpu.c\tstandard\n'
          'bsd/dev/board/nt38771_report_parser.c\tstandard\n'
          'bsd/dev/board/nt38771_touch_state.c\tstandard\n'
@@ -1478,6 +1492,8 @@ def lapis_touch(root):
          '\t\thakios_lapis_haptic_init();\n'
          '\t\textern void hakios_lapis_gpu_init(void);\t/* apply.py 15: the Mali, boot-arg lapisgpu=1 */\n'
          '\t\thakios_lapis_gpu_init();\n'
+         '\t\textern void hakios_lapis_camera_init(void);\t/* k170: the main camera, boot-arg lapiscam=N */\n'
+         '\t\thakios_lapis_camera_init();\n'
          '\t}\n', before=False)
     # 13: the CPU frequency (lapis_touch/lapis_cpufreq.c): the big cluster's DVFS domain enabled as Android's
     # mediatek-cpufreq-hw does, and a LUT index asked for; boot-arg lapisbig=1, first of the drivers
