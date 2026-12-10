@@ -31,8 +31,11 @@ def analyze(log):
           f"{sum(f[4] != f[5] for f in tail if int(f[5], 16))}")
     targets = [(int(t), f == "1" and r == "0" and failed == "0")
                for _, t, f, r, failed, *_ in TARGET.findall(log)]
-    handoff = [(int(m[3]), int(m[6]), int(m[8]), int(m[9]))
-               for m in HANDOFF.finditer(log) if m[1] == "B"]
+    handoff = []
+    for match in HANDOFF.finditer(log):
+        role, _, done, _, _, _, draws, _, skipped, errors, _, _ = match.groups()
+        if role == "B":
+            handoff.append(tuple(map(int, (done, draws, skipped, errors))))
     for label, lo, hi in (("before", start - 5_000_000, start),
                           ("first", start, min(start + 5_000_000, end + 1)),
                           ("rest", start + 5_000_000, end + 1)):
