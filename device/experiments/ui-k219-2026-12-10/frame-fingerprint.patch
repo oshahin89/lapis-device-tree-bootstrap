@@ -1,0 +1,37 @@
+--- a/iokit/Kernel/MiniIOMobileFramebuffer.cpp
++++ b/iokit/Kernel/MiniIOMobileFramebuffer.cpp
+@@ -1252,0 +1253,20 @@
++/* Sparse RGB fingerprints; no pixels are retained or emitted. */
++static uint32_t
++lapisDiagFrameTag(const uint8_t *base, uint32_t stride, uint32_t width, uint32_t height)
++{
++	if (!base || !width || !height || width > stride / 4 ||
++	    (stride & 3) || ((uintptr_t)base & 3)) {
++		return 0;
++	}
++	uint32_t h = 2166136261u;
++	for (unsigned gy = 0; gy < 12; gy++) {
++		const uint32_t y = (uint64_t)height * (2 * gy + 1) / 24;
++		const volatile uint32_t *row = (const volatile uint32_t *)(base + (size_t)y * stride);
++		for (unsigned gx = 0; gx < 12; gx++) {
++			const uint32_t x = (uint64_t)width * (2 * gx + 1) / 24;
++			h = (h ^ (row[x] & 0xffffffu)) * 16777619u;
++		}
++	}
++	return h;
++}
++
+@@ -1258,0 +1279,5 @@
++		if (gTouchLat) {
++			hakios_tl("tl: light at %llu src %08x fbmem %08x dim %u\n",
++			    micros(mach_absolute_time()), lapisDiagFrameTag(fBackBuffer, fRowBytes, fPanelWidth, fPanelHeight),
++			    lapisDiagFrameTag(fBase, fRowBytes, fPanelWidth, fPanelHeight), hakios_backlight_dim());
++		}
+@@ -2040,0 +2066,7 @@
++	if (gTouchLat && fGraphics) {
++		hakios_tl("tl: pixels %u at %llu src %08x fbmem %08x dim %u surf0 %u gen0 %u layers %x\n",
++		    swapWord(swap, SWAP_ID), micros(mach_absolute_time()),
++		    lapisDiagFrameTag(fBackBuffer, fRowBytes, fPanelWidth, fPanelHeight),
++		    lapisDiagFrameTag(fBase, fRowBytes, fPanelWidth, fPanelHeight), hakios_backlight_dim(),
++		    surfaces[0] ? surfaces[0]->sid : 0, surfaces[0] ? surfaces[0]->drawn : 0, layers);
++	}
