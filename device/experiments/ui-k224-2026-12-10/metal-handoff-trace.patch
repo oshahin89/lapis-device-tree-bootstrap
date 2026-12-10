@@ -1,0 +1,268 @@
+--- a/tools/lapis_metal/lapis_hakios_metal.c
++++ b/tools/lapis_metal/lapis_hakios_metal.c
+@@ -629,7 +629,14 @@
+ #define DIAG_TARGETS 8
+ struct diag_target { unsigned sid, flags; };
+ 
++/* Bounded metadata only. D=accepted draw, C=clear path, S=omitted shader draw,
++ * E=backend error. Slot 31 means no fragment texture was supplied. */
++#define HANDOFF_EDGES 8
++struct handoff_edge { unsigned dst, src, slot, seed, fallback, store; char kind; };
++
+ struct hakios_metal_cb {
++	struct handoff_edge handoff[HANDOFF_EDGES];
++	unsigned handoff_used, handoff_extra, handoff_counts[4];
+ 	struct diag_target targets[DIAG_TARGETS];
+ 	unsigned target_count;
+ 	bool targets_overflow, target_trace;
+@@ -663,6 +670,9 @@
+ static void note_target_op(hakios_metal_cb *cb, const struct op *o);
+ static void say_targets(const hakios_metal_cb *cb, bool had_fence, int result, uint64_t done_us);
+ static bool target_trace_on;
++static char handoff_role;
++static void handoff_op(hakios_metal_cb *cb, const struct op *o, int result);
++static void say_handoff(const hakios_metal_cb *cb, bool fence, int result, uint64_t done);
+ 
+ static uint64_t
+ target_us(void)
+@@ -676,11 +686,18 @@
+ static void
+ find_hangdump(void)
+ {
+-	if (strcmp(getprogname(), "backboardd") == 0) {
++	const char *name = getprogname();
++	const bool backboard = name && strcmp(name, "backboardd") == 0;
++	const char role = backboard ? 'B' : name && strcmp(name, "Preferences") == 0 ? 'P' :
++	    name && strcmp(name, "SpringBoard") == 0 ? 'S' : 0;
++	if (role) {
+ 		char args[1024] = {0};
+ 		size_t size = sizeof(args) - 1;
+-		target_trace_on = sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 &&
+-		    strstr(args, "touch_lat=1") != NULL;
++		if (sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && strstr(args, "touch_lat=1") != NULL)
++			handoff_role = role;
++	}
++	if (backboard) {
++		target_trace_on = handoff_role == 'B';
+ 		hangdump_progress = (void (*)(int))dlsym(RTLD_DEFAULT, "lapis_hangdump_metal_progress");
+ 		if (!hangdump_progress) {
+ 			void *handle = dlopen("/hakios/lib/libhakios-hangdump.dylib", RTLD_NOLOAD | RTLD_LAZY);
+@@ -770,6 +787,8 @@
+ 		int64_t wait_end = now_ns();
+ 		if (cb->target_trace)
+ 			say_targets(cb, cb->fence != NULL, r, target_us());
++		if (cb->handoff_used)
++			say_handoff(cb, cb->fence != NULL, r, target_us());
+ 		say_slow(cb, wait_start, wait_end, r);
+ 		if (cb->fence)
+ 			lapis_gpu_fence_free(q->device->gpu, cb->fence);
+@@ -1064,7 +1083,7 @@
+ 	cb->commit_ns = now_ns();
+ 	pthread_once(&hangdump_once, find_hangdump);
+ 	cb->target_trace = target_trace_on;
+-	if (cb->target_trace)
++	if (cb->target_trace || handoff_role)
+ 		cb->target_commit_us = target_us();
+ 	if (hangdump_progress) {
+ 		hangdump_progress(0);
+@@ -1115,11 +1134,15 @@
+ 				break;
+ 			}
+ 			case OP_DRAW:
+-			case OP_CLEAR:
++			case OP_CLEAR: {
+ 				last_pass = pass_first_draw(last_pass, o->draw);
+-				if (run_draw(gpu, o->kind, o->draw, cb->error, sizeof(cb->error)) != 0)
++				int draw_result = run_draw(gpu, o->kind, o->draw, cb->error, sizeof(cb->error));
++				if (handoff_role)
++					handoff_op(cb, o, draw_result);
++				if (draw_result != 0)
+ 					cb->failed = true;
+ 				break;
++			}
+ 			case OP_BLIT:
+ 				if (lapis_gpu_tex_copy(gpu, tex_of(o->tb), o->rect[5], o->rect[6], o->rect[7], tex_of(o->ta), o->rect[0], o->rect[1],
+ 				    o->rect[2], o->rect[3], o->rect[4]) != 0) {
+@@ -1512,7 +1535,7 @@
+ static unsigned long long refreshes, refresh_skips, refresh_ns;
+ 
+ static void
+-texture_refresh(hakios_metal_texture *t)
++texture_refresh(hakios_metal_texture *t, uint32_t *observed_seed)
+ {
+ 	if (!t || (!t->backing && !t->backing_surface))
+ 		return;
+@@ -1535,6 +1558,8 @@
+ 			memcpy(t->backing_copy, src, n);
+ 	} else if (t->backing_surface) {
+ 		uint32_t seed = IOSurfaceGetSeed(t->backing_surface);
++		if (observed_seed)
++			*observed_seed = seed;
+ 		if (seed == t->backing_seed)
+ 			return;
+ 		if (IOSurfaceLock(t->backing_surface, kIOSurfaceLockReadOnly, NULL) == 0) {
+@@ -1583,7 +1608,7 @@
+ 	t->backing = buffer_ref(buffer);
+ 	t->backing_offset = offset;
+ 	t->backing_row = bytes_per_row;
+-	texture_refresh(t);
++	texture_refresh(t, NULL);
+ 	return t;
+ }
+ EXPORT unsigned hakios_metal_texture_origin(hakios_metal_texture *t) { return t && t->surface ? 1 : 0; }
+@@ -1803,7 +1828,7 @@
+ 				c->backing_surface = sref;
+ 				c->backing_seed = IOSurfaceGetSeed(sref) - 1;
+ 				c->surface = surface_id;
+-				texture_refresh(c);
++				texture_refresh(c, NULL);
+ 				return c;
+ 			}
+ 			hakios_metal_texture_free(c);
+@@ -2519,10 +2544,93 @@
+ 	struct lapis_gpu_draw_args args;
+ 	/* the references the draw holds */
+ 	hakios_metal_buffer *bufs[63];        /* 31 vertex, 31 fragment, the index buffer */
++	uint32_t handoff_fseed[31];
+ 	hakios_metal_texture *texs[62];
+ 	hakios_metal_sampler *samps[32];
+ };
+ 
++static bool
++handoff_large(const hakios_metal_texture *t)
++{
++	return t && t->surface && ((t->width >= 960 && t->height >= 1800) ||
++	    (t->width >= 1800 && t->height >= 960));
++}
++
++static void
++handoff_edge(hakios_metal_cb *cb, unsigned dst, const hakios_metal_texture *src,
++    unsigned slot, char kind, unsigned store, unsigned seed)
++{
++	const bool fallback = src && src->backing_surface;
++	const struct handoff_edge new = { dst, src ? src->surface : 0, slot,
++	    seed, fallback, store, kind };
++	for (unsigned i = 0; i < cb->handoff_used; i++) {
++		const struct handoff_edge *e = &cb->handoff[i];
++		if (e->dst == new.dst && e->src == new.src && e->slot == new.slot &&
++		    e->seed == new.seed && e->fallback == new.fallback && e->store == new.store && e->kind == new.kind)
++			return;
++	}
++	if (cb->handoff_used == HANDOFF_EDGES) {
++		cb->handoff_extra++;
++		return;
++	}
++	cb->handoff[cb->handoff_used++] = new;
++}
++
++static void
++handoff_op(hakios_metal_cb *cb, const struct op *o, int result)
++{
++	const struct draw *d = o->draw;
++	if (!d || !handoff_large(d->target))
++		return;
++	char kind = result ? 'E' : o->kind == OP_DRAW ? 'D' : 'C';
++	unsigned store = d->dontcare_store & 1;   /* requested not to store, not proof of effective writeback */
++	cb->handoff_counts[result ? 3 : o->kind == OP_DRAW ? 0 : 1]++;
++	bool any = false;
++	if (o->kind == OP_DRAW) {
++		for (unsigned i = 0; i < 31; i++) {
++			if (d->texs[31 + i]) {
++				handoff_edge(cb, d->target->surface, d->texs[31 + i], i, kind, store, d->handoff_fseed[i]);
++				any = true;
++			}
++		}
++	}
++	if (!any)
++		handoff_edge(cb, d->target->surface, NULL, 31, kind, store, 0);
++}
++
++static void
++say_handoff(const hakios_metal_cb *cb, bool fence, int result, uint64_t done)
++{
++	static unsigned lines;
++	const unsigned limit = handoff_role == 'B' ? 1900 : 260;
++	unsigned nline = __atomic_fetch_add(&lines, 1, __ATOMIC_RELAXED);
++	if (nline == limit) {
++		char end[48];
++		int n = snprintf(end, sizeof(end), "tl: H cap %c %u\n", handoff_role, limit);
++		if (n > 0 && (size_t)n < sizeof(end))
++			(void)!write(2, end, (size_t)n);
++	}
++	if (nline >= limit)
++		return;
++	char line[512];
++	int n = snprintf(line, sizeof(line), "tl: H %c c %llu d %llu f %u r %d fail %u n %u/%u/%u/%u extra %u",
++	    handoff_role, (unsigned long long)cb->target_commit_us, (unsigned long long)done,
++	    (unsigned)fence, result, (unsigned)cb->failed, cb->handoff_counts[0], cb->handoff_counts[1],
++	    cb->handoff_counts[2], cb->handoff_counts[3], cb->handoff_extra);
++	if (n < 0 || (size_t)n >= sizeof(line) - 1)
++		return;
++	for (unsigned i = 0; i < cb->handoff_used; i++) {
++		const struct handoff_edge *e = &cb->handoff[i];
++		int k = snprintf(line + n, sizeof(line) - (size_t)n, " %c:%u:%u:%u:%u:%u:%u", e->kind,
++		    e->dst, e->src, e->slot, e->fallback, e->seed, e->store);
++		if (k < 0 || (size_t)k >= sizeof(line) - (size_t)n - 1)
++			return;
++		n += k;
++	}
++	line[n++] = '\n';
++	(void)!write(2, line, (size_t)n);
++}
++
+ /* Target identity only: no mapped addresses, pixel bytes, new locks or GPU reads. */
+ static void
+ note_target(hakios_metal_cb *cb, const hakios_metal_texture *tex, unsigned flags)
+@@ -2848,7 +2956,7 @@
+ 	if (!sw || !sh || sx > fw || sw > fw - sx || sy > fh || sh > fh - sy || dx > tw || dw > tw - dx || dy > th ||
+ 	    dh > th - dy)
+ 		return refuse(cb, "a blit outside a texture");
+-	texture_refresh(from);
++	texture_refresh(from, NULL);
+ 	struct op *o = op_add(cb, OP_BLIT);
+ 	o->ta = texture_ref(from);
+ 	o->tb = texture_ref(to);
+@@ -2919,10 +3027,24 @@
+ 		return refuse(cb, "more than 31 buffers or textures, or 16 samplers, in a stage");
+ 	if (!count || !instance_count)
+ 		return hakios_metal_cb_clear(cb, pass);   /* nothing drawn: what the pass's Clear does, if it has one */
++	pthread_once(&hangdump_once, find_hangdump);
+ 	bool skip;
+ 	struct lapis_gpu_render *render = program_render_for(program, fs_buffers, fs_offsets, fs_count, &skip);
+-	if (!render && skip)
+-		return hakios_metal_cb_clear(cb, pass);   /* (its shaders are being compiled: left out, the pass's Clear kept) */
++	if (!render && skip) {
++		if (cb && handoff_role && handoff_large(pass->color0)) {
++			cb->handoff_counts[2]++;
++			bool any = false;
++			for (unsigned i = 0; i < fs_texture_count; i++) {
++				if (fs_textures[i]) {
++					handoff_edge(cb, pass->color0->surface, fs_textures[i], i, 'S', pass->store_action == 0, 0);
++					any = true;
++				}
++			}
++			if (!any)
++				handoff_edge(cb, pass->color0->surface, NULL, 31, 'S', pass->store_action == 0, 0);
++		}
++		return hakios_metal_cb_clear(cb, pass);
++	}
+ 	if (!render)
+ 		return refuse(cb, "%s", last_error);
+ 	struct draw *d = calloc(1, sizeof(*d));
+@@ -2963,14 +3085,14 @@
+ 	}
+ 	for (unsigned i = 0; i < 31; i++) {
+ 		if (cb->vtex[i]) {
+-			texture_refresh(cb->vtex[i]);
++			texture_refresh(cb->vtex[i], NULL);
+ 			d->texs[i] = texture_ref(cb->vtex[i]);
+ 			a->vtex[i] = cb->vtex[i]->t;
+ 		}
+ 	}
+ 	for (unsigned i = 0; i < fs_texture_count; i++) {
+ 		if (fs_textures[i]) {
+-			texture_refresh(fs_textures[i]);
++			texture_refresh(fs_textures[i], handoff_role ? &d->handoff_fseed[i] : NULL);
+ 			d->texs[31 + i] = texture_ref(fs_textures[i]);
+ 			a->ftex[i] = fs_textures[i]->t;
+ 		}
