@@ -1,0 +1,127 @@
+--- a/tools/lapis_metal/lapis_hakios_metal.c
++++ b/tools/lapis_metal/lapis_hakios_metal.c
+@@ -637,6 +637,9 @@
+ 
+ struct hakios_metal_cb {
+ 	struct content_probe probes[3];
++	struct content_probe xr_probe;
++	uint32_t xr_pitch;
++	bool xr_ambiguous;
+ 	unsigned probe_count;
+ 	int64_t spec_deadline_ns, spec_wait_ns;
+ 	unsigned spec_outcomes[6];
+@@ -798,7 +801,7 @@
+ 			say_handoff(cb, cb->fence != NULL, r, target_us());
+ 		if (cb->spec_deadline_ns || cb->spec_outcomes[4])
+ 			say_spec_wait(cb);
+-		if (cb->fence && r == 0 && !cb->failed && cb->probe_count)
++		if (cb->fence && r == 0 && !cb->failed && (cb->probe_count || cb->xr_probe.sid))
+ 			sample_content(cb, target_us());
+ 		say_slow(cb, wait_start, wait_end, r);
+ 		if (cb->fence)
+@@ -2721,9 +2724,87 @@
+ 	return tag;
+ }
+ 
++/* Exact grid and word order of the k221 presenter, prior to XR conversion. */
++static uint32_t
++xr_presentation_tag(const uint8_t *base, size_t stride, size_t w, size_t h)
++{
++	uint32_t tag = 2166136261u;
++	for (unsigned gy = 0; gy < 12; ++gy) {
++		size_t y = h * (2 * gy + 1) / 24;
++		const volatile uint64_t *row = (const volatile uint64_t *)(base + y * stride);
++		for (unsigned gx = 0; gx < 12; ++gx) {
++			uint64_t px = row[w * (2 * gx + 1) / 24];
++			tag = (tag ^ (uint32_t)px) * 16777619u;
++			tag = (tag ^ (uint32_t)(px >> 32)) * 16777619u;
++		}
++	}
++	return tag;
++}
++
++/* This observes the CPU alias: no GPU readback, forced cache sync, pixel
++ * dump, or promise that later GPU writes cannot race the two short reads. */
++static void
++sample_present_xr(const hakios_metal_cb *cb, uint64_t done)
++{
++	const struct content_probe *p = &cb->xr_probe;
++	if (!p->sid || cb->xr_ambiguous)
++		return;
++	static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
++	static uint64_t last;
++	static unsigned count;
++	uint64_t at = target_us();
++	if (at < 82000000)
++		return;
++	pthread_mutex_lock(&lock);
++	bool allow = count < 190 && (!last || (at > last && at - last >= 400000));
++	if (allow) {
++		last = at;
++		++count;
++	}
++	pthread_mutex_unlock(&lock);
++	if (!allow)
++		return;
++
++	unsigned status = 1;
++	uint32_t seed0 = 0, seed1 = 0, tag = 0;
++	IOSurfaceRef ref = IOSurfaceLookup(p->sid);
++	const IOSurfaceLockOptions opts = kIOSurfaceLockReadOnly | kIOSurfaceLockAvoidSync;
++	if (ref) {
++		status = 2;
++		if (IOSurfaceLock(ref, opts, &seed0) == kIOSurfaceSuccess) {
++			const uint8_t *base = IOSurfaceGetBaseAddress(ref);
++			size_t w = IOSurfaceGetWidth(ref), h = IOSurfaceGetHeight(ref);
++			size_t stride = IOSurfaceGetBytesPerRow(ref), size = IOSurfaceGetAllocSize(ref);
++			status = 3;
++			if (base && !((uintptr_t)base & 7) && !(stride & 7) &&
++			    w == p->width && h == p->height && w == 1242 && h == 2688 &&
++			    IOSurfaceGetPixelFormat(ref) == 0x26773461u &&
++			    IOSurfaceGetPlaneCount(ref) == 0 && stride == cb->xr_pitch &&
++			    stride >= w * 8 && stride <= size && h <= size / stride) {
++				tag = xr_presentation_tag(base, stride, w, h);
++				status = tag == xr_presentation_tag(base, stride, w, h) ? 0 : 4;
++			}
++			if (IOSurfaceUnlock(ref, opts, &seed1) != kIOSurfaceSuccess)
++				status = 5;
++			else if (status == 0 && seed0 != seed1)
++				status = 4;
++		}
++		CFRelease(ref);
++	}
++	char line[230];
++	int n = snprintf(line, sizeof(line),
++	    "tl: X sid %u c %llu d %llu at %llu end %llu pitch %u status %u seed %u/%u tag %08x\n",
++	    p->sid, (unsigned long long)cb->target_commit_us, (unsigned long long)done,
++	    (unsigned long long)at, (unsigned long long)target_us(), cb->xr_pitch,
++	    status, seed0, seed1, status == 0 ? tag : 0);
++	if (n > 0 && (size_t)n < sizeof(line))
++		(void)!write(2, line, (size_t)n);
++}
++
+ static void
+ sample_content(const hakios_metal_cb *cb, uint64_t done)
+ {
++	sample_present_xr(cb, done);
+ 	for (unsigned i = 0; i < cb->probe_count; ++i) {
+ 		const struct content_probe *p = &cb->probes[i];
+ 		uint64_t t0 = target_us();
+@@ -2778,6 +2859,17 @@
+ 	cb->handoff_counts[result ? 3 : o->kind == OP_DRAW ? 0 : 1]++;
+ 	if (handoff_role == 'B' && !result && o->kind == OP_DRAW && !store)
+ 		want_content(cb, d->target, 'P');
++	const hakios_metal_texture *rt = d->target;
++	if (handoff_role == 'B' && !result && o->kind == OP_DRAW && !store &&
++	    !rt->backing_surface && (rt->format == 552 || rt->format == 553) &&
++	    rt->width == 1242 && rt->height == 2688 && rt->bpp == 8 && rt->pitch) {
++		if (cb->xr_probe.sid && (cb->xr_probe.sid != rt->surface || cb->xr_pitch != rt->pitch))
++			cb->xr_ambiguous = true;
++		else {
++			cb->xr_probe = (struct content_probe){rt->surface, rt->width, rt->height, 'X'};
++			cb->xr_pitch = rt->pitch;
++		}
++	}
+ 	bool any = false;
+ 	if (o->kind == OP_DRAW) {
+ 		for (unsigned i = 0; i < 31; i++) {
