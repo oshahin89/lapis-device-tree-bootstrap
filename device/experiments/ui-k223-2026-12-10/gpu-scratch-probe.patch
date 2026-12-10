@@ -1,0 +1,149 @@
+--- a/tools/lapis_metal/lapis_hakios_metal.c
++++ b/tools/lapis_metal/lapis_hakios_metal.c
+@@ -633,7 +633,12 @@
+ 	struct diag_target targets[DIAG_TARGETS];
+ 	unsigned target_count;
+ 	bool targets_overflow, target_trace;
+-	uint64_t target_commit_us;
++	uint64_t target_commit_us, probe_us;
++	hakios_metal_texture *probe_source; /* borrowed from the retained ops */
++	struct lapis_gpu_tex *probe_scratch;
++	void *probe_fence;
++	unsigned probe_sid, probe_jobs;
++	int probe_status;
+ 	hakios_metal_queue *queue;
+ 	struct op *ops;
+ 	unsigned num_ops, cap_ops;
+@@ -661,6 +666,9 @@
+ 
+ static void say_slow(hakios_metal_cb *cb, int64_t wait_start, int64_t wait_end, int result);
+ static void note_target_op(hakios_metal_cb *cb, const struct op *o);
++static void probe_target_note(hakios_metal_cb *cb, const struct op *o);
++static void probe_submit(hakios_metal_cb *cb, struct lapis_gpu *gpu);
++static void probe_complete(hakios_metal_cb *cb, struct lapis_gpu *gpu, int render_result);
+ static void say_targets(const hakios_metal_cb *cb, bool had_fence, int result, uint64_t done_us);
+ static bool target_trace_on;
+ 
+@@ -781,6 +789,8 @@
+ 				snprintf(cb->error, sizeof(cb->error), "the GPU did not finish in 10 s");
+ 			}
+ 		}
++		if (cb->probe_us)
++			probe_complete(cb, q->device->gpu, r);
+ 		ops_release(cb);
+ 		cb_finish(cb, status);
+ 		if (hangdump_progress) {
+@@ -1134,6 +1144,8 @@
+ 			int64_t elapsed = now_ns() - op_start;
+ 			if (cb->target_trace && !cb->failed)
+ 				note_target_op(cb, o);
++			if (cb->target_trace && !cb->failed)
++				probe_target_note(cb, o);
+ 			cb->op_ns[o->kind] += elapsed;
+ 			if (elapsed > cb->max_op_ns) {
+ 				cb->max_op_ns = elapsed;
+@@ -1150,6 +1162,8 @@
+ 		int64_t flush_start = now_ns();
+ 		cb->fence = lapis_gpu_flush(gpu);
+ 		cb->flush_ns = now_ns() - flush_start;
++		if (cb->target_trace && !cb->failed && cb->fence && cb->probe_source)
++			probe_submit(cb, gpu);
+ 		pthread_mutex_unlock(&submit_lock);
+ 	}
+ 	pthread_mutex_lock(&cb->lock);
+@@ -2576,6 +2590,95 @@
+ 	(void)!write(2, line, (size_t)n);
+ }
+ 
++/* Sample three 12x12 XR10 tiles, copied into a private texture in the same
++ * serialized submit section, after the render flush and before the next
++ * batch. Never write into the source. A separate fence owns the copy. */
++#define TILE_SIDE 12
++#define TILE_COUNT 3
++static void
++probe_target_note(hakios_metal_cb *cb, const struct op *o)
++{
++	const struct draw *d = o->draw;
++	if ((o->kind != OP_DRAW && o->kind != OP_CLEAR) || !d)
++		return;
++	for (unsigned i = 0; i < 8; ++i) {
++		hakios_metal_texture *t = i ? d->more[i - 1] : d->target;
++		if (t && t->t && t->surface && !t->backing_surface && d->levels[i] == 0 &&
++		    t->width == 1242 && t->height == 2688 && t->bpp == 8 &&
++		    (t->format == 552 || t->format == 553))
++			cb->probe_source = t;
++	}
++}
++
++static void
++probe_submit(hakios_metal_cb *cb, struct lapis_gpu *gpu)
++{
++	/* Protected by submit_lock. Delay startup, then at most once per two
++	 * seconds; prefer the other swap surface, but don't starve one surface. */
++	static uint64_t last_us;
++	static unsigned last_sid;
++	hakios_metal_texture *s = cb->probe_source;
++	const uint64_t now = target_us();
++	if (now < 85000000 || now - last_us < (s->surface == last_sid ? 4000000 : 2000000))
++		return;
++	last_us = cb->probe_us = now;
++	last_sid = cb->probe_sid = s->surface;
++	cb->probe_status = -1;
++	cb->probe_scratch = lapis_gpu_tex_new3(gpu, TILE_SIDE, TILE_SIDE * TILE_COUNT, s->format, 1, 2);
++	if (!cb->probe_scratch)
++		return;
++	uint32_t before = lapis_gpu_submits();
++	cb->probe_status = 0;
++	for (unsigned i = 0; i < TILE_COUNT; ++i) {
++		unsigned x = (i + 1) * s->width / 4 - TILE_SIDE / 2;
++		unsigned y = (i + 1) * s->height / 4 - TILE_SIDE / 2;
++		if (lapis_gpu_tex_copy(gpu, cb->probe_scratch, 0, 0, i * TILE_SIDE, s->t, 0, x, y,
++		    TILE_SIDE, TILE_SIDE) != 0) {
++			cb->probe_status = -2;
++			break;
++		}
++	}
++	cb->probe_fence = lapis_gpu_flush(gpu);
++	cb->probe_jobs = lapis_gpu_submits() - before;
++	if (!cb->probe_fence && !cb->probe_status)
++		cb->probe_status = -3;
++}
++
++static void
++probe_complete(hakios_metal_cb *cb, struct lapis_gpu *gpu, int render_result)
++{
++	uint32_t tag = 0;
++	int rc = cb->probe_status;
++	if (cb->probe_fence) {
++		int copy_result = lapis_gpu_fence_wait(gpu, cb->probe_fence, 50000000);
++		lapis_gpu_fence_free(gpu, cb->probe_fence);
++		if (!rc && copy_result)
++			rc = -4;
++	}
++	if (!rc && render_result)
++		rc = -5;
++	if (!rc) {
++		uint64_t tile[TILE_SIDE * TILE_SIDE * TILE_COUNT];
++		if (lapis_gpu_tex_read(gpu, cb->probe_scratch, 0, 0, TILE_SIDE, TILE_SIDE * TILE_COUNT,
++		    tile, TILE_SIDE * sizeof(tile[0])) != 0) {
++			rc = -6;
++		} else {
++			tag = 2166136261u;
++			for (unsigned i = 0; i < TILE_SIDE * TILE_SIDE * TILE_COUNT; ++i) {
++				tag = (tag ^ (uint32_t)tile[i]) * 16777619u;
++				tag = (tag ^ (uint32_t)(tile[i] >> 32)) * 16777619u;
++			}
++		}
++	}
++	if (cb->probe_scratch)
++		lapis_gpu_tex_free(gpu, cb->probe_scratch);
++	char line[180];
++	int k = snprintf(line, sizeof(line), "tl: R sid %u at %llu done %llu tag %08x jobs %u rc %d\n",
++	    cb->probe_sid, (unsigned long long)cb->probe_us, (unsigned long long)target_us(), tag, cb->probe_jobs, rc);
++	if (k > 0 && (size_t)k < sizeof(line))
++		(void)!write(2, line, (size_t)k);
++}
++
+ /* The fence wait measures what remains after the completion worker gets the buffer. */
+ static void
+ say_slow(hakios_metal_cb *cb, int64_t wait_start, int64_t wait_end, int result)
