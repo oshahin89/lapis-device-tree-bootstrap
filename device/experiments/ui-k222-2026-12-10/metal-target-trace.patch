@@ -1,0 +1,132 @@
+--- a/tools/lapis_metal/lapis_hakios_metal.c
++++ b/tools/lapis_metal/lapis_hakios_metal.c
+@@ -626,7 +626,14 @@
+ 	bool stop;
+ };
+ 
++#define DIAG_TARGETS 8
++struct diag_target { unsigned sid, flags; };
++
+ struct hakios_metal_cb {
++	struct diag_target targets[DIAG_TARGETS];
++	unsigned target_count;
++	bool targets_overflow, target_trace;
++	uint64_t target_commit_us;
+ 	hakios_metal_queue *queue;
+ 	struct op *ops;
+ 	unsigned num_ops, cap_ops;
+@@ -653,6 +660,15 @@
+ };
+ 
+ static void say_slow(hakios_metal_cb *cb, int64_t wait_start, int64_t wait_end, int result);
++static void note_target_op(hakios_metal_cb *cb, const struct op *o);
++static void say_targets(const hakios_metal_cb *cb, bool had_fence, int result, uint64_t done_us);
++static bool target_trace_on;
++
++static uint64_t
++target_us(void)
++{
++	return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000;
++}
+ 
+ static pthread_once_t hangdump_once = PTHREAD_ONCE_INIT;
+ static void (*hangdump_progress)(int);
+@@ -661,6 +677,10 @@
+ find_hangdump(void)
+ {
+ 	if (strcmp(getprogname(), "backboardd") == 0) {
++		char args[1024] = {0};
++		size_t size = sizeof(args) - 1;
++		target_trace_on = sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 &&
++		    strstr(args, "touch_lat=1") != NULL;
+ 		hangdump_progress = (void (*)(int))dlsym(RTLD_DEFAULT, "lapis_hangdump_metal_progress");
+ 		if (!hangdump_progress) {
+ 			void *handle = dlopen("/hakios/lib/libhakios-hangdump.dylib", RTLD_NOLOAD | RTLD_LAZY);
+@@ -748,6 +768,8 @@
+ 		int64_t wait_start = now_ns();
+ 		int r = cb->fence ? lapis_gpu_fence_wait(q->device->gpu, cb->fence, 10ull * 1000000000ull) : 0;
+ 		int64_t wait_end = now_ns();
++		if (cb->target_trace)
++			say_targets(cb, cb->fence != NULL, r, target_us());
+ 		say_slow(cb, wait_start, wait_end, r);
+ 		if (cb->fence)
+ 			lapis_gpu_fence_free(q->device->gpu, cb->fence);
+@@ -1041,6 +1063,9 @@
+ 	cb->context = context;
+ 	cb->commit_ns = now_ns();
+ 	pthread_once(&hangdump_once, find_hangdump);
++	cb->target_trace = target_trace_on;
++	if (cb->target_trace)
++		cb->target_commit_us = target_us();
+ 	if (hangdump_progress) {
+ 		hangdump_progress(0);
+ 	}
+@@ -1107,6 +1132,8 @@
+ 				break;
+ 			}
+ 			int64_t elapsed = now_ns() - op_start;
++			if (cb->target_trace && !cb->failed)
++				note_target_op(cb, o);
+ 			cb->op_ns[o->kind] += elapsed;
+ 			if (elapsed > cb->max_op_ns) {
+ 				cb->max_op_ns = elapsed;
+@@ -2496,6 +2523,59 @@
+ 	hakios_metal_sampler *samps[32];
+ };
+ 
++/* Target identity only: no mapped addresses, pixel bytes, new locks or GPU reads. */
++static void
++note_target(hakios_metal_cb *cb, const hakios_metal_texture *tex, unsigned flags)
++{
++	if (!tex)
++		return;
++	const unsigned sid = tex->surface;
++	flags |= tex->backing_surface != NULL ? 8u : 0u;
++	for (unsigned i = 0; i < cb->target_count; ++i) {
++		if (cb->targets[i].sid == sid) {
++			cb->targets[i].flags |= flags;
++			return;
++		}
++	}
++	if (cb->target_count == DIAG_TARGETS) {
++		cb->targets_overflow = true;
++		return;
++	}
++	cb->targets[cb->target_count++] = (struct diag_target){sid, flags};
++}
++
++static void
++note_target_op(hakios_metal_cb *cb, const struct op *o)
++{
++	if ((o->kind == OP_DRAW || o->kind == OP_CLEAR) && o->draw) {
++		unsigned flags = o->kind == OP_DRAW ? 1u : 2u;
++		note_target(cb, o->draw->target, flags);
++		for (unsigned i = 0; i < 7; ++i)
++			note_target(cb, o->draw->more[i], flags);
++	} else if (o->kind == OP_BLIT) {
++		note_target(cb, o->tb, 4u);
++	}
++}
++
++static void
++say_targets(const hakios_metal_cb *cb, bool had_fence, int result, uint64_t done_us)
++{
++	char line[256];
++	int n = snprintf(line, sizeof(line), "tl: K c %llu d %llu f %u r %d fail %u ops %u subs %u omit %u targets",
++	    (unsigned long long)cb->target_commit_us, (unsigned long long)done_us, (unsigned)had_fence, result,
++	    (unsigned)cb->failed, cb->num_ops, cb->inner_submits, (unsigned)cb->targets_overflow);
++	if (n < 0 || (size_t)n >= sizeof(line) - 1)
++		return;
++	for (unsigned i = 0; i < cb->target_count; ++i) {
++		int k = snprintf(line + n, sizeof(line) - (size_t)n, " %u:%x", cb->targets[i].sid, cb->targets[i].flags);
++		if (k < 0 || (size_t)k >= sizeof(line) - (size_t)n - 1)
++			return;
++		n += k;
++	}
++	line[n++] = '\n';
++	(void)!write(2, line, (size_t)n);
++}
++
+ /* The fence wait measures what remains after the completion worker gets the buffer. */
+ static void
+ say_slow(hakios_metal_cb *cb, int64_t wait_start, int64_t wait_end, int result)
