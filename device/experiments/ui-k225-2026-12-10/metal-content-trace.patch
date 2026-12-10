@@ -1,0 +1,165 @@
+--- a/tools/lapis_metal/lapis_hakios_metal.c
++++ b/tools/lapis_metal/lapis_hakios_metal.c
+@@ -633,8 +633,11 @@
+  * E=backend error. Slot 31 means no fragment texture was supplied. */
+ #define HANDOFF_EDGES 8
+ struct handoff_edge { unsigned dst, src, slot, seed, fallback, store; char kind; };
++struct content_probe { uint32_t sid, width, height; char kind; };
+ 
+ struct hakios_metal_cb {
++	struct content_probe probes[3];
++	unsigned probe_count;
+ 	struct handoff_edge handoff[HANDOFF_EDGES];
+ 	unsigned handoff_used, handoff_extra, handoff_counts[4];
+ 	struct diag_target targets[DIAG_TARGETS];
+@@ -673,6 +676,7 @@
+ static char handoff_role;
+ static void handoff_op(hakios_metal_cb *cb, const struct op *o, int result);
+ static void say_handoff(const hakios_metal_cb *cb, bool fence, int result, uint64_t done);
++static void sample_content(const hakios_metal_cb *cb, uint64_t done);
+ 
+ static uint64_t
+ target_us(void)
+@@ -789,6 +793,8 @@
+ 			say_targets(cb, cb->fence != NULL, r, target_us());
+ 		if (cb->handoff_used)
+ 			say_handoff(cb, cb->fence != NULL, r, target_us());
++		if (cb->fence && r == 0 && !cb->failed && cb->probe_count)
++			sample_content(cb, target_us());
+ 		say_slow(cb, wait_start, wait_end, r);
+ 		if (cb->fence)
+ 			lapis_gpu_fence_free(q->device->gpu, cb->fence);
+@@ -2576,6 +2582,117 @@
+ 	cb->handoff[cb->handoff_used++] = new;
+ }
+ 
++/* Only select full-size direct BGRA textures. Hold no new references:
++ * the command buffer keeps the target and its source textures alive. */
++static void
++want_content(hakios_metal_cb *cb, const hakios_metal_texture *t, char kind)
++{
++	if (!handoff_large(t) || t->bpp != 4 || t->backing_surface)
++		return;
++	for (unsigned i = 0; i < cb->probe_count; ++i)
++		if (cb->probes[i].sid == t->surface && cb->probes[i].kind == kind)
++			return;
++	if (cb->probe_count < sizeof(cb->probes) / sizeof(cb->probes[0]))
++		cb->probes[cb->probe_count++] = (struct content_probe){t->surface, t->width, t->height, kind};
++}
++
++/* Completion thread; never wait for or queue more GPU work. Local
++ * IOSurface locks do not exclude GPU producers. A stable digest is
++ * a sampled CPU observation, not a guarantee of fresh GPU memory. */
++static bool
++budget_content(uint32_t sid, char kind, uint64_t at)
++{
++	static struct { uint32_t sid; char kind; unsigned count; uint64_t last; } seen[64];
++	static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
++	static unsigned total;
++	bool allow = false;
++	pthread_mutex_lock(&lock);
++	if (total < 96) {
++		for (unsigned i = 0; i < sizeof(seen) / sizeof(seen[0]); ++i) {
++			if (seen[i].sid && (seen[i].sid != sid || seen[i].kind != kind))
++				continue;
++			if (!seen[i].sid || (seen[i].count < 6 && at >= seen[i].last + 350000)) {
++				seen[i].sid = sid;
++				seen[i].kind = kind;
++				seen[i].last = at;
++				++seen[i].count;
++				++total;
++				allow = true;
++			}
++			break;
++		}
++	}
++	pthread_mutex_unlock(&lock);
++	return allow;
++}
++
++static uint32_t
++bgra_content_tag(const uint8_t *base, size_t stride, size_t w, size_t h, unsigned *varied, unsigned *lit)
++{
++	uint32_t tag = 2166136261u, first = 0;
++	unsigned n = 0;
++	*varied = *lit = 0;
++	for (unsigned y = 0; y < 8; ++y) {
++		size_t row = h * (2 * y + 1) / 16;
++		const volatile uint32_t *p = (const volatile uint32_t *)(base + row * stride);
++		for (unsigned x = 0; x < 8; ++x) {
++			uint32_t word = p[w * (2 * x + 1) / 16];
++			if (n++ == 0)
++				first = word;
++			*varied += word != first;
++			*lit += (word & 0x00ffffffu) != 0;
++			tag = (tag ^ word) * 16777619u;
++		}
++	}
++	return tag;
++}
++
++static void
++sample_content(const hakios_metal_cb *cb, uint64_t done)
++{
++	for (unsigned i = 0; i < cb->probe_count; ++i) {
++		const struct content_probe *p = &cb->probes[i];
++		uint64_t t0 = target_us();
++		if (!budget_content(p->sid, p->kind, t0))
++			continue;
++		unsigned status = 1, varied = 0, lit = 0, extra_v = 0, extra_l = 0;
++		uint32_t seed0 = 0, seed1 = 0, tag = 0;
++		IOSurfaceRef ref = IOSurfaceLookup(p->sid);
++		const IOSurfaceLockOptions opts = kIOSurfaceLockReadOnly | kIOSurfaceLockAvoidSync;
++		if (ref) {
++			status = 2;
++			if (IOSurfaceLock(ref, opts, &seed0) == kIOSurfaceSuccess) {
++				const uint8_t *base = IOSurfaceGetBaseAddress(ref);
++				size_t w = IOSurfaceGetWidth(ref), h = IOSurfaceGetHeight(ref);
++				size_t stride = IOSurfaceGetBytesPerRow(ref), size = IOSurfaceGetAllocSize(ref);
++				status = 3;
++				if (base && !((uintptr_t)base & 3) && !(stride & 3) &&
++				    w == p->width && h == p->height && w <= 4096 && h <= 4096 &&
++				    w >= 8 && h >= 8 && IOSurfaceGetPixelFormat(ref) == 0x42475241u &&
++				    IOSurfaceGetPlaneCount(ref) == 0 && IOSurfaceGetBytesPerElement(ref) == 4 &&
++				    stride >= w * 4 && stride <= size && h <= size / stride) {
++					tag = bgra_content_tag(base, stride, w, h, &varied, &lit);
++					uint32_t again = bgra_content_tag(base, stride, w, h, &extra_v, &extra_l);
++					status = tag == again && varied == extra_v && lit == extra_l ? 0 : 4;
++				}
++				if (IOSurfaceUnlock(ref, opts, &seed1) != kIOSurfaceSuccess)
++					status = 5;
++				else if (status == 0 && seed0 != seed1)
++					status = 4;
++			}
++			CFRelease(ref);
++		}
++		char line[240];
++		int n = snprintf(line, sizeof(line),
++		    "tl: Q %c sid %u c %llu d %llu at %llu end %llu status %u seed %u/%u tag %08x var %u lit %u\n",
++		    p->kind, p->sid, (unsigned long long)cb->target_commit_us, (unsigned long long)done,
++		    (unsigned long long)t0, (unsigned long long)target_us(), status, seed0, seed1,
++		    status == 0 ? tag : 0, status == 0 ? varied : 0, status == 0 ? lit : 0);
++		if (n > 0 && (size_t)n < sizeof(line))
++			(void)!write(2, line, (size_t)n);
++	}
++}
++
+ static void
+ handoff_op(hakios_metal_cb *cb, const struct op *o, int result)
+ {
+@@ -2585,10 +2702,15 @@
+ 	char kind = result ? 'E' : o->kind == OP_DRAW ? 'D' : 'C';
+ 	unsigned store = d->dontcare_store & 1;   /* requested not to store, not proof of effective writeback */
+ 	cb->handoff_counts[result ? 3 : o->kind == OP_DRAW ? 0 : 1]++;
++	if (handoff_role == 'B' && !result && o->kind == OP_DRAW && !store)
++		want_content(cb, d->target, 'P');
+ 	bool any = false;
+ 	if (o->kind == OP_DRAW) {
+ 		for (unsigned i = 0; i < 31; i++) {
+ 			if (d->texs[31 + i]) {
++				if (handoff_role == 'B' && !result && !store &&
++				    (d->target->format == 552 || d->target->format == 553))
++					want_content(cb, d->texs[31 + i], 'C');
+ 				handoff_edge(cb, d->target->surface, d->texs[31 + i], i, kind, store, d->handoff_fseed[i]);
+ 				any = true;
+ 			}
