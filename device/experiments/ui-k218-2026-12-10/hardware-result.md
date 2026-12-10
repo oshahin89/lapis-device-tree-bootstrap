@@ -20,3 +20,23 @@ This is strong evidence of contention while fetching the Launch Services
 store; the stack samples do not prove exact owner identity, reseed duration,
 or the cause of later visible flicker. The nonfatal GPU 0x858 event occurred
 later. Keep the raw capture out of Git.
+
+## Separate post-unlock freeze, user reproduction
+
+The user clarified that Home worked briefly, then swiping down opened
+Spotlight search. Returning to Home triggered the visible freeze. This
+is after the startup lock contention, not a description of it.
+The capture contains Spotlight starting, but no anchor for its dismissal
+or the exact moment Home stopped responding. No later 3-second
+SpringBoard main-queue stall was logged after the observed unlock.
+
+Two later frame-ready gaps were approximately 60 s and 55 s; the
+following frames completed display in about 22 ms. No touch-post
+markers (tl: p) fall inside either gap. The tl: a markers are not proof
+of touch, so these could be idle periods and cannot be assigned to the
+reported freeze. The next A/B should use the same boot: confirm a Home
+swipe works, open Spotlight, dismiss it without typing, and immediately
+try that same Home swipe. Correlate Search visible/dismiss, Home
+reactivation, first touch report/routing, and frame submission/completion
+on the same time base. Do not infer a GPU fault or change Launch Services
+or cache policy from the startup trace alone.
