@@ -15,3 +15,7 @@ Operator: unlocked normally, reached Home, opened search, and the picture froze 
 ## Next diagnostic
 
 Verify the port's model/resource lookup in the installed system and test a narrowly scoped correction if the path is missing or unresolved. Independently compare the incoming render surface with the composed framebuffer at the **same** swap, keeping the current display path and no wallpaper/scanout/shader changes. That separates stale pixels arriving from the render server from pixels lost or left stale in the framebuffer path. A replay of the same gesture with search closed and then with the keyboard open is the control. The Spotlight abort is the strongest nearby lead, not proof of the cause of all transition freezes.
+
+## Search resource preflight (host only)
+
+Both compiled model directories are present in the original extracted root but absent from the full and pruned image staging trees, where the corresponding model metadata plists remain. Disassembly shows the lookup reads the `SpotlightServices` asset group before passing the selected path to Foundation. This strengthens the missing-path hypothesis; it does not establish the actual mounted image's contents or the exception's argument. Verify the mounted system and the asset resolver before packaging an isolated restoration. Do not replace the full system image for this test.
