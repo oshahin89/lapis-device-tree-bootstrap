@@ -54,3 +54,26 @@ content, missing write-back, and stale CPU visibility before changing
 conversion, panel, shader or Spotlight settings. Keep k222 available
 for a repeat and correlate the user's last visible screen with the
 late time window before asserting the visual onset.
+
+## Operator follow-up: freeze on Home while opening Settings
+
+Unlock and Home were visibly working. After several left/right Home
+swipes, the operator tried to open Settings but the displayed picture
+remained on Home. This supplies the visible result absent from the
+original capture report. Earlier swipe windows had multiple changing
+input and framebuffer tags; the later flat interval began at frame 457
+(151.979 s).
+
+Immediately after the first two flat frame records, at about 152 s,
+the log reports an unbalanced SpringBoard appearance transition and
+begins watching the Settings (`Preferences`) main thread. A nearby BGRA
+surface was imported and received a separately fenced render batch
+(surface 8502, completed at 152.528 s); the display swaps continued to
+consume the usual surfaces 1 and 4, with unchanged sampled source RGB.
+That surface is temporally associated with the launch, not proven to
+belong to Settings or meant to be scanned out directly. This shows the
+tap was not merely ignored at the system level. The warning and nearby
+shader specialization/omitted-draw messages are leads, not proven
+causes. Inspect the app-surface-to-display composition and store path
+during the transition, rather than treating this as a lock-screen
+failure or a Settings-only problem.
