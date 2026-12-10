@@ -1,0 +1,215 @@
+--- a/tools/lapis_metal/lapis_hakios_metal.c
++++ b/tools/lapis_metal/lapis_hakios_metal.c
+@@ -638,6 +638,8 @@
+ struct hakios_metal_cb {
+ 	struct content_probe probes[3];
+ 	unsigned probe_count;
++	int64_t spec_deadline_ns, spec_wait_ns;
++	unsigned spec_outcomes[6];
+ 	struct handoff_edge handoff[HANDOFF_EDGES];
+ 	unsigned handoff_used, handoff_extra, handoff_counts[4];
+ 	struct diag_target targets[DIAG_TARGETS];
+@@ -677,6 +679,7 @@
+ static void handoff_op(hakios_metal_cb *cb, const struct op *o, int result);
+ static void say_handoff(const hakios_metal_cb *cb, bool fence, int result, uint64_t done);
+ static void sample_content(const hakios_metal_cb *cb, uint64_t done);
++static void say_spec_wait(const hakios_metal_cb *cb);
+ 
+ static uint64_t
+ target_us(void)
+@@ -793,6 +796,8 @@
+ 			say_targets(cb, cb->fence != NULL, r, target_us());
+ 		if (cb->handoff_used)
+ 			say_handoff(cb, cb->fence != NULL, r, target_us());
++		if (cb->spec_deadline_ns || cb->spec_outcomes[4])
++			say_spec_wait(cb);
+ 		if (cb->fence && r == 0 && !cb->failed && cb->probe_count)
+ 			sample_content(cb, target_us());
+ 		say_slow(cb, wait_start, wait_end, r);
+@@ -1966,6 +1971,7 @@
+ 	struct lapis_gpu_constant *vs_consts, *fs_consts;
+ 	struct lapis_gpu_render_desc desc;
+ 	pthread_mutex_t lock;
++	pthread_cond_t spec_changed;
+ 	struct lapis_gpu_render *render;       /* for desc as it is now; NULL when desc changed since */
+ 	struct lapis_gpu_render *old[MAX_RENDERS];   /* earlier ones, which recorded draws may still name */
+ 	unsigned num_old;
+@@ -2007,6 +2013,7 @@
+ 		free(p->fs);
+ 		free(p->vs_consts);
+ 		free(p->fs_consts);
++		pthread_cond_destroy(&p->spec_changed);
+ 		pthread_mutex_destroy(&p->lock);
+ 		free(p);
+ 	}
+@@ -2058,6 +2065,7 @@
+ 		p->render = NULL;
+ 	}
+ 	p->gen++;
++	pthread_cond_broadcast(&p->spec_changed);
+ 	if (p->num_specs) {
+ 		struct lapis_gpu_render **r = realloc(p->retired, (p->num_retired + p->num_specs) * sizeof(*r));
+ 		if (r) {
+@@ -2154,6 +2162,7 @@
+ 			}
+ 		}
+ 		n = p->num_specs;
++		pthread_cond_broadcast(&p->spec_changed);
+ 		pthread_mutex_unlock(&p->lock);
+ 		if (current)
+ 			spec_say(p, n, r, why, ns);
+@@ -2196,12 +2205,68 @@
+ 	(void)once;
+ }
+ 
++enum spec_outcome { SPEC_READY, SPEC_TIMEOUT, SPEC_DIRTY, SPEC_MISSING, SPEC_FULL, SPEC_WAIT_ERROR };
++#define SPEC_BUDGET_NS 200000000LL
++
++/* Called under p->lock before encoding the draw or taking a GPU or
++ * submit lock. Condwait drops p->lock; never retain an entry pointer. */
++static struct lapis_gpu_render *
++spec_wait_locked(hakios_metal_program *p, const uint8_t *key, unsigned gen,
++    int64_t deadline, enum spec_outcome *outcome)
++{
++	for (;;) {
++		if (p->gen != gen) {
++			*outcome = SPEC_DIRTY;
++			return NULL;
++		}
++		unsigned i = 0;
++		while (i < p->num_specs && memcmp(p->specs[i].key, key, p->spec_len) != 0)
++			i++;
++		if (i == p->num_specs) {
++			*outcome = SPEC_MISSING;
++			return NULL;
++		}
++		if (p->specs[i].render) {
++			*outcome = SPEC_READY;
++			return p->specs[i].render;
++		}
++		int64_t left = deadline - now_ns();
++		if (left <= 0) {
++			*outcome = SPEC_TIMEOUT;
++			return NULL;
++		}
++		struct timespec until = { .tv_sec = left / 1000000000LL, .tv_nsec = left % 1000000000LL };
++		int err = pthread_cond_timedwait_relative_np(&p->spec_changed, &p->lock, &until);
++		if (err != 0 && err != ETIMEDOUT) {
++			*outcome = SPEC_WAIT_ERROR;
++			return NULL;
++		}
++	}
++}
++
++static void
++say_spec_wait(const hakios_metal_cb *cb)
++{
++	static unsigned emitted;
++	if (__atomic_fetch_add(&emitted, 1, __ATOMIC_RELAXED) >= 120)
++		return;
++	char line[180];
++	int n = snprintf(line, sizeof(line),
++	    "tl: J c %llu us %llu ready %u timeout %u dirty %u missing %u full %u err %u\n",
++	    (unsigned long long)cb->target_commit_us, (unsigned long long)(cb->spec_wait_ns / 1000),
++	    cb->spec_outcomes[SPEC_READY], cb->spec_outcomes[SPEC_TIMEOUT],
++	    cb->spec_outcomes[SPEC_DIRTY], cb->spec_outcomes[SPEC_MISSING],
++	    cb->spec_outcomes[SPEC_FULL], cb->spec_outcomes[SPEC_WAIT_ERROR]);
++	if (n > 0 && (size_t)n < sizeof(line))
++		(void)!write(2, line, (size_t)n);
++}
++
+ /* the shaders for a draw whose fragment buffers are BUFFERS: an uber shader's specialisation for what its deciding
+  * buffer holds (compiled now, the first time: a few hundred ms, not panfrost's 15 s and more for the whole); any other
+  * program's own */
+ static struct lapis_gpu_render *
+ program_render_for(hakios_metal_program *p, hakios_metal_buffer *const *buffers, const uint64_t *offsets, unsigned count,
+-    bool *skip)
++    hakios_metal_cb *wait_cb, bool *skip)
+ {
+ 	*skip = false;
+ 	if (p->spec_binding < 0)
+@@ -2215,32 +2280,40 @@
+ 	memset(key, 0, sizeof(key));
+ 	for (unsigned i = 0; i < p->spec_len; i++)
+ 		key[i] = p->spec_mask[i] ? bytes[at + i] : 0;
++	struct lapis_gpu_render *r = NULL;
+ 	pthread_mutex_lock(&p->lock);
+-	for (unsigned i = 0; i < p->num_specs; i++)
+-		if (memcmp(p->specs[i].key, key, p->spec_len) == 0) {
+-			struct lapis_gpu_render *r = p->specs[i].render;
+-			pthread_mutex_unlock(&p->lock);
+-			if (!r) {
+-				*skip = true;   /* (being compiled) */
+-				__atomic_add_fetch(&specs_skipped, 1, __ATOMIC_RELAXED);
+-			}
+-			return r;
+-		}
+-	if (p->num_specs >= LAPIS_MAX_SPECS) {
+-		pthread_mutex_unlock(&p->lock);
+-		*skip = true;           /* (64 contents of the buffer: past them, left out rather than the whole compiled) */
+-		__atomic_add_fetch(&specs_skipped, 1, __ATOMIC_RELAXED);
+-		return NULL;
++	unsigned i = 0;
++	while (i < p->num_specs && memcmp(p->specs[i].key, key, p->spec_len) != 0)
++		i++;
++	if (i < p->num_specs)
++		r = p->specs[i].render;
++	else if (p->num_specs >= LAPIS_MAX_SPECS) {
++		if (wait_cb)
++			wait_cb->spec_outcomes[SPEC_FULL]++;
++		goto finished;
++	} else {
++		if (!p->specs)
++			p->specs = calloc(LAPIS_MAX_SPECS, sizeof(*p->specs));
++		memcpy(p->specs[p->num_specs].key, key, sizeof(key));
++		p->specs[p->num_specs++].render = NULL;
++		spec_start(p, key);
++	}
++	if (!r && wait_cb) {
++		int64_t begin = now_ns();
++		if (wait_cb->spec_deadline_ns == 0)
++			wait_cb->spec_deadline_ns = begin + SPEC_BUDGET_NS;
++		enum spec_outcome outcome;
++		r = spec_wait_locked(p, key, p->gen, wait_cb->spec_deadline_ns, &outcome);
++		wait_cb->spec_wait_ns += now_ns() - begin;
++		wait_cb->spec_outcomes[outcome]++;
+ 	}
+-	if (!p->specs)
+-		p->specs = calloc(LAPIS_MAX_SPECS, sizeof(*p->specs));
+-	memcpy(p->specs[p->num_specs].key, key, sizeof(key));
+-	p->specs[p->num_specs++].render = NULL;
+-	spec_start(p, key);
++finished:
+ 	pthread_mutex_unlock(&p->lock);
+-	*skip = true;
+-	__atomic_add_fetch(&specs_skipped, 1, __ATOMIC_RELAXED);
+-	return NULL;
++	if (!r) {
++		*skip = true;
++		__atomic_add_fetch(&specs_skipped, 1, __ATOMIC_RELAXED);
++	}
++	return r;
+ }
+ 
+ static struct lapis_gpu_constant *
+@@ -2283,6 +2356,7 @@
+ 	p->refs = 1;
+ 	p->device = device;
+ 	pthread_mutex_init(&p->lock, NULL);
++	pthread_cond_init(&p->spec_changed, NULL);
+ 	p->vs = malloc(vs_size);
+ 	memcpy(p->vs, vs_bitcode, vs_size);
+ 	p->vs_size = vs_size;
+@@ -3151,7 +3225,11 @@
+ 		return hakios_metal_cb_clear(cb, pass);   /* nothing drawn: what the pass's Clear does, if it has one */
+ 	pthread_once(&hangdump_once, find_hangdump);
+ 	bool skip;
+-	struct lapis_gpu_render *render = program_render_for(program, fs_buffers, fs_offsets, fs_count, &skip);
++	const hakios_metal_texture *rt = pass->color0;
++	const bool wait_transition = handoff_role == 'B' && handoff_large(rt) && !rt->backing_surface &&
++	    (rt->format == 80 || rt->format == 81);
++	struct lapis_gpu_render *render = program_render_for(program, fs_buffers, fs_offsets, fs_count,
++	    wait_transition ? cb : NULL, &skip);
+ 	if (!render && skip) {
+ 		if (cb && handoff_role && handoff_large(pass->color0)) {
+ 			cb->handoff_counts[2]++;
