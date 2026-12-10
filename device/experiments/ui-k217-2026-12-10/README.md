@@ -18,3 +18,27 @@ bytes and k217 markers; no repeat boot, flash, or source changes were made.
   the service it waits on before changing render or cache behavior.
 
 Only these observations are checked in, not the raw hardware capture.
+
+## Matched-cache symbolication
+
+The original and installed stripped cache have matching UUID and image
+tables. Local symbols in the original cache resolve the previously
+redacted frames in the same captured stack:
+
+- Main thread: `CCSModuleRepository` filters Control Center modules by
+  associated bundle availability, invokes
+  `-[LSApplicationRecord initWithBundleIdentifier:fetchingPlaceholder:error:]`,
+  then waits taking an unfair lock in `_LSContextInitCommon`, through
+  `LaunchServices::Database::Context::_get`.
+- Concurrent SpringBoard worker (lines 4182–4195): synchronous Foundation
+  XPC reply wait under
+  `__LAUNCH_SERVICES_IS_RESEEDING_ITS_DATABASE_AND_MAY_BLOCK__`.
+  A separate ChronoServices extension-subscription worker also waited on
+  XPC, but there is no evidence it owned the Launch Services lock.
+
+This narrows the startup stall to a Launch Services database context
+lookup during reseeding. The worker is a strong candidate, not a proven
+owner: k217 did not record the lock word, the RPC destination, or the
+worker's caller beyond the reseed helper. For a follow-up, correlate
+Launch Services reseed entry/exit with lock-wait timestamps and capture
+deeper worker stacks. Keep rendering and the shader cache unchanged.
