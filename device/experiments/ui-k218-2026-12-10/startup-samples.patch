@@ -1,0 +1,33 @@
+--- a/device/xnu27-userland/hangdump.c
++++ b/device/xnu27-userland/hangdump.c
+@@ -40 +40 @@
+-static void dump_process_threads(const char *reason);
++static void dump_process_threads(const char *reason, int deep);
+@@ -161 +161 @@
+-	int unlock_pending = 0, first_lock = 0, startup_dumped = 0;
++	int unlock_pending = 0, first_lock = 0, startup_window = 0;
+@@ -194,0 +195,5 @@
++				if (startup_window == 1) {
++					startup_window = 2;
++					say("hangdump: k218 SB startup queue responsive at_us=%llu missed=%u\n", uptime_us(), waited);
++					dump_process_threads("startup first responsive sample", 1);
++				}
+@@ -204,3 +209,4 @@
+-			if (!first_lock && !startup_dumped && waited >= 15) {
+-				startup_dumped = 1;
+-				dump_process_threads("startup main queue stalled before first locked notification");
++			if (!first_lock && startup_window != 2 && (waited == 8 || waited == 15 || waited == 22 || waited == 30 || waited == 38)) {
++				startup_window = 1;
++				say("hangdump: k218 SB startup queue stalled at_us=%llu missed=%u\n", uptime_us(), waited);
++				dump_process_threads("startup stalled; Launch Services sampling", 1);
+@@ -282 +288 @@
+-dump_process_threads(const char *reason)
++dump_process_threads(const char *reason, int deep)
+@@ -301,2 +307,2 @@
+-			uintptr_t pcs[12];
+-			unsigned n = walk(thread, pcs, 12, 1);
++			uintptr_t pcs[32];
++			unsigned n = walk(thread, pcs, deep ? 32 : 12, 1);
+@@ -348 +354 @@
+-			dump_process_threads("Metal progress paused");
++			dump_process_threads("Metal progress paused", 0);
