@@ -192,3 +192,169 @@ available) or IMS integration.
   for the AP runtime data; on Android ~200 ms after boot slave). Nothing answers it yet.
 - Next: the CCIF side, first only looking (which channel/message the modem raises), then the runtime data reply
   (Android's prepare_runtime_data: feature table at MD 0x4001e800, i.e. in the non-cached SMEM 0x8c000000).
+- k215 (2026-12-13, pushed, untested): `lapismodem_state=4`: k214's boot (short status check), then the AP CCIF
+  (0x10209000) watched read-only for 60 s: CCIF clock gates said (infracfg_ao CG1 sta 0x10001094, CCIF_AP bit 23,
+  CCIF_MD bit 26, CCIF1 12/13) and turned on via 0x1000108c if off; RCHNUM/BUSY/START every 10 ms; channel SRAM
+  (0x10209100, 512 B) dumped at the first RCHNUM and at the end. No ACK written. `LAPIS CCIF:` lines.
+- **k215 result (2026-12-13): the modem's first message arrived.** Booted as k214 (F1 in 100 ms). AP CCIF read fine
+  (clock gates not a problem). RCHNUM = 0x8000 (bit 15 = D2H_SRAM) already raised when the watch began: the modem
+  wrote its runtime-data query into the CCIF SRAM (`struct ccif_sram_layout`): dl_header ffffffff 00000000 00000000
+  5555ffff, then `md_query_ap_feature`: head "CCCI" (0x49434343) at +0x10, 64 one-byte feature entries
+  (mostly 0x03, some 0x01, 0x02, 0x14), tail "CCCI" at +0x54. The rest of the SRAM (up_header + ap_rt_data, from
+  +0x58) is stale, since we never answered. No reply -> at +33 s RCHNUM bit 16 (D2H_EXCEPTION_INIT), at +42 s bits
+  17-18 (EXCEPTION_INIT_DONE, CLEARQ_DONE): the modem asserted on the handshake timeout, as expected; iOS ran on.
+- Next: the reply. Android writes up_header + `ap_query_md_feature` (feature support, share_memory_support, AP/MD
+  runtime data addr/size, MD MPU start/size) into the SRAM and rings H2D_SRAM, with each feature's runtime data in
+  SMEM. Best reference: Android's own reply, read back on live Android (CCIF SRAM 0x10209158.., runtime data in
+  the non-cached SMEM).
+- **Android's reply, read 2026-12-13** (no live memory read needed: /proc/ccci_dump prints it), saved and decoded in
+  `device/captures/lapis_android_ccci_runtime_data_2026-12-13.txt`. `ap_query_md_feature`: share_memory_support 2,
+  AP runtime data MD 0x4001e800 (0x800), MD runtime data MD 0x4001f000 (0x800), MPU non-cached 0x40000000+0x126000,
+  cached 0x48000000+0x2560000. The AP runtime data is 64 `ccci_runtime_feature` entries (0x370 bytes): boot info
+  (0xf0000 start id), the SMEM regions (exception 0x40010000, CCIF 0x40043000, CCISM, CCB, DHL, netd, usb,
+  audio, consys 0x48000000, usip, nvram cache 0x48d80000...), misc info (random seed, SBP id 0x79, CLIB time with
+  timezone -120 min), MTU 0xdf0, and MD_MEM_AP_VIEW_INF (MD 0x0 = AP 0xd0000000, 0x40000000 = 0x8c000000,
+  0x48000000 = 0x88000000). iOS's RAM starts at 0x140000000, so the SMEM (0x88000000, 0x8c000000) is free for this.
+- k216 plan: after k214's boot, wait for RCHNUM bit 15, write the AP runtime data (Android's entries; fresh seed/time)
+  at AP 0x8c01e800, write up_header + `ap_query_md_feature` into the CCIF SRAM after the modem's query, ack bit 15
+  and ring H2D_SRAM (TCHNUM = 15), as md_ccif_send/ccci_md_prepare_runtime_data do; then watch for the modem's next
+  messages (handshake 2 / exceptions) and its boot status. Read the exact SRAM offsets and the send path first.
+- k216 (2026-12-13, pushed, untested): `lapismodem_state=5`: k214's boot, wait for the query (checks header
+  0x5555ffff and both "CCCI" patterns), Android's AP runtime data into 0x8c01e800 (fresh seed + CLIB time), up_header
+  + ap_query_md_feature_v2_1 into the CCIF SRAM, ACK 15, ring H2D_SRAM; 60 s watch (`LAPIS HS:` lines). Radio
+  transmit: nothing here turns it on; the modem may do its own startup once the handshake passes.
+- **k216 result (2026-12-13): the modem took the reply** (BUSY bit 15 cleared at once, i.e. the modem read it) but
+  raised no data channel afterwards, and D2H_EXCEPTION_INIT (bit 16) came 15.7 s after the reply, then 17-18 at
+  +24.9 s and bit 7 + 16-19 at +34 s. MD runtime data area (0x8c01f000) stayed zero. On Android the modem sends RPC
+  requests (ccci_rpc_k: GPIO/ADC, md_eint) ~7 ms after the reply, then file-system (NVRAM) traffic: those go through
+  the CCIF ring buffers in SMEM (MD 0x40043000 = AP 0x8c043000), which Android initialises (md_ccif_ring_buf_init,
+  ccif_start's SRAM/queue reset) and iOS has not. Likely cause, unconfirmed.
+- k217 (pushed, untested): `lapismodem_state=6`: k216 plus the exception area (AP 0x8c010000, 64 KB) read 5 s after
+  the exception and at the end (`LAPIS EXREC:`; first 0x40 bytes of each page, printable strings, long digit runs masked).
+- **k217 result (2026-12-13): the modem's own crash record**: "[EX Early Stage] Assert fail:
+  mcu/driver/ccismcore/src/ccismcore_ccci.c 1373 0x15f0" (modem build MOLY.NR17.R1.MP5.TC8.PR2.SP.V5.P55). ccismcore is
+  the modem's side of the CCIF ring buffers; the runtime data points it at MD 0x40043000, size 0xb4280, which is
+  exactly Android's 16 gen98+ queues (40-byte control + rx + tx each), and at 0x400f7400 for the exception rings
+  (0x1e280 used of 0x1e400). Android formats both at probe (ccci_create_ringbuf: 0xEE0000EE x2, rx/tx read/write/
+  length, 0xFF0000FF x2); iOS never did.
+- k218 (pushed, untested): `lapismodem_state=7`: both ring areas formatted and the CCIF SRAM zeroed just before the
+  start call, then k217's handshake and reads; each data queue raised gets its rx ring said (`LAPIS RING:`).
+- **k218 result (2026-12-13): rings fixed, the modem moved on.** Both ring areas formatted (q0 0xEE0000EE x2,
+  rx length 0x14000; exception rings 0x1e280 of 0x1e400). Handshake as k216, then 10 ms after the reply the modem
+  wrote 0x1d8 bytes into **queue 1's rx ring** and rang channel 1: pkg header 0xAABBAABB, length 0x1c8, then a
+  ccci_header (data0 0, data1 0x1c8 ...). Queue 1 is CCCI_RPC_RX (port_cfg.c), matching Android, where the first
+  thing after the reply is ccci_rpc_k (IPC_RPC_GET_GPIO_ADC_OP, md_eint queries) ~7 ms later. Nobody read it, and
+  34 s later a new, later assert: ccismcore_ccci.c **2062** (0x1 0xa00b6a0 0x1), i.e. no longer the ring check
+  (1373). Then the usual exception channels and bit 7/0/1 at +52 s.
+- Next: read the RPC request(s) (rpc_pkt: op id + parameters; Android's port_rpc.c ccci_rpc_work_helper), answer
+  them with Android's values (its ccci_dump shows GPIO/ADC request 3, md_eint src-pin/interrupts/dedicated/debounce/
+  sockettype), and see what comes next (on Android: NVRAM file-system traffic, queue 4 CCCI_FS, served by ccci_fsd).
+- k219 (2026-12-13, pushed, untested): `lapismodem_state=8`: k218, then for 60 s each raised data queue is read
+  (ACK, 0xAABBAABB/0xCCDDEEFF framing, read pointer moved) and said (`LAPIS RX:`); RPC requests answered on queue 1
+  (`LAPIS RPC:`): GET_GPIO_ADC -> ret 0 + "pin not found" output, GET_EINT_ATTR -> Android's SIM1 DT values (SIM2
+  error), others FS_NO_OP. Other channels (e.g. FS on queue 4) only said, not answered.
+- **k219 result (2026-12-13): first RPC answered and taken.** q1 456 bytes, ch 32 (RPC_RX) seq 0: GET_GPIO_ADC v2,
+  reqMask 3, pins GPIO_FDD_Band_Support_Detection_1..4. Reply (124 bytes, ret 0, all "not found") sent; the modem
+  went on to RF init and asserted in `mcu/l1/mml1/mml1_rf/src/mmrf/gen99/mml1_rf_error_check.c` 211 (0x1 0xf),
+  i.e. no RF board variant. Android's DT (gpio_usage_mapping) maps those pins to GPIO 190..193; Android reads them as
+  0, 0, 1, 0 (debugfs pinctrl `pins`, capture `lapis_android_md_band_gpio_2026-12-13.txt`).
+- k220 (pushed, untested): `lapismodem_state=9`: k219 with those four pins answered (pin numbers 190..193, values
+  0,0,1,0).
+- **k220 result (2026-12-13): RF check passed.** Band pins answered (190..193 = 0,0,1,0); next RPC seq 1 was 0x4014
+  IPC_RPC_AMMS_DRDI_CONTROL (188-byte param), answered FS_NO_OP -> assert `dsmgr/src/dmmgr_amms_v2.c` 579
+  (0xfffffc17). Android serves it in userspace (vendor `ccci_rpcd`, not committed; disassembled): request [0] cmd
+  (1 INIT, 2 COPY), [1] seq, [4] version 3 (INIT) / last flag (COPY), [5] set count <= 15; INIT (start,size) pairs
+  at +8; COPY (src,dst,len) triples at +8: `md1drdi`[src..] -> DRDI SMEM (MD 0x40116000 = AP 0x8c116000, 64 KB)
+  [dst..]. Reply ret + 8 bytes ([0] status 0/0xff/0xfe, [1] seq, [4] 3). `md1drdi` = modem_a partition section at
+  0x3505900 (+0x200 header), 0x819460 bytes (partition read to scratch only; firmware stays off git).
+- k221 (pushed, untested): `lapismodem_state=10`: INIT answered as ccci_rpcd does; COPY ranges logged and answered
+  "copy fail" (`LAPIS AMMS:`). k222 will carry exactly those md1drdi bytes.
+- **k221 result:** INIT (9 sets) accepted; COPY seq 2 asked set 6 (md1drdi+0xc9960 -> DRDI+0, 0x10000, not last);
+  "copy fail" -> assert dmmgr_amms_v2.c 303 0xff (as expected).
+- k222 (pushed, untested): `lapismodem_state=11`: COPY served by reading md1drdi from UFS (ufshc_read, READ only,
+  LUN 2 byte 1392640*4096 + 0x3505b00 + src) into the DRDI SMEM. Expected first words of set 6:
+  `0000ffff 00004e20 0000000a 000f0041`.
+- **k222 result:** 28 COPY requests (sets 6,7,8,5 in 64 KB pieces, then 0..4 with last=1) all answered, but from the
+  wrong UFS offset (sysfs `start` is in 512-byte sectors: modem_a = LUN 2 byte 0x2a800000, not *4096). Modem then
+  asserted `digrf_platform/md99/src/digrf_iomux.c` 763.
+- k223 (pushed, untested): `lapismodem_state=12`: right offset + md1drdi header check before the first copy.
+  Expected set 6 first words: `0000ffff 00004e20 0000000a 000f0041`.
+- **k223 result (2026-12-13): RF data right, RF init passed.** md1drdi header ok, set 6 = `0000ffff 00004e20 ...`;
+  26 GET_EINT_ATTR RPCs answered (SIM1 hot plug ok, others -11); then the first **NVRAM FS** request (q4, ch 14,
+  `X:\nv_config...`), unanswered -> assert ccismcore_ccci.c 2066 0x4 at ~34 s. Android: md_fsd v2.3 inside
+  `ccci_mdinit` (disassembled locally, not committed): ops 0x1001 OPEN .. 0x1026 (list in lapis_modem_state.c);
+  data from /mnt/vendor/nvdata/md + protect_f/md + protect_s/md (~17 MB, 479 files, incl. CALIBRAT and NVD_IMEI).
+- k224 (pushed, untested): `lapismodem_state=13`: FS requests logged (`LAPIS FS:` op, args, UTF-16 paths) and
+  answered -9 (not found) as a probe. Open question for the user: where iOS gets the NVRAM files (snapshot into the
+  image vs read-only ext4 from UFS); writes stay in RAM either way.
+- **k224 result:** reply format accepted (op, argc 1, [4][-9]); 25 FS requests: OPEN X:\nv_config (flags 0x500),
+  many 0x1024 CMPT_WRITE appends to Z:\nv_boot_trace and X:\nv_mini_dump (modem's own logs), 0x1021 on
+  Z:\NVRAM\NVD_IMEI\NV01_000, OPEN Z:\FAT99244B9C.log, OPEN Z:\NVRAM (dir) -> not found -> assert
+  `mcu/service/nvram/src/dev_access/dev_fs.c` 234 0x101 0xffffffff. Real files needed next.
+- k225 (pushed, untested; user chose "read from UFS"): `lapismodem_state=14`: NVRAM FS served by
+  `device/xnu27-patches/lapis_touch/lapis_nvfs.h` (read-only ext4 over ufshc_read, LUN 2; Z=nvdata/md
+  X=protect_f/md Y=protect_s/md W=nvdata/md_cmn; 16-block cache; writes and created files in RAM only).
+  PC check against partition copies (deleted after): 397/397 Z files + 40/40 X files byte-identical to Android's
+  sha256; FIND lists NVD_DATA (249 entries). Ops served: OPEN SEEK READ WRITE CLOSE CLOSEALL CREATEDIR DELETE
+  GETFILESIZE GETATTRIBUTES FINDFIRST/NEXT/CLOSE; others (CMPT_READ/WRITE, 0x1021, ...) still -9 + logged.
+- **k225 result:** volumes mounted (md inode 12 x3, md_cmn 179); OPEN Z:\NVRAM (0x900) -> handle 1; FAT log created
+  in RAM (0x20400); but op 0x1021 = RESTORE (md_fsd -> libnvram NVM_RestoreFromBinRegion_OneFile) on
+  Z:\NVRAM\NVD_IMEI\NV01_000 answered -9 -> assert dev_fs.c 234 0x101 again.
+- k226 (pushed, untested): `lapismodem_state=15`: RESTORE answered 0 when the file exists (nothing written).
+- **k226 result:** RESTORE answered 0, same assert dev_fs.c 234; still no NVRAM file read. Suspect: CMPT_WRITE
+  answered with 1 arg where md_fsd sends 3.
+- k227 (pushed, untested): `lapismodem_state=16`: CMPT_WRITE/CMPT_READ served as md_fsd (struct + reply layout from
+  its code, see lapis_modem_state.c); writes in RAM.
+- **k227 result:** CMPT replies taken, but all 19 CMPT_WRITEs failed -18 in the RAM overlay (fixed 512 KB alloc) and
+  each opened a new handle (bits 0x25 leave it open). Same assert.
+- k228 (pushed, untested): `lapismodem_state=17`: overlays sized to the file and grown (cap 4 MB; nv_boot_trace is
+  already 1.4 MB on disk), 64 handles with the oldest recycled, failed CMPT closes its handle. PC test: 200 appends
+  to nv_boot_trace ok.
+- **k228 result:** all FS requests succeed (writes in RAM), same assert dev_fs.c 234. Android's nv_boot_trace (the
+  modem's own FS log; read on the phone, scratch copy deleted) shows identical requests up to RESTORE, then
+  `Z:\FACTORY99244B9C.log`, `Z:\NVRAM\NVD_DATA\` and CMPT_READs (BITMAP, NV0S_000, NV01_000, X:\MC*, MOVE to Y:);
+  under iOS it asks `Z:\FAT99244B9C.log` and `Z:\NVRAM`. Names = modem raw-entity table (BITMAP FAT FILELIST ...
+  FACTORY, addr_info_raw.c "%s%s%02X%02X%02X%02X.log"). Suspect: NVRAM cache SMEM (feature 36, AP 0x88d80000,
+  0x1727c0) holds stale Android data after the warm reboot.
+- k229 (pushed, untested): `lapismodem_state=18`: that region logged (nonzero count) and zeroed before the start call.
+- **k229 result:** NVRAM cache held 55386 nonzero words (header `ffffffff ffff0000 48d80240 48ef27c0 00172580`);
+  zeroing it changed nothing (still FAT path, same assert).
+- k230 (pushed, untested): `lapismodem_state=19`: the modem's own log text from its CMPT_WRITEs printed as
+  `LAPIS MDLOG Z:/X:` lines (6+ digit runs masked).
+- **k230 result (key):** the modem's own log shows every FS reply taken as **-1001** after ~11000 ticks (Android
+  OPEN ~960), incl. ones we answered with success; the last (FAT log create, ret 257) -> NV_ASSERT. So the FAT path
+  and assert came from our replies never matching. md_fsd (ccci_mdinit 0x1ab74) builds the reply op word as
+  `request op | 0xffff0000`; ours was the bare op. Port table in ccci_md_all.ko confirms FS tx ch15/rx ch14, q4/q4.
+- k231 (pushed, untested): `lapismodem_state=20`: reply op word = op | 0xffff0000.
+- **k231 result:** replies accepted; the modem now goes the Android way (FACTORY log, NVD_DATA). New ops: 0x1026
+  CMPT_READ_EX (same 48-byte struct as CMPT_READ) and 0x100C MOVE (copy+overwrite 0x10001); unserved -> -1001 ->
+  assert lid_error_handle.c 228 ("read data from file/cache fail", "read SYS info fail").
+- k232 (pushed, untested): `lapismodem_state=21`: READ_EX reply [8]{done,err}[4]{size}[4]{n}[n]{data}[4]{handle}
+  (md_fsd FS_CCCI_CMPT_Read_EX), MOVE as RAM copy.
+- **k232 result:** READ_EX + MOVE work: MT00_001, DEV_INFO, MTBT_000, BITMAP, NV0S/NV01_000, MC00_008 read, boot
+  count bt:1499 from NVRAM. Big requests (CMPT_WRITE Z:\BITMAP) come split (data[0] bit31 = more); served apart ->
+  -1001 -> assert lid_error_handle.c 116. Op 0x1025 (T:\mtk_default) answered -9, no complaint logged.
+- k233 (pushed, untested): `lapismodem_state=22`: pieces joined like md_fsd (first whole, later ones minus 20 bytes,
+  last header in front).
+- **k233 result:** NVRAM init passes (BITMAP written, MC00..MC10 read+moved, no NVRAM assert). A 16 KB READ_EX of
+  NVD_DATA\MC04_012 got one 0x4040-byte reply -> assert ccismcore_ccci.c 869 0x4040 0xe00 0x4 (q4 packet max 0xe00).
+- k234 (pushed, untested; built in `artifacts/.modem-k234`): `lapismodem_state=23`: replies > 0xd94 split like
+  md_fsd (header with bit31 + op word + <=0xd80 body bytes per piece); MDLOG only for nv_boot_trace/nv_mini_dump.
+- **Artifact clash (2026-12-13):** the modem builds k221..k233 were written into the existing GPU/UI-era dirs
+  `artifacts/.xnu27-k221..k233` (Dec 10-11), overwriting their same-named files (cmdline.txt, kernel.macho,
+  lapis27.adt, payload.bin, kNNa.img, kNNa.img.gz). The old `artifacts/.xnu27-k234` (Dec 11 UI build: k234a.img,
+  k234-base.img, instrumented-k233-base.c, k234_image.py, ...) was deleted by mistake. Its README, result and patch
+  survive in device/experiments/ui-k234-2026-12-11. Modem builds now go to `artifacts/.modem-kNNN` (new dirs only).
+- **k234 result:** the 16 KB reply went in 5 pieces; the modem took piece 1 (seq 0x35), asserted on piece 2:
+  `nccci ccci_error_code.c 168 0x201 0xf 0x36` (seq check). ccci_ccif.ko md_ccif_op_send_skb: ch word = ch |
+  seq<<16 | 0x80000000, but for ch 0x21/0xf the assert bit is cleared while the modem is not READY (state 3).
+- k235 (pushed, untested; `artifacts/.modem-k235`): `lapismodem_state=24`: FS replies with the assert bit clear.
+- **k235 result: the modem boots under iOS, no assert.** ~1600 FS requests served (NVRAM, CALIBRAT, MC files moved
+  X->Y), boot-ready control message on ch 0 (ffffffff 00000000), messages on ch 2/4/59/200 and "+EIND: 128" twice
+  on ch 10. Port table (ccci_md_all.ko): ttyC0 = AT port rx 10 / tx 12 q5; ttyC1 42/43 q2; ttyC2 38/40 q1; ttyC3
+  60/61 q1; ccci_aud 4/5; md_log_ctrl 6/8; ims* q6; ccmni0 data rx 20 / tx 22. Unserved: 0x101a GETDRIVE, 0x101c.
+- k236 (pushed, untested; `.modem-k236`): `lapismodem_state=25`: from 30 s, AT / AT+CGMR / AT+CFUN? / AT+CPIN? on
+  ttyC0 (read only, no radio on), AT text printed (6+ digit runs masked).
+- **k236 result: AT works on ttyC0.** `AT` -> OK; `AT+CGMR` -> MOLY.NR17.R1.MP5.TC8.PR2.SP.V5.P55 (2026/11/18);
+  `AT+CFUN?` -> 4 (radio off, as wanted); `AT+CPIN?` -> ERROR (SIM not brought up yet; Android's RIL does that with
+  MTK init commands). Modem stable for 60 s, ~1600 FS requests, no assert.
