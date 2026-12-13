@@ -22,11 +22,14 @@ identity are fixed per image (one --seed), not per boot as the hakios loader doe
 """
 import argparse
 import importlib.util
+import json
 import os
 import struct
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+with open(os.path.join(REPO, 'device/lapis_modem_map.json'), encoding='utf-8') as f:
+    MODEM_MAP = json.load(f)
 sys.path.insert(0, os.path.join(REPO, 'tools'))
 from lapis_mkadt import Node, serialize, parse, dump, u32, u64, cstr  # noqa: E402
 
@@ -131,7 +134,7 @@ def raw(props):
 KEEP_P3 = True     # (G4, g4zk-g4zo: with sRGB and metal=1 the boot screen never goes; --srgb for the test)
 
 
-def build(identity_path, cpus, seed):
+def build(identity_path, cpus, seed, qemu=False):
     mi = hakios_identity_module()
     with open(identity_path, 'rb') as f:
         platform, (width, height, scale), sections = mi.identity(f.read())
@@ -200,16 +203,57 @@ def build(identity_path, cpus, seed):
             props.append(('small-core', u32(1)))
         cpu_nodes.append(Node(f'cpu{i}', props))
 
+    arm_io_children = [Node('gic', [
+        ('device_type', cstr('interrupt-controller')),
+        ('compatible', cstr('arm,gic-v3')),
+        ('reg', u64(GIC_DIST - IO_BASE, 0x10000, GIC_REDIST - IO_BASE, GIC_REDIST_SIZE)),
+    ])]
+    modem_inventory = None
+    if not qemu:
+        ccif = MODEM_MAP['ccif']
+        dpmaif = MODEM_MAP['dpmaif']
+        md_control = MODEM_MAP['md_control']
+        smem = MODEM_MAP['shared_memory']
+        number = lambda value: int(value, 0)
+        # Runtime Android FDT inventory only. Keep this outside /arm-io so it
+        # cannot be mistaken for an enabled device or grant hardware ownership.
+        modem_inventory = Node('lapis-modem-inventory', [
+            ('compatible', cstr('lapis,mt6878-modem-inventory')),
+            ('source', cstr('android-runtime-fdt')),
+            ('ccif-ap-reg', u64(number(ccif['ap_base']), number(ccif['size']))),
+            ('ccif-md-reg', u64(number(ccif['md_base']), number(ccif['size']))),
+            ('ccif-interrupts', u32(*ccif['irqs'])),
+            ('dpmaif-reg', u64(number(dpmaif['base']), number(dpmaif['size']))),
+            ('dpmaif-interrupts', u32(*dpmaif['irqs'])),
+            ('md-control-reg', u64(number(md_control['base']), number(md_control['size']))),
+            ('md-control-interrupt', u32(md_control['irq'])),
+            ('md-c-smem-reg', u64(number(smem['cache_base']), number(smem['cache_size']))),
+            ('md-nc-smem-reg', u64(number(smem['nocache_base']), number(smem['nocache_size']))),
+            ('dpmaif-cache-size', u64(number(dpmaif['cache_size']))),
+            ('dpmaif-nocache-size', u64(number(dpmaif['nocache_size']))),
+            ('dpmaif-pool-alloc-range', u64(number(dpmaif['pool_alloc_base']), number(dpmaif['pool_alloc_size']))),
+            ('access-policy', cstr('inventory-only-no-mmio-no-dma')),
+        ])
+
     arm_io = Node('arm-io', [
         ('device_type', cstr(BOARD)),
         ('ranges', u64(0, IO_BASE, IO_SIZE)),
         ('#address-cells', u32(2)),
         ('#size-cells', u32(2)),
-    ], [Node('gic', [
-        ('device_type', cstr('interrupt-controller')),
-        ('compatible', cstr('arm,gic-v3')),
-        ('reg', u64(GIC_DIST - IO_BASE, 0x10000, GIC_REDIST - IO_BASE, GIC_REDIST_SIZE)),
-    ])])
+    ], arm_io_children)
+
+    root_children = [
+        chosen,
+        Node('defaults', [('kern.vm_compressor', u32(2))]),
+        product,
+        Node('buttons', [('home-button-type', u32(2)), ('opposed-power-vol-buttons', u32(1))]),
+        Node('options'),
+        Node('pram', [('reg', u64(PANIC_LOG_BASE, PANIC_LOG_SIZE))]),
+        Node('cpus', [], cpu_nodes),
+        arm_io,
+    ]
+    if modem_inventory is not None:
+        root_children.append(modem_inventory)
 
     root = Node('device-tree', raw(sec['identity_root']) + [
         ('platform-name', cstr(platform)),
@@ -220,16 +264,7 @@ def build(identity_path, cpus, seed):
         ('regulatory-model-number', padded('A1865', 32)),
         ('#address-cells', u32(2)),
         ('#size-cells', u32(2)),
-    ], [
-        chosen,
-        Node('defaults', [('kern.vm_compressor', u32(2))]),
-        product,
-        Node('buttons', [('home-button-type', u32(2)), ('opposed-power-vol-buttons', u32(1))]),
-        Node('options'),
-        Node('pram', [('reg', u64(PANIC_LOG_BASE, PANIC_LOG_SIZE))]),
-        Node('cpus', [], cpu_nodes),
-        arm_io,
-    ])
+    ], root_children)
     # the root node is called "device-tree"; Node() put that name first already
     return root, (platform, width, height, scale, serial)
 
@@ -258,7 +293,7 @@ def main():
         ap.error(f'--cpus 1..{CORES}')
     if a.qemu:
         use_qemu()
-    root, (platform, width, height, scale, serial) = build(a.identity, a.cpus, int(a.seed, 16))
+    root, (platform, width, height, scale, serial) = build(a.identity, a.cpus, int(a.seed, 16), qemu=a.qemu)
     if a.gpufw:
         # the GPU's firmware for lapis_gpu.c (device/lapis_ios27_gpu_plan.md, G1), padded to whole words
         with open(a.gpufw, 'rb') as f:

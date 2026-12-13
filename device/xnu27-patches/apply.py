@@ -42,6 +42,7 @@ Apple or hakios file, applied once (a second run finds its own marker and skips 
    blue ENXIO (list not in), red EIO (device error), yellow EINVAL, white ETIMEDOUT, grey other.
 """
 import os
+import json
 import subprocess
 import sys
 
@@ -85,12 +86,17 @@ def main(root):
             f.write(vc)
         print('apply.py: osfmk/console/video_console.c: line marks appended')
     elif 'no hardware address into the log' not in vc:
-        # a tree patched before k104: its lapis_log_putc swapped for the one that keeps addresses out
-        a = vc.index('void\nlapis_log_putc(char ch)\n{')
-        b = vc.index('\n}\n', a) + 3
         m = LINE_MARKS.index('void\nlapis_log_putc(char ch)\n{')
         n = LINE_MARKS.index('\n}\n', LINE_MARKS.index('no hardware address into the log')) + 3
-        vc = vc[:a] + LINE_MARKS[m:n] + vc[b:]
+        if 'void\nlapis_log_putc(char ch)\n{' in vc:
+            # An older assembled tree already has the ring function; replace it with the privacy-safe version.
+            a = vc.index('void\nlapis_log_putc(char ch)\n{')
+            b = vc.index('\n}\n', a) + 3
+            vc = vc[:a] + LINE_MARKS[m:n] + vc[b:]
+        else:
+            # A tree with line marks but no status-band/ring support needs the remaining helper block.
+            a = LINE_MARKS.index('/* lapis: a status band')
+            vc += LINE_MARKS[a:] + '\n'
         with open(path, 'w') as f:
             f.write(vc)
         print('apply.py: osfmk/console/video_console.c: lapis_log_putc keeps hardware addresses out')
@@ -194,6 +200,8 @@ def main(root):
     # 21: Bluetooth (lapis_touch/lapis_bt.c, boot-arg lapisbt=1): BGFSYS on and the BEIF transport's first packets,
     # once the Wi-Fi has conn_infra up (device/lapis_bt_plan.md B2/B3)
     lapis_bt(root)
+    # 23: resource-map-only modem inventory (no MMIO, DMA, clock, or SMEM access).
+    lapis_modem_inventory(root)
     # 22: /private/var kept between boots (hakios's var_store, boot-args ufs_write=1 var_store=1): iosroot again as
     # "darwin", writes only into the store area past the system image (iosroot's blocks 2091520..3145728)
     lapis_var_store(root)
@@ -1129,6 +1137,64 @@ def lapis_var_store(root):
          '\tif (lapis_store_write_ok(upiu, dw0)) {\t/* lapis: and the var_store area (apply.py 22) */\n'
          '\t\treturn NULL;\n'
          '\t}\n')
+
+
+def lapis_modem_inventory(root):
+    import shutil
+    here = os.path.dirname(os.path.abspath(__file__))
+    repo = os.path.dirname(os.path.dirname(here))
+    board = os.path.join(root, 'bsd/dev/board')
+    shutil.copyfile(os.path.join(here, 'lapis_touch', 'lapis_modem_inventory.c'),
+                    os.path.join(board, 'lapis_modem_inventory.c'))
+    with open(os.path.join(repo, 'device/lapis_modem_map.json'), encoding='utf-8') as f:
+        modem = json.load(f)
+    ccif, dpmaif = modem['ccif'], modem['dpmaif']
+    md_control, smem = modem['md_control'], modem['shared_memory']
+    number = lambda value: int(value, 0)
+    macros = {
+        'LAPIS_CCIF_AP': number(ccif['ap_base']),
+        'LAPIS_CCIF_MD': number(ccif['md_base']),
+        'LAPIS_CCIF_SIZE': number(ccif['size']),
+        'LAPIS_DPMAIF': number(dpmaif['base']),
+        'LAPIS_DPMAIF_SIZE': number(dpmaif['size']),
+        'LAPIS_MD_CONTROL': number(md_control['base']),
+        'LAPIS_MD_CONTROL_SIZE': number(md_control['size']),
+        'LAPIS_MD_C_SMEM': number(smem['cache_base']),
+        'LAPIS_MD_C_SMEM_SIZE': number(smem['cache_size']),
+        'LAPIS_MD_NC_SMEM': number(smem['nocache_base']),
+        'LAPIS_MD_NC_SMEM_SIZE': number(smem['nocache_size']),
+        'LAPIS_DPMAIF_CACHE_SIZE': number(dpmaif['cache_size']),
+        'LAPIS_DPMAIF_NOCACHE_SIZE': number(dpmaif['nocache_size']),
+        'LAPIS_DPMAIF_POOL_ALLOC_BASE': number(dpmaif['pool_alloc_base']),
+        'LAPIS_DPMAIF_POOL_ALLOC_SIZE': number(dpmaif['pool_alloc_size']),
+    }
+    lines = ['/* lapis: generated from device/lapis_modem_map.json (apply.py 23) */']
+    lines.extend(f'#define {name} 0x{value:x}ULL' for name, value in macros.items())
+    lines.append(f'#define LAPIS_CCIF_IRQ_AP {ccif["irqs"][0]}u')
+    lines.append(f'#define LAPIS_CCIF_IRQ_MD {ccif["irqs"][1]}u')
+    lines.append(f'#define LAPIS_DPMAIF_IRQ_RX {dpmaif["irqs"][0]}u')
+    lines.append(f'#define LAPIS_DPMAIF_IRQ_TX {dpmaif["irqs"][1]}u')
+    lines.append(f'#define LAPIS_MD_CONTROL_IRQ {md_control["irq"]}u')
+    header = os.path.join(board, 'lapis_modem_map.h')
+    with open(header, 'w', encoding='utf-8') as f:
+        f.write('\n'.join(lines) + '\n')
+    edit(root, 'bsd/conf/files', 'bsd/dev/board/lapis_wifi.c\tstandard\n',
+         '# lapis: inventory-only modem resource map (apply.py 23)\n'
+         'bsd/dev/board/lapis_modem_inventory.c\tstandard\n', before=False)
+    edit(root, 'bsd/dev/board/drivers.c',
+         '\thakios_net_init();             /* en0, if something carries its frames */\n',
+         '\t{\t/* lapis: print modem resource map only on explicit request (apply.py 23) */\n'
+         '\t\textern void hakios_lapis_modem_inventory_init(void);\n'
+         '\t\thakios_lapis_modem_inventory_init();\n'
+         '\t}\n', before=False)
+    # k212: ATF's answers on the modem LK left (MD_CHECK_DONE/FLAG/BOOT_STATUS only), boot-arg lapismodem_state=1
+    shutil.copyfile(os.path.join(here, 'lapis_touch', 'lapis_modem_state.c'),
+                    os.path.join(board, 'lapis_modem_state.c'))
+    edit(root, 'bsd/conf/files', 'bsd/dev/board/lapis_modem_inventory.c\tstandard\n',
+         'bsd/dev/board/lapis_modem_state.c\tstandard\n', before=False)
+    edit(root, 'bsd/dev/board/drivers.c', '\t\thakios_lapis_modem_inventory_init();\n',
+         '\t\textern void hakios_lapis_modem_state_init(void);\t/* k212: lapismodem_state=1 */\n'
+         '\t\thakios_lapis_modem_state_init();\n', before=False)
 
 
 def lapis_wifi(root):

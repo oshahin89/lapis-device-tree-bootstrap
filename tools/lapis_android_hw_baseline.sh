@@ -46,7 +46,11 @@ dt_resources() {
     directory=$1/of_node
     [ -d "$directory" ] || return 0
     # Preserve the DT cell bytes in big-endian order. References are phandles.
-    for property in reg interrupts clocks phys power-domains memory-region +        remap-idx emi-addr emi-size emi-alignment emi-max-addr; do
+    for property in reg interrupts clocks phys power-domains memory-region iommus \
+        remap-idx emi-addr emi-size emi-alignment emi-max-addr \
+        mediatek,sram-size mediatek,dpmaif-ver mediatek,dpmaif-cap \
+        mediatek,ccif-hw-reset-ver mediatek,ccif-hw-reset-bit \
+        ccci,modem_info_v2 md-vmodem-supply md-vsram-supply md-vdigrf-supply; do
         [ -r "$directory/$property" ] || continue
         printf '  %s=' "$property"
         od -An -v -tx1 "$directory/$property" | tr -d ' \n'
@@ -111,9 +115,34 @@ dmesg | awk '
 '
 
 section Modem
-for node in /sys/bus/platform/devices/*ccif* /sys/bus/platform/devices/*ccci*; do binding "$node"; done
+for node in /sys/bus/platform/devices/*ccif* /sys/bus/platform/devices/*ccci* \
+    /sys/bus/platform/devices/*dpmaif* /sys/bus/platform/devices/*mddriver*; do
+    binding "$node"
+    dt_resources "$node"
+done
+for node in /sys/firmware/devicetree/base/reserved-memory/*; do
+    [ -d "$node" ] || continue
+    case "$node" in
+        *md_mem_usage*|*ap_md_c_smem*|*ap_md_nc_smem*|*ccci_tag_mem*|*dpmaif*memory*) ;;
+        *) continue ;;
+    esac
+    printf '%s\n' "reserved=${node##*/}"
+    for property in reg size alignment alloc-ranges no-map; do
+        [ -r "$node/$property" ] || continue
+        printf '  %s=' "$property"
+        if [ "$property" = no-map ]; then printf 'present\n'; else od -An -v -tx1 "$node/$property" | tr -d ' \n'; printf '\n'; fi
+    done
+done
 for node in /sys/class/net/ccmni*; do
-    [ ! -d "$node" ] || printf '%s\n' "${node##*/}"
+    [ -d "$node" ] || continue
+    printf '%s' "${node##*/}"
+    for attribute in operstate carrier mtu statistics/rx_bytes statistics/tx_bytes; do
+        if [ -r "$node/$attribute" ] &&
+           IFS= read -r value < "$node/$attribute" 2>/dev/null; then
+            printf ' %s=%s' "$attribute" "$value"
+        fi
+    done
+    printf '\n'
 done
 
 section Camera
