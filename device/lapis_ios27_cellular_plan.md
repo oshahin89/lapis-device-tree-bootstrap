@@ -358,3 +358,32 @@ available) or IMS integration.
 - **k236 result: AT works on ttyC0.** `AT` -> OK; `AT+CGMR` -> MOLY.NR17.R1.MP5.TC8.PR2.SP.V5.P55 (2026/11/18);
   `AT+CFUN?` -> 4 (radio off, as wanted); `AT+CPIN?` -> ERROR (SIM not brought up yet; Android's RIL does that with
   MTK init commands). Modem stable for 60 s, ~1600 FS requests, no assert.
+- Committed k215-k236 as ee250ec. Android's RIL (user build) logs only a few AT names (CPIN?, CIREG?, EMDVER?,
+  EGMR=, EINFO=, ...), not its SIM bring-up order (Android rebooted once to check, with the user's OK).
+- k237 (pushed, untested; `.modem-k237`): `lapismodem_state=26`: AT+CMEE=1, CPIN?, ESIMS?, EUSIM?, ESLOTSINFO?,
+  CFUN? from 30 s, CPIN? again at 50 s (all read only / error format).
+- **k237 result:** CPIN? `+CME ERROR: 14` (SIM busy), `+ESIMS: 255`, `+EUSIM: 0, 2`, ESLOTSINFO both slots busy,
+  CFUN 4. The modem's RPC 0x4002 (GET_TDD_GPIO_NUM) for GPIO_SIM1/2_HOT_PLUG/SIO/SCLK/SRST had gone unanswered.
+  Pins (Android /proc/device-tree/gpio): SIM1 hot plug 46, SCLK 83, SRST 84, SIO 85; SIM2 47, 86, 87, 88.
+- k238 (pushed, untested; `.modem-k238`): `lapismodem_state=27`: 0x4002 answered [ret 0][pin] (rpc_msg_handler
+  layout, -5 if unknown), plus k237's SIM AT queries.
+- **k238 result:** all 8 SIM GPIO numbers answered; SIM still busy (CME 14, ESIMS 255). Android: SIM pins unclaimed
+  by Linux, mode 1 (preloader/LK), from pinctrl debugfs (mounted once for the read). Firmware AT names include
+  +ESIMPOWER, +EBOOT, +ESIMTRAY, +ESIMEXIST, +ESIMMAP, +EFUN; "+EIND: 128" comes from l4root boot handler.
+- k239 (pushed, untested; `.modem-k239`): `lapismodem_state=28`: SIM pin MODE/DIN registers read under iOS, then
+  CMEE=1, ESIMPOWER?, EBOOT?, ESIMTRAY?, ESIMEXIST?, ESIMMAP?, EFUN?, CPIN? (+ CPIN? at 50 s).
+- **k239 result:** SIM pins mode 1 under iOS (same as Android). iOS modem: ESIMPOWER? CME 10, ESIMEXIST 255, EFUN 0,
+  CPIN CME 14. Android modem (ttyC0, free on Android): EFUN 1, CFUN 1, ESIMPOWER 11, ESIMS 1, ESIMEXIST 1, CPIN READY.
+  Android ccci_dump: the RIL talks MIPC on ch216/217 (not AT); the SIM hot-plug EINT RPC round runs 200 ms after
+  its first MIPC requests (0x0499 NW_GET_PS_TEST_MODE, 0x0003 SYS_AT, 0x04CF NW_GET_NETWORK_SCAN_SUPPORT_STATUS,
+  0x0403 NW_SET_RADIO_STATE; names via libmipc.so mipcIdToString). Sys msg 0x110 = SWTP TX power (not SIM).
+- k240 (pushed, untested; `.modem-k240`): `lapismodem_state=29`: AT+EFUN=0 (all radios off), then SIM queries.
+- **k240 result:** AT+EFUN=0 made the modem run its SIM hot-plug EINT setup (as Android does after the RIL's
+  NW_SET_RADIO_STATE). It then wrote Z:\NVRAM\NVD_DATA\LD6G_004; all 64 RAM overlays were in use, the write got -5
+  (FS_TOO_MANY_FILES) and the modem asserted (NV_ASSERT 0xEF13, lid_error_handle.c).
+- k241 (pushed, untested; `.modem-k241`): `lapismodem_state=30`: 512 overlays, overlay reuse across handles, every
+  overlay/CMPT_WRITE said; then EFUN=0 + SIM queries.
+- **k241 result: SIM READY under iOS.** After AT+EFUN=0 the modem said +ESLOTESIM, +ESIMS: 1,29 and
+  ESIMPOWER 11, ESIMS 1, ESIMEXIST 1, CPIN READY (twice, to 52 s). EFUN 0, CFUN 4: radio still off. 88 RAM overlays
+  used (64 was too few). No exception; the boot status SMC read 0/0 at 60 s (was 0x544300f1/0xed; unexplained).
+  Next would be radio on (EFUN/CFUN=1), which transmits: only with the user's explicit OK.

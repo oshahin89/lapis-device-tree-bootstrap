@@ -177,6 +177,34 @@
  *
  * k236 (lapismodem_state=25): at 30 s on, read-only AT commands on ttyC0 (AT, AT+CGMR, AT+CFUN?, AT+CPIN?; nothing
  * that turns the radio on), and the AT port's text said in full (runs of 6+ digits masked).
+ * k236 result: AT OK; CGMR MOLY.NR17.R1.MP5.TC8.PR2.SP.V5.P55; CFUN 4; CPIN? ERROR.
+ *
+ * k237 (lapismodem_state=26): SIM status: AT+CMEE=1 (numbered errors), CPIN?, ESIMS?, EUSIM?, ESLOTSINFO?, CFUN?,
+ * then CPIN? again at 50 s. Still nothing that turns the radio on.
+ * k237 result: CPIN? +CME ERROR: 14 (SIM busy), ESIMS: 255, EUSIM: 0, 2, ESLOTSINFO both slots busy, CFUN 4. The
+ * modem had asked RPC 0x4002 (GET_TDD_GPIO_NUM) for GPIO_SIM1/2_HOT_PLUG, _SIO, _SCLK, _SRST and got "not handled".
+ *
+ * k238 (lapismodem_state=27): 0x4002 answered as ccci_md_all.ko rpc_msg_handler does: [ret 0][pin], -5 if unknown;
+ * pins from Android's /proc/device-tree/gpio (SIM1 hot plug 46, SCLK 83, SRST 84, SIO 85; SIM2 47, 86, 87, 88;
+ * band detect 190..193).
+ * k238 result: all 8 pins answered; SIM still busy (same answers). On Android the SIM pins are unclaimed by Linux and
+ * in mode 1 (set by preloader/LK; debugfs "pins": 046 1001001111, 083 1000011110, 085 1001011111).
+ *
+ * k239 (lapismodem_state=28): SIM pin registers read under iOS (MODE 0x10005350/3a0/3b0, DIN 0x10005210/220; read
+ * only) and more read-form AT queries: ESIMPOWER?, EBOOT?, ESIMTRAY?, ESIMEXIST?, ESIMMAP?, EFUN?, CPIN? at 50 s.
+ * k239 result: SIM pins in mode 1 under iOS too (same as Android); ESIMPOWER? CME 10 (not inserted), ESIMEXIST 255,
+ * EFUN 0, CPIN CME 14. Android's modem on ttyC0: EFUN 1, CFUN 1, ESIMPOWER 11, ESIMS 1, ESIMEXIST 1, CPIN READY.
+ * Android's /proc/ccci_dump: the modem runs its SIM hot-plug EINT setup (second RPC round) 200 ms after the RIL's
+ * first MIPC messages, among them NW_SET_RADIO_STATE_REQ (0x0403; names from libmipc.so mipcIdToString).
+ *
+ * k240 (lapismodem_state=29): AT+EFUN=0 (radio state set to all off, the AT form of that MIPC request), then SIM
+ * queries. Nothing turns a radio on.
+ * k240 result: EFUN=0 made the modem run its SIM hot-plug EINT setup (types 0,0,1,2,3,4, as Android at 11.7 s), then
+ * it wrote Z:\NVRAM\NVD_DATA\LD6G_004; our RAM overlays were all 64 in use ("no free overlay"), the write got -5
+ * and the modem asserted (NV_ASSERT ID 0xEF13, lid_error_handle.c).
+ *
+ * k241 (lapismodem_state=30): 512 RAM overlays, a handle reuses its file's overlay, every overlay and CMPT_WRITE
+ * said; then k240's EFUN=0 and SIM queries. Still RAM only.
  */
 #include <pexpert/pexpert.h>
 #include <kern/clock.h>
@@ -294,7 +322,7 @@ wait_bits(volatile uint32_t *r, uint32_t mask, uint32_t want, const char *what)
 	return v;
 }
 
-static int modem_booted, modem_quick, modem_rings, modem_nvcache_clear, modem_at;
+static int modem_booted, modem_quick, modem_rings, modem_nvcache_clear, modem_at, modem_sim, modem_gpionum, modem_sim2, modem_efun0, modem_ovl512;
 
 /* gen98+ CCIF queues (ccci_hif_ccif.c rx/tx_queue_buffer_size_up_98, rx/tx_exp_buffer_size_up_95), KB */
 static const uint16_t q_rx[16] = { 80, 80, 40, 80, 20, 20, 48, 0, 8, 16 }, q_tx[16] = { 128, 40, 8, 40, 20, 20, 48, 0, 8, 16 };
@@ -748,6 +776,35 @@ serve_rpc(uint32_t *m, int mlen)
 			OUT(4, (uint32_t *)&ret, 1);
 			printf("LAPIS RPC: GET_EINT_ATTR %s type %u -> error %d\n", nm, type, ret);
 		}
+	} else if (op == 0x4002 && modem_gpionum && np >= 1 && plen[0] >= 1) {
+		static const struct {
+			const char *name;
+			int32_t pin;
+		} pins[] = {
+			{ "GPIO_SIM1_HOT_PLUG", 46 }, { "GPIO_SIM1_SCLK", 83 }, { "GPIO_SIM1_SRST", 84 }, { "GPIO_SIM1_SIO", 85 },
+			{ "GPIO_SIM2_HOT_PLUG", 47 }, { "GPIO_SIM2_SCLK", 86 }, { "GPIO_SIM2_SRST", 87 }, { "GPIO_SIM2_SIO", 88 },
+			{ "GPIO_FDD_BAND_SUPPORT_DETECT_1ST_PIN", 190 }, { "GPIO_FDD_BAND_SUPPORT_DETECT_2ND_PIN", 191 },
+			{ "GPIO_FDD_BAND_SUPPORT_DETECT_3RD_PIN", 192 }, { "GPIO_FDD_BAND_SUPPORT_DETECT_4TH_PIN", 193 },
+		};
+		char nm[48] = { 0 };
+		int32_t pin = -5;
+
+		for (uint32_t k = 0; k < plen[0] && k < 47; k++) {
+			char c = ((char *)pbuf[0])[k];
+
+			nm[k] = c == '-' ? '_' : c;
+		}
+		for (uint32_t k = 0; k < sizeof(pins) / sizeof(pins[0]); k++) {
+			size_t l = strlen(pins[k].name);
+
+			if (strncmp(nm, pins[k].name, l) == 0 && (nm[l] == 0 || nm[l] == ' ')) {
+				pin = pins[k].pin;
+			}
+		}
+		ret = 0;
+		OUT(4, (uint32_t *)&ret, 1);
+		OUT(4, (uint32_t *)&pin, 1);
+		printf("LAPIS RPC: GET_GPIO_NUM %s -> %d\n", nm, pin);
 	} else if (op == 0x4014 && modem_amms && np == 1 && plen[0] == 188) {
 		const uint8_t *rq = (const uint8_t *)pbuf[0];
 		uint32_t outr[2] = { 0, 0 };
@@ -1358,7 +1415,7 @@ cmpt_done:
 		}
 		res[0] = (int32_t)done;
 		res[1] = e;
-		if (e != 0 || (wr ? cmpt_said < 8 : read_said++ < 80)) {
+		if (e != 0 || (wr ? cmpt_said < (modem_ovl512 ? 400u : 8u) : read_said++ < 80)) {
 			printf("LAPIS FS: #%u CMPT_%s %s bits %#x flags %#x off %d/%d len %u h%d -> done %#x err %d, %u bytes%s\n",
 			    fs_count, wr ? "WRITE" : op == 0x1026 ? "READ_EX" : "READ", path, bits, (uint32_t)c[3], wr ? c[4] : c[5], wr ? c[5] : c[6],
 			    wr ? (na >= 3 ? alen[2] : 0) : (uint32_t)c[8], hd, done, e, cnt, !wr && (bits & 2) ? " (size given)" : "");
@@ -1525,8 +1582,47 @@ modem_boot_and_answer(void)
 		}
 		if (modem_at && modem_serve) {
 			static const char *const at_cmds[] = { "AT\r", "AT+CGMR\r", "AT+CFUN?\r", "AT+CPIN?\r" };
+			static const char *const sim_cmds[] = { "AT+CMEE=1\r", "AT+CPIN?\r", "AT+ESIMS?\r", "AT+EUSIM?\r",
+				                                "AT+ESLOTSINFO?\r", "AT+CFUN?\r" };
 
-			if (t >= 3000 && t <= 3600 && (t - 3000) % 200 == 0) {
+			static const char *const sim2_cmds[] = { "AT+CMEE=1\r", "AT+ESIMPOWER?\r", "AT+EBOOT?\r", "AT+ESIMTRAY?\r",
+				                                 "AT+ESIMEXIST?\r", "AT+ESIMMAP?\r", "AT+EFUN?\r", "AT+CPIN?\r" };
+
+			static const char *const sim3_cmds[] = { "AT+CMEE=1\r", "AT+EFUN=0\r", "AT+ESIMPOWER?\r", "AT+ESIMS?\r",
+				                                 "AT+ESIMEXIST?\r", "AT+CPIN?\r", "AT+EFUN?\r", "AT+CFUN?\r" };
+
+			if (modem_efun0) {
+				if (t >= 3000 && t <= 4400 && (t - 3000) % 200 == 0) {
+					send_at(sim3_cmds[(t - 3000) / 200]);
+				} else if (t == 5000) {
+					send_at("AT+ESIMS?\r");
+				} else if (t == 5200) {
+					send_at("AT+CPIN?\r");
+				}
+			} else if (modem_sim2) {
+				if (t == 2990) {
+					volatile uint32_t *g = (volatile uint32_t *)ml_io_map(0x10005000, 0x1000);
+
+					printf("LAPIS SIM PINS: MODE 40-47 %08x (46: %u, 47: %u), 80-87 %08x (83: %u 84: %u 85: %u 86: %u 87: %u), "
+					    "88-95 %08x (88: %u); DIN 32-63 %08x (46: %u 47: %u), 64-95 %08x (83..88: %#x)\n",
+					    g[0x350 / 4], (g[0x350 / 4] >> 24) & 15, (g[0x350 / 4] >> 28) & 15, g[0x3a0 / 4],
+					    (g[0x3a0 / 4] >> 12) & 15, (g[0x3a0 / 4] >> 16) & 15, (g[0x3a0 / 4] >> 20) & 15,
+					    (g[0x3a0 / 4] >> 24) & 15, (g[0x3a0 / 4] >> 28) & 15, g[0x3b0 / 4], g[0x3b0 / 4] & 15,
+					    g[0x210 / 4], (g[0x210 / 4] >> 14) & 1, (g[0x210 / 4] >> 15) & 1, g[0x220 / 4],
+					    (g[0x220 / 4] >> 19) & 0x3f);
+				}
+				if (t >= 3000 && t <= 4400 && (t - 3000) % 200 == 0) {
+					send_at(sim2_cmds[(t - 3000) / 200]);
+				} else if (t == 5000) {
+					send_at("AT+CPIN?\r");
+				}
+			} else if (modem_sim) {
+				if (t >= 3000 && t <= 4000 && (t - 3000) % 200 == 0) {
+					send_at(sim_cmds[(t - 3000) / 200]);
+				} else if (t == 5000) {
+					send_at("AT+CPIN?\r");
+				}
+			} else if (t >= 3000 && t <= 3600 && (t - 3000) % 200 == 0) {
 				send_at(at_cmds[(t - 3000) / 200]);
 			}
 		}
@@ -1599,6 +1695,26 @@ static void
 modem_state_thread(void *arg, wait_result_t wr)
 {
 	(void)wr;
+	if (arg == (void *)30) {
+		modem_ovl512 = 1;
+		arg = (void *)29;
+	}
+	if (arg == (void *)29) {
+		modem_efun0 = 1;
+		arg = (void *)28;
+	}
+	if (arg == (void *)28) {
+		modem_sim2 = 1;
+		arg = (void *)27;
+	}
+	if (arg == (void *)27) {
+		modem_gpionum = 1;
+		arg = (void *)26;
+	}
+	if (arg == (void *)26) {
+		modem_sim = 1;
+		arg = (void *)25;
+	}
 	if (arg == (void *)25) {
 		modem_at = 1;
 		arg = (void *)24;
@@ -1727,9 +1843,9 @@ hakios_lapis_modem_state_init(void)
 	if (!PE_parse_boot_argn("lapismodem_state", &enabled, sizeof(enabled)) || !enabled) {
 		return;
 	}
-	if (kernel_thread_start(modem_state_thread, enabled == 25 ? (void *)25 : enabled == 24 ? (void *)24 : enabled == 23 ? (void *)23 : enabled == 22 ? (void *)22 : enabled == 21 ? (void *)21 : enabled == 20 ? (void *)20 : enabled == 19 ? (void *)19 : enabled == 18 ? (void *)18 : enabled == 17 ? (void *)17 : enabled == 16 ? (void *)16 : enabled == 15 ? (void *)15 : enabled == 14 ? (void *)14 : enabled == 13 ? (void *)13 : enabled == 12 ? (void *)12 : enabled == 11 ? (void *)11 : enabled == 10 ? (void *)10 : enabled == 9 ? (void *)9 : enabled == 8 ? (void *)8 : enabled == 7 ? (void *)7 : enabled == 6 ? (void *)6 : enabled == 5 ? (void *)5 : enabled == 4 ? (void *)4 : enabled == 3 ? (void *)3 : enabled == 2 ? (void *)1 : NULL, &thread) == KERN_SUCCESS) {
+	if (kernel_thread_start(modem_state_thread, enabled == 30 ? (void *)30 : enabled == 29 ? (void *)29 : enabled == 28 ? (void *)28 : enabled == 27 ? (void *)27 : enabled == 26 ? (void *)26 : enabled == 25 ? (void *)25 : enabled == 24 ? (void *)24 : enabled == 23 ? (void *)23 : enabled == 22 ? (void *)22 : enabled == 21 ? (void *)21 : enabled == 20 ? (void *)20 : enabled == 19 ? (void *)19 : enabled == 18 ? (void *)18 : enabled == 17 ? (void *)17 : enabled == 16 ? (void *)16 : enabled == 15 ? (void *)15 : enabled == 14 ? (void *)14 : enabled == 13 ? (void *)13 : enabled == 12 ? (void *)12 : enabled == 11 ? (void *)11 : enabled == 10 ? (void *)10 : enabled == 9 ? (void *)9 : enabled == 8 ? (void *)8 : enabled == 7 ? (void *)7 : enabled == 6 ? (void *)6 : enabled == 5 ? (void *)5 : enabled == 4 ? (void *)4 : enabled == 3 ? (void *)3 : enabled == 2 ? (void *)1 : NULL, &thread) == KERN_SUCCESS) {
 		thread_deallocate(thread);
-		printf(enabled == 25 ? "LAPIS HS: at 20 s: k235, then read-only AT commands on ttyC0 from 30 s\n" : enabled == 24 ? "LAPIS HS: at 20 s: k234 with FS replies sent without the assert bit\n" : enabled == 23 ? "LAPIS HS: at 20 s: k233 with long FS replies split\n" : enabled == 22 ? "LAPIS HS: at 20 s: k232 with split FS requests joined\n" : enabled == 21 ? "LAPIS HS: at 20 s: k231 with CMPT_READ_EX and MOVE served\n" : enabled == 20 ? "LAPIS HS: at 20 s: k230 with FS reply op words marked 0xffff0000\n" : enabled == 19 ? "LAPIS HS: at 20 s: k229 with the modem's own log lines said\n" : enabled == 18 ? "LAPIS HS: at 20 s: k228 with the NVRAM cache memory zeroed before the start call\n" : enabled == 17 ? "LAPIS HS: at 20 s: k227 with RAM writes that grow as needed\n" : enabled == 16 ? "LAPIS HS: at 20 s: k226 with CMPT_READ/CMPT_WRITE served (writes in RAM)\n" : enabled == 15 ? "LAPIS HS: at 20 s: k225 with the modem's RESTORE requests answered (file there: 0)\n" : enabled == 14 ? "LAPIS HS: at 20 s: k224 with the modem's NVRAM files served from UFS (read only, writes in RAM)\n" : enabled == 13 ? "LAPIS HS: at 20 s: k223 with the modem's FS requests said and answered not found\n" : enabled == 12 ? "LAPIS HS: at 20 s: k222 with md1drdi read at the right UFS offset (header checked)\n" : enabled == 11 ? "LAPIS HS: at 20 s: k221 with the AMMS COPY done from md1drdi on UFS (read only)\n" : enabled == 10 ? "LAPIS HS: at 20 s: k220 with the AMMS DRDI INIT answered and COPY ranges said\n" : enabled == 9 ? "LAPIS HS: at 20 s: k219 with the band-detect GPIOs answered (190..193 = 0,0,1,0)\n" : enabled == 8 ? "LAPIS HS: at 20 s: k218, then the modem's queues read and its RPC requests answered\n" : enabled == 7 ? "LAPIS HS: at 20 s: CCIF rings formatted before the start call, then k217's handshake and reads\n" : enabled == 6 ? "LAPIS HS: at 20 s: k216's handshake, then the modem's exception record read\n" : enabled == 5 ? "LAPIS HS: at 20 s: k214's boot, then the modem's runtime-data query answered as Android does\n" : enabled == 4 ? "LAPIS CCIF: at 20 s: k214's power cycle and start call, then the AP CCIF watched (read only)\n" : enabled == 3 ? "LAPIS MODEM POWER: at 20 s: Android's power cycle, then the start call, then the status\n" : enabled == 2 ? "LAPIS MODEM BOOT: at 20 s: the start call if the modem waits (0x544300F0), then its status\n" :
+		printf(enabled == 30 ? "LAPIS HS: at 20 s: k240 with 512 RAM overlays\n" : enabled == 29 ? "LAPIS HS: at 20 s: k239, then AT+EFUN=0 and SIM queries\n" : enabled == 28 ? "LAPIS HS: at 20 s: k238, SIM pins read and more SIM AT queries\n" : enabled == 27 ? "LAPIS HS: at 20 s: k237 with the SIM GPIO numbers answered\n" : enabled == 26 ? "LAPIS HS: at 20 s: k236, then SIM status AT queries from 30 s\n" : enabled == 25 ? "LAPIS HS: at 20 s: k235, then read-only AT commands on ttyC0 from 30 s\n" : enabled == 24 ? "LAPIS HS: at 20 s: k234 with FS replies sent without the assert bit\n" : enabled == 23 ? "LAPIS HS: at 20 s: k233 with long FS replies split\n" : enabled == 22 ? "LAPIS HS: at 20 s: k232 with split FS requests joined\n" : enabled == 21 ? "LAPIS HS: at 20 s: k231 with CMPT_READ_EX and MOVE served\n" : enabled == 20 ? "LAPIS HS: at 20 s: k230 with FS reply op words marked 0xffff0000\n" : enabled == 19 ? "LAPIS HS: at 20 s: k229 with the modem's own log lines said\n" : enabled == 18 ? "LAPIS HS: at 20 s: k228 with the NVRAM cache memory zeroed before the start call\n" : enabled == 17 ? "LAPIS HS: at 20 s: k227 with RAM writes that grow as needed\n" : enabled == 16 ? "LAPIS HS: at 20 s: k226 with CMPT_READ/CMPT_WRITE served (writes in RAM)\n" : enabled == 15 ? "LAPIS HS: at 20 s: k225 with the modem's RESTORE requests answered (file there: 0)\n" : enabled == 14 ? "LAPIS HS: at 20 s: k224 with the modem's NVRAM files served from UFS (read only, writes in RAM)\n" : enabled == 13 ? "LAPIS HS: at 20 s: k223 with the modem's FS requests said and answered not found\n" : enabled == 12 ? "LAPIS HS: at 20 s: k222 with md1drdi read at the right UFS offset (header checked)\n" : enabled == 11 ? "LAPIS HS: at 20 s: k221 with the AMMS COPY done from md1drdi on UFS (read only)\n" : enabled == 10 ? "LAPIS HS: at 20 s: k220 with the AMMS DRDI INIT answered and COPY ranges said\n" : enabled == 9 ? "LAPIS HS: at 20 s: k219 with the band-detect GPIOs answered (190..193 = 0,0,1,0)\n" : enabled == 8 ? "LAPIS HS: at 20 s: k218, then the modem's queues read and its RPC requests answered\n" : enabled == 7 ? "LAPIS HS: at 20 s: CCIF rings formatted before the start call, then k217's handshake and reads\n" : enabled == 6 ? "LAPIS HS: at 20 s: k216's handshake, then the modem's exception record read\n" : enabled == 5 ? "LAPIS HS: at 20 s: k214's boot, then the modem's runtime-data query answered as Android does\n" : enabled == 4 ? "LAPIS CCIF: at 20 s: k214's power cycle and start call, then the AP CCIF watched (read only)\n" : enabled == 3 ? "LAPIS MODEM POWER: at 20 s: Android's power cycle, then the start call, then the status\n" : enabled == 2 ? "LAPIS MODEM BOOT: at 20 s: the start call if the modem waits (0x544300F0), then its status\n" :
 		    "LAPIS MODEM STATE: will ask ATF at 20 s and 40 s (read-type questions only)\n");
 	}
 }

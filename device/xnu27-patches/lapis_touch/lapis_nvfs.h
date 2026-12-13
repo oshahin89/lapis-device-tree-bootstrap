@@ -16,7 +16,7 @@
 #define NVFS_BS         4096u
 #define NVFS_VOLS       3
 #define NVFS_HANDLES    64
-#define NVFS_OVERLAYS   64
+#define NVFS_OVERLAYS   512
 #define NVFS_OVL_MAX    (4u * 1024u * 1024u)
 
 /* MTK FS error codes */
@@ -654,15 +654,22 @@ nvfs_write(int handle, const uint8_t *src, uint32_t len)
 		return FS_INVALID_FILE_HANDLE;
 	}
 	end = h->pos + len;
+	if (h->ovl < 0 && h->ino && (h->ovl = nvfs_ovl_find(h->vol, h->ino, "")) >= 0) {
+		/* k241: another handle already made this file's overlay */
+	}
 	if (h->ovl < 0) {
-		int ov;
+		int ov, n = 0;
 
 		for (ov = 0; ov < NVFS_OVERLAYS && nvfs_o[ov].used; ov++) {
 		}
 		if (ov == NVFS_OVERLAYS) {
-			NVFS_SAY("LAPIS NVFS: no free overlay\n");
+			NVFS_SAY("LAPIS NVFS: no free overlay (%d in use)\n", NVFS_OVERLAYS);
 			return FS_TOO_MANY_FILES;
 		}
+		for (int k = 0; k < NVFS_OVERLAYS; k++) {
+			n += nvfs_o[k].used;
+		}
+		NVFS_SAY("LAPIS NVFS: overlay %d (%d in use) for vol %d inode %u, %u bytes\n", ov, n + 1, h->vol, h->ino, h->size);
 		memset(&nvfs_o[ov], 0, sizeof(nvfs_o[ov]));
 		o = &nvfs_o[ov];
 		o->vol = h->vol;
