@@ -509,8 +509,11 @@ hakios_lapis_haptic_init(void)
 			(void)thread_call_enter_delayed(ready_call, deadline);
 		}
 	}
-	/* a buzz at the start: the chip answers and the motor turns */
-	{
+	/* a buzz at the start: the chip answers and the motor turns. k275: off unless lapishaptic_buzz=1 (the user
+	 * found it annoying) */
+	int buzz = 0;
+	(void)PE_parse_boot_argn("lapishaptic_buzz", &buzz, sizeof(buzz));
+	if (buzz) {
 		uint64_t extra;
 		nanoseconds_to_absolutetime(60 * NSEC_PER_MSEC, &extra);
 		hp_until = mach_absolute_time() + extra;

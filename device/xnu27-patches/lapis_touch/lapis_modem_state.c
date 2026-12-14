@@ -205,7 +205,70 @@
  *
  * k241 (lapismodem_state=30): 512 RAM overlays, a handle reuses its file's overlay, every overlay and CMPT_WRITE
  * said; then k240's EFUN=0 and SIM queries. Still RAM only.
+ * k241 result: SIM READY (ESIMS 1, ESIMPOWER 11, ESIMEXIST 1, CPIN READY); 88 overlays used; EFUN 0, CFUN 4.
+ *
+ * k242 (lapismodem_state=31), the first radio-on test (the user's OK, 2026-12-13): served for 120 s instead of 60;
+ * SIM up as k241, AT+EFUN=1 (SIM1's radio on) at 40 s, registration status only (CREG?/CEREG?/C5GREG? with n=0, so
+ * no cell or area ids), COPS?, CSQ, CESQ every second in turn, then AT+EFUN=0 (radio off again) at 112 s.
+ * k242 result: registered (CREG/CEREG 0,1, home, AcT 13) from the second poll; CSQ 5-7; EFUN 0 again at 112 s.
+ *
+ * k243 (lapismodem_state=32), the first call test (the user's OK, 2026-12-13): served 180 s, radio on from 40 s to
+ * 172 s; AT+CRC=1 (+CRING) and AT+ECPI (call progress), CLIP off. The user calls the phone: 3 s after the first
+ * RING/+CRING, ATA (answer); 15 s later ATH (hang up). No speech path yet. CLCC/CREG/CEREG/CSQ polled every 2 s.
+ * k243 result: the call reached the modem (+CLCC: 1,1,4,... = incoming voice call, ringing, ~30 s; the caller heard
+ * ringing) but no RING/+CRING/+ECPI came on ttyC0 (the modem sends its call indications elsewhere), so no answer.
+ *
+ * k244 (lapismodem_state=33): AT+CLCC every second while the radio is on; a "+CLCC: n,1,4," line (incoming, ringing)
+ * starts the answer (ATA 2 s later, ATH 15 s after that).
+ * k244 result: answered: ATA, +CLCC: 1,1,0 (active) for 15 s, ATH OK. No speech traffic on ccci_aud.
+ *
+ * k245 (lapismodem_state=34): k244 plus the speech-on message the Android HAL sends (audio.primary.mt6878.so,
+ * SpeechDriverNormal::SpeechOnByApplication -> sendPayload(MSG_A2M_SPH_ON 0x2F20, type 0x19, sph_info_t 0x80 bytes);
+ * wire format from SpeechMessengerNormal::speechMessageToCcciMessage): on ccci_aud (tx ch 5, queue 0) right after
+ * ATA, with opendsp 0 (the modem does its own speech enhancement) and no EMI parameters; MSG_A2M_SPH_OFF (0x2F21,
+ * mailbox) 1 s before ATH. Every ccci_aud packet from the modem (ch 4) said in hex. The AFE is not touched yet.
+ *
+ * k246 (lapismodem_state=35): k245 plus read-only data-bearer queries once registered: AT+CGDCONT?, AT+CGACT?,
+ * AT+CGPADDR, AT+CGCONTRDP, AT+CGDATA=? at 60-68 s and again (CGACT?, CGCONTRDP) at 120-122 s. Nothing binds a
+ * bearer to ccmni (that needs a DPMAIF driver: 0x10014000, v3, hif 2 in the port table).
+ *
+ * k247 (lapismodem_state=36): k246 plus a read-only DPMAIF clock probe (clk-mt6878-bus.c): infracfg_ao CG3 sta
+ * 0x100010c8 bit 26 (ifrao_dpmaif_main) and CG4 sta 0x100010e8 bit 17 (ifrao_dpmaif_26m), a set bit = gated; and
+ * topckgen CLK_CFG_11 0x100000c0 bits 16-18 (dpmaif_main mux) and bit 23 (its pdn). At 0 s, 30 s and 70 s. No
+ * DPMAIF register is read (a gated block can hang the bus).
+ * k247 result: call answered (+CLCC 1,1,4 -> ATA), SPH_ON sent -> modem assert nccci ccci_error_code.c 168
+ * (0x201, ch 5, seq 0x100): a wrong channel sequence. DPMAIF clocks on (both gates open, mux 4). Default bearer up
+ * (CGCONTRDP gives DNS, MTU 1500); CGACT? empty; CGDATA=? lists only "M-LHIF".
+ *
+ * k248 (lapismodem_state=37): k247 with the speech channel's sequence from 0 (one counter for ch 5).
+ * k248 result: no assert. SPH_ON acked (0xAF20), then RAT INFO (0xAF75, p16 0x8002 / 0x8012) and network codec info
+ * (0xAF90, p16 0xc2) from the modem; call active 15 s; SPH_OFF acked (0xAF21). No sound (the AFE was not set).
+ *
+ * k249 (lapismodem_state=38): k248 plus the call's audio path: lapis_call_audio set at ATA (lapis_sound.c: speakers
+ * and microphone up, PCM_1 on, mic -> modem and modem -> speakers routed in the AFE, no DSP), cleared at ATH. Needs
+ * lapissound=1 lapismic=2 (the normal iOS boot-args).
+ * k249 result: the caller's voice is heard on the iOS phone's speakers (downlink works, direct AFE route); the far end
+ * hears crackle (uplink): mic channel 1 live (peak24 5k-29k), channel 2 was routed too and is not a configured mic.
+ *
+ * k250 (lapismodem_state=39): k249 with ADDA_UL_CH1 to both PCM_1_PB channels; channel 2's level logged.
+ * k250 result: still crackle at the far end; mic channel 2 is live and louder than channel 1 (>100000 vs 4000-6000).
+ *
+ * k251 (lapismodem_state=40): k250 with a 34 s call in four 8 s phases (lapis_call_mode): 1-9 s no microphone,
+ * 9-17 s channel 1, 17-25 s channel 2, 25-33 s channel 2 with the speakers' route off. The caller says which phase
+ * crackles. Result: the far end heard crackle already in the no-microphone phase, then the voice over it.
+ * So the noise is the PCM link, not the mic. Android's call also runs PCM_0 as clock master (0xc0 = 0x9f) and
+ * AUDIO_ENGEN_CON0 = 0xb; we had neither.
+ * k252 (lapismodem_state=41): k251 with PCM_0 on as master + ENGEN 0xb during the call, phases: no mic, Android's
+ * two channels (CH1 -> PB_CH1, CH2 -> PB_CH2), the same with the speakers off, again; AFE_PCM_INTF_MON each second.
+ * Result: no crackle, the call is clear both ways. PCM_0 as clock master was the fix.
+ * k253 (lapismodem_state=42, modem_normal): normal calls. The radio stays on, AT+CLCC each second, a ringing call is
+ * answered after 2 s with the call audio (mode 4), and it lasts until the other side hangs up (no call listed or
+ * NO CARRIER; safety ATH at 60 min); then it waits for the next call. Idle CLCC/RX chatter is not logged.
  */
+extern volatile int lapis_call_mode;
+extern volatile int lapis_ear_gain;
+extern volatile int lapis_call_audio;
+extern volatile int lapis_call_speaker;         /* k261: lapis_sound.c; 0 = the earpiece (top amp only) */
 #include <pexpert/pexpert.h>
 #include <kern/clock.h>
 #include <kern/thread.h>
@@ -224,8 +287,294 @@ nvfs_ufs_read(uint64_t off, uint8_t *dst, uint64_t len)
 #define NVFS_ALLOC(n)   kalloc_data((n), Z_WAITOK)
 #define NVFS_FREE(p, n) kfree_data((p), (n))
 #include "lapis_nvfs.h"
+#include <sys/sysctl.h>
+
+extern bool hakios_audio_volume(uint32_t *below, bool *muted, uint32_t *generation);
+/*
+ * k261: the call's level follows iOS's volume and the route: MSG_A2M_SPH_DL_DIGIT_VOLUME (0x2F00; MTK's speech driver,
+ * SetDownlinkGain((-1 * degradeDb) << 2): quarter dB, negative = quieter) = -(iOS's volume below full, from the HAL,
+ * capped at 40 dB) - (lapiscall_rcv_db, default 6, on the earpiece). Sent when it changes, at most every 100 ms.
+ */
+static int call_rcv_db = 6, call_dl_gain_sent = 1;
+static int call_ul_db = 24, call_ul_gain_sent = 1;     /* k300 (k304: 24, was 18) */
+static int call_enh = 1;                                /* k302 */
+/*
+ * k306: which microphones reach the modem, per call, to find the echo: call 1, 4, 7.. = both (mode 4, as Android),
+ * call 2, 5.. = mic channel 1 only (mode 1), call 3, 6.. = mic channel 2 only (mode 2). The modem's echo canceller
+ * may take channel 2 (the top mic, next to the earpiece) as the main one. lapiscall_echo=N: mode N for every call.
+ */
+/*
+ * k312: the speech rate in SPH_ON's info[2] (0 8 kHz, 1 16, 2 32, 3 48 kHz). The PCM link runs at 48 kHz (mode B,
+ * as Android); told 8 kHz the modem may hold each sample 6 times: a buzz on the voice only (k310/k311: the buzz is in
+ * the call signal and comes with the other side's voice). Per call: 1st 48 kHz, 2nd 16 kHz, 3rd 8 kHz (as before),
+ * repeating; lapissph_rate=N fixes it.
+ */
+static int sph_rate_fixed = 3, sph_rate_now = 3;  /* k313: 48 kHz always (k312: clear, no buzz); -1 = cycle */
+
+static int
+call_sph_rate(int n)
+{
+	static const int rates[3] = { 3, 1, 0 };
+
+	return sph_rate_fixed >= 0 ? sph_rate_fixed : rates[(n > 0 ? n - 1 : 0) % 3];
+}
+
+static int call_echo_fixed = 2;        /* k307: mic channel 2 only (k306: call 3 had the least echo, the clearest voice); -1 = cycle */
+
+/* k309: the earpiece amp's gain per call (call 1 0xa0 = as before, 2 = 0x80, 3 = 0x60, repeating); lapisear_gain=N */
+static int ear_gain_fixed = 0xa0;       /* k310: 0xa0 again (k309: no change at 0x80 / 0x60) */
+static int buzz_test = 0;       /* k311: off (k310: the buzz went with the modem's sound: it is in the call signal) */
+
+static int
+call_ear_gain(int n)
+{
+	static const int gains[3] = { 0xa0, 0x80, 0x60 };
+
+	return ear_gain_fixed >= 0 ? ear_gain_fixed : gains[(n > 0 ? n - 1 : 0) % 3];
+}
+
+static int
+call_echo_mode(int n)
+{
+	static const int modes[3] = { 4, 1, 2 };
+
+	if (call_echo_fixed >= 0) {
+		return call_echo_fixed;
+	}
+	return modes[(n > 0 ? n - 1 : 0) % 3];
+}
+/* k262: iOS's call volume (0..100) from libhakios-cell (AVSystemController); -1 = not known, the HAL's volume then.
+ * 100 = 0 dB, every point 0.3 dB less (0 = -30 dB) */
+static volatile int cell_volume = -1;
+
+static int
+call_dl_gain(void)
+{
+	uint32_t below = 0, gen = 0;
+	bool muted = false;
+	int q;
+
+	if (!hakios_audio_volume(&below, &muted, &gen)) {
+		below = 0;
+	}
+	q = (int)(below / 2);           /* eighths of a dB -> quarter dB */
+	q = q > 160 ? 160 : q;
+	if (cell_volume >= 0 && cell_volume <= 100) {
+		q = (100 - cell_volume) * 12 / 10;      /* 0.3 dB a point, in quarter dB */
+	}
+	return -(q + (lapis_call_speaker ? 0 : call_rcv_db * 4));
+}
+
+/*
+ * k257: calls from iOS's Phone app. callservicesd (libhakios-cell.dylib, device/xnu27-userland/cell.c) writes the
+ * number the Phone app dials to hw.cell.dial; the modem thread (normal-call mode, k253) dials it (ATD<n>;) with the
+ * call audio on. A dial while a call is up hangs it up (there is no in-call screen yet), as does hw.cell.hangup.
+ * hw.cell.state says idle / incoming / dialing / alerting / active (from AT+CLCC). The number is never logged.
+ */
+static char cell_dial_number[40];
+static volatile int cell_dial_pending, cell_hangup_pending;
+static volatile int cell_state = -1;   /* -1 idle, else CLCC stat: 0 active, 2 dialing, 3 alerting, 4 incoming */
+static uint64_t cell_last_dial_ns;
+/* k258: the call screens (libhakios-cell's CallKit provider in callservicesd): it says it is there (hw.cell.ui = 1),
+ * then an incoming call waits for its answer (hw.cell.answer) instead of being answered after 2 s; hw.cell.number is
+ * the other side's number for the screen; hw.cell.mute takes the microphone off the call */
+static char cell_number[40];
+static volatile int cell_ui, cell_answer_pending, cell_mute;
+
+SYSCTL_NODE(_hw, OID_AUTO, cell, CTLFLAG_RW | CTLFLAG_LOCKED, 0, "the cellular modem's calls");
+
+/* k263: keypad tones in a call (the call screen's keypad): queued, sent one by one as AT+VTS=<c> */
+static char cell_dtmf[32];
+static volatile unsigned cell_dtmf_head, cell_dtmf_tail;
+
+static int
+sysctl_cell_dtmf SYSCTL_HANDLER_ARGS
+{
+	char tones[16] = { 0 };
+	int error;
+
+	(void)oidp; (void)arg1; (void)arg2;
+	error = SYSCTL_OUT(req, "", 1);
+	if (error != 0 || req->newptr == USER_ADDR_NULL) {
+		return error;
+	}
+	if (req->newlen == 0 || req->newlen >= sizeof(tones)) {
+		return EINVAL;
+	}
+	error = SYSCTL_IN(req, tones, req->newlen);
+	if (error != 0) {
+		return error;
+	}
+	for (size_t i = 0; i < sizeof(tones) && tones[i] != 0; i++) {
+		char c = tones[i];
+
+		if (((c >= '0' && c <= '9') || c == '*' || c == '#' || (c >= 'A' && c <= 'D')) &&
+		    cell_dtmf_tail - cell_dtmf_head < sizeof(cell_dtmf)) {
+			cell_dtmf[cell_dtmf_tail % sizeof(cell_dtmf)] = c;
+			cell_dtmf_tail++;
+		}
+	}
+	return 0;
+}
+
+static int
+sysctl_cell_dial SYSCTL_HANDLER_ARGS
+{
+	char number[40] = { 0 };
+	int error;
+	size_t n = 0;
+	uint64_t now;
+
+	(void)oidp; (void)arg1; (void)arg2;
+	error = SYSCTL_OUT(req, "", 1);
+	if (error != 0 || req->newptr == USER_ADDR_NULL) {
+		return error;
+	}
+	if (req->newlen == 0 || req->newlen >= sizeof(number)) {
+		return EINVAL;
+	}
+	error = SYSCTL_IN(req, number, req->newlen);
+	if (error != 0) {
+		return error;
+	}
+	for (size_t i = 0; i < sizeof(number) && number[i] != 0; i++) {
+		char c = number[i];
+
+		if ((c >= '0' && c <= '9') || c == '+' || c == '*' || c == '#') {
+			number[n++] = c;
+		}
+	}
+	number[n] = 0;
+	if (n == 0) {
+		return EINVAL;
+	}
+	absolutetime_to_nanoseconds(mach_absolute_time(), &now);
+	if (now - cell_last_dial_ns < 3000000000ULL) {
+		printf("LAPIS CELL: dial request %llu ms after the last: ignored\n", (now - cell_last_dial_ns) / 1000000);
+		return 0;
+	}
+	cell_last_dial_ns = now;
+	if (cell_state >= 0) {
+		cell_hangup_pending = 1;
+		printf("LAPIS CELL: dial request during a call: hang up\n");
+		return 0;
+	}
+	strlcpy(cell_dial_number, number, sizeof(cell_dial_number));
+	cell_dial_pending = 1;
+	printf("LAPIS CELL: dial request (%zu characters)\n", n);
+	return 0;
+}
+
+static int
+sysctl_cell_hangup SYSCTL_HANDLER_ARGS
+{
+	int v = 0, error;
+
+	(void)oidp; (void)arg1; (void)arg2;
+	error = sysctl_handle_int(oidp, &v, 0, req);
+	if (error == 0 && req->newptr != USER_ADDR_NULL && v != 0) {
+		cell_hangup_pending = 1;
+		printf("LAPIS CELL: hang-up request\n");
+	}
+	return error;
+}
+
+static int
+sysctl_cell_state SYSCTL_HANDLER_ARGS
+{
+	int st = cell_state;
+	const char *text = st < 0 ? "idle" : st == 0 ? "active" : st == 1 ? "held" : st == 2 ? "dialing" : st == 3 ? "alerting" :
+	    st == 4 ? "incoming" : st == 5 ? "waiting" : "other";
+
+	(void)oidp; (void)arg1; (void)arg2;
+	return SYSCTL_OUT(req, text, strlen(text) + 1);
+}
+
+static int
+sysctl_cell_number SYSCTL_HANDLER_ARGS
+{
+	char copy[40];
+
+	(void)oidp; (void)arg1; (void)arg2;
+	strlcpy(copy, cell_number, sizeof(copy));
+	return SYSCTL_OUT(req, copy, strlen(copy) + 1);
+}
+
+static int
+sysctl_cell_flag SYSCTL_HANDLER_ARGS
+{
+	volatile int *flag = (volatile int *)arg1;
+	int v = *flag, error;
+
+	(void)arg2;
+	error = sysctl_handle_int(oidp, &v, 0, req);
+	if (error == 0 && req->newptr != USER_ADDR_NULL) {
+		*flag = v;
+		printf("LAPIS CELL: %s = %d\n", oidp->oid_name, v);
+		if (flag == &cell_mute && lapis_call_audio) {
+			lapis_call_mode = v ? 0 : 4;
+		}
+	}
+	return error;
+}
+
+SYSCTL_PROC(_hw_cell, OID_AUTO, number, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0,
+    sysctl_cell_number, "A", "the other side's number (calls)");
+SYSCTL_PROC(_hw_cell, OID_AUTO, ui, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, __DEVOLATILE(int *, &cell_ui),
+    0, sysctl_cell_flag, "I", "1: the call screens are there (incoming calls wait for an answer)");
+SYSCTL_PROC(_hw_cell, OID_AUTO, answer, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED,
+    __DEVOLATILE(int *, &cell_answer_pending), 0, sysctl_cell_flag, "I", "1: answer the ringing call");
+SYSCTL_PROC(_hw_cell, OID_AUTO, mute, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, __DEVOLATILE(int *, &cell_mute),
+    0, sysctl_cell_flag, "I", "1: the microphone off the call");
+SYSCTL_PROC(_hw_cell, OID_AUTO, speaker, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED,
+    __DEVOLATILE(int *, &lapis_call_speaker), 0, sysctl_cell_flag, "I", "1: the call on the speakers, 0: the earpiece");
+SYSCTL_PROC(_hw_cell, OID_AUTO, volume, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED,
+    __DEVOLATILE(int *, &cell_volume), 0, sysctl_cell_flag, "I", "iOS's call volume, 0..100");
+SYSCTL_PROC(_hw_cell, OID_AUTO, dtmf, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0,
+    sysctl_cell_dtmf, "A", "keypad tones to send in the call");
+SYSCTL_PROC(_hw_cell, OID_AUTO, dial, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0,
+    sysctl_cell_dial, "A", "a number to dial (from the Phone app)");
+SYSCTL_PROC(_hw_cell, OID_AUTO, hangup, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0,
+    sysctl_cell_hangup, "I", "1: hang up the call");
+SYSCTL_PROC(_hw_cell, OID_AUTO, state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0,
+    sysctl_cell_state, "A", "idle, incoming, dialing, alerting, active");
+
+/*
+ * k290: the status bar's signal bars, network type and operator name. The modem thread asks AT+CESQ, AT+COPS? and
+ * AT+CSQ every 10 s while no call is up (AT+COPS=3,0 once first: the long alphanumeric operator name); SpringBoard
+ * (libhakios-netbar.dylib, device/xnu27-userland/netbar.m) reads hw.cell.net, "<bars 0-4> <type> <name>", type as
+ * StatusKit's STStatusBarDataCellularType (0 none, 4 3G, 6 LTE, 10 5G), and publishes it as a status bar override.
+ */
+static volatile int net_bars = -1, net_act = -1, net_csq = 99, net_rsrp = 255, net_nr_rsrp = 255;
+static char net_oper[40];
+
+static int
+net_type(int act)
+{
+	switch (act) {
+	case 0: case 1: case 3: return 3;               /* GSM, GSM compact, EDGE */
+	case 2: case 4: case 5: case 6: return 4;       /* UTRAN, HSDPA, HSUPA, HSPA */
+	case 7: case 9: return 6;                       /* E-UTRAN (LTE) */
+	case 10: case 11: case 12: case 13: return 10;  /* E-UTRAN to 5GCN, NR, NG-RAN, E-UTRA-NR dual connectivity */
+	default: return 0;
+	}
+}
+
+static int
+sysctl_cell_net SYSCTL_HANDLER_ARGS
+{
+	char text[64];
+
+	(void)oidp; (void)arg1; (void)arg2;
+	snprintf(text, sizeof(text), "%d %d %s", net_bars < 0 ? 0 : net_bars, net_bars < 0 ? 0 : net_type(net_act), net_oper);
+	return SYSCTL_OUT(req, text, strlen(text) + 1);
+}
+
+SYSCTL_PROC(_hw_cell, OID_AUTO, net, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0,
+    sysctl_cell_net, "A", "the status bar: <bars 0-4> <StatusKit cellular type> <operator name>");
 
 extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
+extern vm_offset_t ml_io_map_wcomb(vm_offset_t, vm_size_t);
 
 #define LAPIS_SIP_CCCI_CONTROL  0xc2000505ULL
 #define LAPIS_MD_POWER_CONFIG   6
@@ -322,7 +671,9 @@ wait_bits(volatile uint32_t *r, uint32_t mask, uint32_t want, const char *what)
 	return v;
 }
 
-static int modem_booted, modem_quick, modem_rings, modem_nvcache_clear, modem_at, modem_sim, modem_gpionum, modem_sim2, modem_efun0, modem_ovl512;
+static int modem_dpmaif;
+static int modem_booted, modem_quick, modem_rings, modem_nvcache_clear, modem_at, modem_sim, modem_gpionum, modem_sim2, modem_efun0, modem_ovl512, modem_radio, modem_call, modem_sph, modem_data, modem_dpprobe, modem_callaudio, modem_phases, modem_normal, modem_quiet;
+
 
 /* gen98+ CCIF queues (ccci_hif_ccif.c rx/tx_queue_buffer_size_up_98, rx/tx_exp_buffer_size_up_95), KB */
 static const uint16_t q_rx[16] = { 80, 80, 40, 80, 20, 20, 48, 0, 8, 16 }, q_tx[16] = { 128, 40, 8, 40, 20, 20, 48, 0, 8, 16 };
@@ -675,6 +1026,174 @@ ring_put(int q, const uint32_t *data, uint32_t dlen)
 	return 0;
 }
 
+/*
+ * k266: k265's keypad call: AT+VTS answered OK, then the AT port said nothing more (the CLCC each second, both ATHs:
+ * no echo) while speech messages kept coming; k264's AT+CHUP the same. Either the modem stopped reading our AT ring
+ * (queue 5) or its answers wait in its ring to us with the notice lost. Each second: our ring to it (its read
+ * pointer) and its ring to us (anything waiting) looked at; a stuck one is said and kicked (notified again / drained).
+ */
+static void serve_queues(volatile uint32_t *ccif, uint32_t rch);
+
+/*
+ * k268: mobile data, step 1 (read only). Android (k267 era capture): IPv4 internet on ccmni2, IPv6 on ccmni1, DPMAIF
+ * rxq0 + txq0/1/3. Its RIL (vendor libmtk-ril.so) brings PDNs up with MediaTek's AT+EAPNACT (activate an APN,
+ * an "aid"), AT+EPDN=<aid>,"addr" / "mtu" (the address), AT+EPDN=<aid>,"ifst",<n> (bind it to ccmniN),
+ * AT+EGPCORDP (PCO), AT+EIPRL?. Here: queries only, and the DPMAIF registers read once (runtime FDT: ao_ul
+ * 0x10014000 (+0x400 ao_dl, +0x800 ao_md_dl), pd_ul 0x1022d000 (+0x400 pd_misc), pd_md_misc 0x1022c000, pd_sram
+ * 0x1022e000), only if both DPMAIF clock gates read open (a closed gate hangs the bus).
+ */
+static void
+dpmaif_dump(const char *what, uint64_t pa, uint32_t bytes)
+{
+	volatile uint32_t *r = reg_map(pa);
+
+	for (uint32_t o = 0; o < bytes; o += 32) {
+		printf("LAPIS DPMAIF: %s +%03x: %08x %08x %08x %08x %08x %08x %08x %08x\n", what, o, r[o / 4], r[o / 4 + 1],
+		    r[o / 4 + 2], r[o / 4 + 3], r[o / 4 + 4], r[o / 4 + 5], r[o / 4 + 6], r[o / 4 + 7]);
+	}
+}
+
+static void
+dpmaif_probe(void) __unused;
+static void
+dpmaif_probe(void)
+{
+	volatile uint32_t *ifr = reg_map(0x10001000);
+	uint32_t cg3 = ifr[0xc8 / 4], cg4 = ifr[0xe8 / 4];
+
+	printf("LAPIS DPMAIF: CG3 %#x (dpmaif_main %s), CG4 %#x (dpmaif_26m %s)\n", cg3, (cg3 >> 26) & 1 ? "GATED" : "on",
+	    cg4, (cg4 >> 17) & 1 ? "GATED" : "on");
+	if (((cg3 >> 26) & 1) || ((cg4 >> 17) & 1)) {
+		printf("LAPIS DPMAIF: a gate is closed: registers not read\n");
+		return;
+	}
+	dpmaif_dump("ao_ul", 0x10014000, 0x100);
+	dpmaif_dump("ao_dl", 0x10014400, 0x100);
+	dpmaif_dump("ao_md_dl", 0x10014800, 0x80);
+	dpmaif_dump("pd_ul", 0x1022d000, 0x100);
+	dpmaif_dump("pd_misc", 0x1022d400, 0x100);
+	dpmaif_dump("pd_md_misc", 0x1022c000, 0x40);
+	dpmaif_dump("pd_sram", 0x1022e000, 0x100);
+	printf("LAPIS DPMAIF: registers read\n");
+}
+
+/*
+ * k269: activate the internet PDN the way the vendor RIL (libmtk-ril.so RmcDcCommonReqHandler::activatePdn) does:
+ * the APN into the modem's APN table (AT+EAPNSET="<apn>",1,"<user>","<pwd>" answers +EAPNSET: <cmdIndex>; op 2 sets
+ * type/protocol), then AT+EAPNACT=1,"<apn>","<profile type>",<cmdIndex> (answers "+CGEV: ME PDN ACT <aid>"), then
+ * AT+EPDN=<aid>,"addr" / "mtu". k268: the network's default bearer is up (CGCONTRDP cid 0, DNS, MTU 1500) but no
+ * PDN is the AP's yet (EPDN 0-2 "addr": CME 0). No "ifst" (the interface binding) yet: DPMAIF is not set up.
+ * The APN comes from AT+CGDCONT? (cid 0).
+ */
+static char data_apn[64];
+static int data_aid = -1;
+static unsigned data_q;
+static int data_q_end_t;
+static int data_retry_t, data_off;   /* k296 */
+static unsigned data_retries;
+/*
+ * k270: k269's EAPNSET op 1 / op 2 answered OK (no +EAPNSET: line), AT+EAPNSET? CME 100, and
+ * AT+EAPNACT=1,"<apn>","default",0 answered +CME ERROR: 5873 (0x16f1, a cause the RIL's convertFailCauseToRilStandard
+ * passes through). The RIL's EAPNSET ops are per-item numbers (op, op + 1), so the cmdIndex is likely 1-based: try
+ * 1 and 2, and the query forms.
+
+ * k271: k270: index 1 / 2 / "default,supl" all +CME ERROR: 5841 (index 0 was 5873, so 1 matched the table), and
+ * AT+CGPADDR=0 gives the default bearer's IPv4 address. The RIL also tells the modem data is on before any
+ * activation: "Single SIM project, send EDALLOW=1 at boot time" and requestSyncDataSettingsToMd's
+ * AT+ECNCFG=<dataOn>,<dataRoaming>,,<imsTestMode>. Neither was sent so far.
+ */
+/*
+ * k272: Android's RIL does not bring data up with AT at all (data_cap3/4): it sends MIPC messages on ttyCMIPC
+ * (CCCI MIPC0 TX 215 / RX 214, AT queue 5): DATA_SET_DATA_ALLOW_REQ 0x020d (no TLVs), then DATA_ACT_CALL_REQ 0x0201
+ * -> DATA_ACT_CALL_CNF 0x0202 (TLV 0x0000 = result, 0 = ok), and the modem's INTERNAL_EIF_IND 0x4302 (the
+ * interface). The request's TLVs as Android sent them (user/password 0x8106/0x8107 left out: no auth type sent).
+ */
+static const char *const data_tmpl[] = {
+	"AT+CGDCONT?\r", "@config", "@allow", "@act", "@act_auth", "@wait", "@wait", "@wait", "AT+CGPADDR=0\r", "AT+CGCONTRDP\r",
+};
+#define DATA_STEPS (sizeof(data_tmpl) / sizeof(data_tmpl[0]))
+
+static int
+data_cmd(unsigned q, char *cmd, size_t n)
+{
+	const char *t = data_tmpl[q];
+
+	if (t[0] == '@' && strcmp(t, "@addr") != 0 && strcmp(t, "@mtu") != 0) {
+		if (data_apn[0] == 0) {
+			printf("LAPIS DATA: no APN from CGDCONT: stopping\n");
+			return -1;
+		}
+		return strcmp(t, "@allow") == 0 ? 2 : strcmp(t, "@act") == 0 ? 3 : strcmp(t, "@act_auth") == 0 ? 4 :
+		       strcmp(t, "@config") == 0 ? 5 : 0;
+	}
+	if (strcmp(t, "@addr") == 0 || strcmp(t, "@mtu") == 0) {
+		printf("LAPIS DATA: PDN aid %d\n", data_aid);
+		if (data_aid < 0) {
+			return 0;
+		}
+		snprintf(cmd, n, "AT+EPDN=%d,\"%s\"\r", data_aid, t + 1);
+		return 1;
+	}
+	if (strchr(t, '%') != NULL) {
+		if (data_apn[0] == 0) {
+			printf("LAPIS DATA: no APN from CGDCONT: stopping\n");
+			return -1;
+		}
+		if (strncmp(t, "AT+EAPNACT=1", 12) == 0 && data_aid >= 0) {
+			return 0;       /* one PDN is enough */
+		}
+		snprintf(cmd, n, t, data_apn);
+		return 1;
+	}
+	strlcpy(cmd, t, n);
+	return 1;
+}
+
+static int
+first_int(const char *p)
+{
+	while (*p == ' ') {
+		p++;
+	}
+	if (*p < '0' || *p > '9') {
+		return -1;
+	}
+	int v = 0;
+
+	while (*p >= '0' && *p <= '9') {
+		v = v * 10 + (*p++ - '0');
+	}
+	return v;
+}
+
+static void
+ring_watch(int q)
+{
+	static uint32_t last_rd = ~0u, stuck_s;
+	volatile uint32_t *b = rings + ring_off(q_rx, q_tx, q) / 4 + 2;
+	uint32_t trd = b[3], twr = b[4], rrd = b[0], rwr = b[1];
+	volatile uint32_t *ccif = reg_map(0x10209000);
+
+	if (rrd != rwr) {
+		printf("LAPIS RING: q%d: the modem's ring to us has %u bytes waiting with no notice: read now\n", q,
+		    (rwr + b[2] - rrd) % (b[2] ? b[2] : 1));
+		serve_queues(ccif, 1u << q);
+	}
+	if (trd != twr && trd == last_rd) {
+		stuck_s++;
+		printf("LAPIS RING: q%d: the modem has not read our ring for %u s (read %#x write %#x, busy %#x): notified again\n",
+		    q, stuck_s, trd, twr, ccif[1]);
+		ccif[1] = 1u << q;
+		ccif[3] = (uint32_t)q;
+	} else {
+		if (stuck_s) {
+			printf("LAPIS RING: q%d: the modem reads our ring again\n", q);
+		}
+		stuck_s = 0;
+	}
+	last_rd = trd;
+}
+
 static void
 say_bytes(const char *what, const uint32_t *w, uint32_t n)
 {
@@ -698,6 +1217,8 @@ say_bytes(const char *what, const uint32_t *w, uint32_t n)
 
 /* SIM hot-plug attributes, Android's DT (types: num, debounce, pola, sens, socket, dedicated, src-pin) */
 static const int32_t sim1_eint[7] = { 0, 10, 0, 0, 0, 0, 1 };
+
+static uint32_t dp_map_if = 0xff, dp_map_q = 0xff;   /* k284: the modem's LHIF mapping */
 
 static void
 serve_rpc(uint32_t *m, int mlen)
@@ -755,6 +1276,19 @@ serve_rpc(uint32_t *m, int mlen)
 		}
 		OUT(4, (uint32_t *)&ret, 1);
 		OUT(v2 ? 88 : 56, outw, v2 ? 22 : 14);
+	} else if (op == 0x400d && np == 1 && plen[0] >= 8) {
+		/*
+		 * k284: IPC_RPC_CCCI_LHIF_MAPPING {net_if (ccmni index), lhif_q}, sent at the data call. Android's
+		 * ccci_rpc_remap_queue moves that ccmni's TX to txq 0 (LHIF_HWQ_AP_UL_Q0) or txq 3 (Q1, IMS) and answers
+		 * two words of 0 (OK). Through k283 we answered FS_NO_OP.
+		 */
+		uint32_t z = 0;
+
+		dp_map_if = pbuf[0][0];
+		dp_map_q = pbuf[0][1];
+		printf("LAPIS RPC: LHIF_MAPPING ccmni%u -> lhif queue %u: OK\n", dp_map_if, dp_map_q);
+		OUT(4, &z, 1);
+		OUT(4, &z, 1);
 	} else if (op == 0x4005 && np >= 3 && plen[0] >= 1) {
 		char nm[40] = { 0 };
 		uint32_t type = pbuf[2][0];
@@ -920,20 +1454,184 @@ serve_rpc(uint32_t *m, int mlen)
 }
 
 
+static int at_ring_seen;        /* k243: an incoming call said RING */
+static int at_clcc_ring;        /* k244: CLCC state 4 counts as RING */
+static int at_clcc_pending, at_clcc_lines, at_no_call, at_no_carrier;  /* k253: is a call still there? */
+static char at_last_clcc[160];
+static int at_quiet_send;      /* k257: the next send_at is not said (a number) */
+static int at_loud;            /* k265: every AT line said (the hang-up) */
+static int at_vtd_set;         /* k265: AT+VTD=2 sent (tones of 0.2 s) */
+/*
+ * k267: one AT command at a time in normal mode. k266: a single AT+VTS sometimes answered OK at once (call 2), sometimes
+ * not for seconds (call 3; it ended with the hang-up), and three tones with the CLCC each second sent meanwhile left
+ * the port silent for good (call 4: no ATH echo). V.250: a character received while a command runs aborts it; the
+ * modem's DTMF in progress does not survive that. So a command waits for the last one's final result (OK, ERROR,
+ * +CME ERROR, NO CARRIER, BUSY, NO ANSWER, CONNECT), at most 8 s; only the hang-up's ATH does not wait.
+ */
+static int at_busy, at_busy_t, at_t;
+
+/*
+ * k290: bars from LTE/NR RSRP (AT+CESQ: dBm = value - 141 for LTE, value - 157 for NR) when known, else from CSQ;
+ * called after each +CSQ (the last of the three answers in a round). Said when anything changes; the operator's name
+ * only by its length (no network names in the log).
+ */
+static void
+net_update(void)
+{
+	static int said_bars = -2, said_type = -2, said_len = -1;
+	int bars, dbm = 0, type, len;
+
+	if (net_oper[0] == 0) {
+		bars = 0;
+	} else if (net_rsrp >= 0 && net_rsrp <= 97) {
+		dbm = net_rsrp - 141;
+		bars = dbm >= -95 ? 4 : dbm >= -105 ? 3 : dbm >= -115 ? 2 : dbm >= -125 ? 1 : 0;
+	} else if (net_nr_rsrp >= 0 && net_nr_rsrp <= 126) {
+		dbm = net_nr_rsrp - 157;
+		bars = dbm >= -90 ? 4 : dbm >= -100 ? 3 : dbm >= -110 ? 2 : dbm >= -120 ? 1 : 0;
+	} else if (net_csq >= 0 && net_csq <= 31) {
+		dbm = -113 + 2 * net_csq;
+		bars = net_csq >= 20 ? 4 : net_csq >= 14 ? 3 : net_csq >= 8 ? 2 : net_csq >= 3 ? 1 : 0;
+	} else {
+		bars = 0;
+	}
+	if (bars == 0 && net_oper[0] != 0) {
+		bars = 1;       /* registered: at least one bar, as iOS shows */
+	}
+	net_bars = bars;
+	type = net_type(net_act);
+	len = (int)strlen(net_oper);
+	if (bars != said_bars || type != said_type || len != said_len) {
+		printf("LAPIS NET: %d bars (%d dBm; CSQ %d, RSRP %d, NR RSRP %d), AcT %d -> type %d, operator name %d chars\n",
+		    bars, dbm, net_csq, net_rsrp, net_nr_rsrp, net_act, type, len);
+		said_bars = bars; said_type = type; said_len = len;
+	}
+}
+
 /* k236: the AT port's text, line by line, long digit runs masked */
 static void
 say_at_text(const uint8_t *t, uint32_t n)
 {
-	char line[160];
+	char line[160], raw[160];
 	uint32_t k = 0, digits = 0;
 
 	for (uint32_t i = 0; i <= n; i++) {
 		uint8_t c = i < n ? t[i] : '\n';
 
+		if (k < sizeof(raw) - 1) {
+			raw[k] = (char)c;       /* k258: unmasked, for the caller's number only (never printed) */
+		}
+
 		if (c == '\r' || c == '\n' || k >= sizeof(line) - 2) {
 			if (k > 0) {
+				int is_clcc = strncmp(line, "+CLCC: ", 7) == 0;
+
 				line[k] = 0;
-				printf("LAPIS AT <: %s\n", line);
+				/* k253: a normal call: the call's own state, no idle polling chatter */
+				if (strcmp(line, "AT+CLCC") == 0) {
+					at_clcc_pending = 1;
+					at_clcc_lines = 0;
+				} else if (is_clcc) {
+					at_clcc_lines++;
+					/* +CLCC: <id>,<dir>,<stat>,... */
+					const char *c1 = strchr(line + 7, ','), *c2 = c1 ? strchr(c1 + 1, ',') : NULL;
+
+					if (c2 != NULL && c2[1] >= '0' && c2[1] <= '9') {
+						cell_state = c2[1] - '0';
+					}
+					/* k258: the number, field 6 ("..."), from the unmasked copy */
+					raw[k] = 0;
+					const char *q1 = strchr(raw, '"'), *q2 = q1 ? strchr(q1 + 1, '"') : NULL;
+
+					if (q1 != NULL && q2 != NULL && (size_t)(q2 - q1 - 1) < sizeof(cell_number)) {
+						memcpy(cell_number, q1 + 1, (size_t)(q2 - q1 - 1));
+						cell_number[q2 - q1 - 1] = 0;
+					}
+				} else if (strcmp(line, "OK") == 0 && at_clcc_pending) {
+					at_clcc_pending = 0;
+					at_no_call = at_clcc_lines == 0;
+					if (at_no_call) {
+						cell_state = -1;
+					}
+				} else if (strncmp(line, "NO CARRIER", 10) == 0 || strcmp(line, "BUSY") == 0 ||
+				    strcmp(line, "NO ANSWER") == 0) {
+					at_no_carrier = 1;
+				}
+				if (strcmp(line, "OK") == 0 || strcmp(line, "ERROR") == 0 || strncmp(line, "+CME ERROR", 10) == 0 ||
+				    strncmp(line, "+CMS ERROR", 10) == 0 || strncmp(line, "NO CARRIER", 10) == 0 ||
+				    strcmp(line, "BUSY") == 0 || strcmp(line, "NO ANSWER") == 0 || strncmp(line, "CONNECT", 7) == 0) {
+					at_busy = 0;   /* k267: a final result */
+				}
+				/* k290: the status bar's signal, network type and operator */
+				int is_net = strncmp(line, "+CSQ: ", 6) == 0 || strncmp(line, "+CESQ: ", 7) == 0 ||
+				    strncmp(line, "+COPS: ", 7) == 0 || strncmp(line, "AT+CSQ", 6) == 0 ||
+				    strncmp(line, "AT+CESQ", 7) == 0 || strncmp(line, "AT+COPS", 7) == 0;
+
+				if (strncmp(line, "+CSQ: ", 6) == 0) {
+					net_csq = first_int(line + 6);
+					net_update();
+				} else if (strncmp(line, "+CESQ: ", 7) == 0) {
+					/* <rxlev>,<ber>,<rscp>,<ecno>,<rsrq>,<rsrp>[,<ss_rsrq>,<ss_rsrp>,<ss_sinr>] */
+					const char *f = line + 7;
+					int i;
+
+					for (i = 0; i < 5 && f != NULL; i++) {
+						f = strchr(f, ',');
+						f = f ? f + 1 : NULL;
+					}
+					net_rsrp = f ? first_int(f) : 255;
+					for (i = 0; i < 2 && f != NULL; i++) {
+						f = strchr(f, ',');
+						f = f ? f + 1 : NULL;
+					}
+					net_nr_rsrp = f ? first_int(f) : 255;
+				} else if (strncmp(line, "+COPS: ", 7) == 0) {
+					/* +COPS: <mode>[,<format>,"<oper>"[,<AcT>]] (from the unmasked copy) */
+					raw[k] = 0;
+					const char *q1 = strchr(raw, '"'), *q2 = q1 ? strchr(q1 + 1, '"') : NULL;
+
+					if (q1 != NULL && q2 != NULL && (size_t)(q2 - q1 - 1) < sizeof(net_oper)) {
+						memcpy(net_oper, q1 + 1, (size_t)(q2 - q1 - 1));
+						net_oper[q2 - q1 - 1] = 0;
+						net_act = q2[1] == ',' ? first_int(q2 + 2) : 7;
+					} else {
+						net_oper[0] = 0;        /* not registered */
+						net_act = -1;
+					}
+				}
+				if (strncmp(line, "+CGDCONT: 0,", 12) == 0) {
+					/* k269: +CGDCONT: 0,"<type>","<apn>",... (from the unmasked copy) */
+					raw[k] = 0;
+					const char *a1 = strchr(raw, '"'), *a2 = a1 ? strchr(a1 + 1, '"') : NULL;
+					const char *a3 = a2 ? strchr(a2 + 1, '"') : NULL, *a4 = a3 ? strchr(a3 + 1, '"') : NULL;
+
+					if (a4 != NULL && (size_t)(a4 - a3 - 1) < sizeof(data_apn)) {
+						memcpy(data_apn, a3 + 1, (size_t)(a4 - a3 - 1));
+						data_apn[a4 - a3 - 1] = 0;
+					}
+				} else if (strncmp(line, "+CGEV: ME PDN ACT ", 18) == 0) {
+					data_aid = first_int(line + 18);
+				} else if (strncmp(line, "+EAPNACT: ", 10) == 0 && data_aid < 0) {
+					data_aid = first_int(line + 10);
+				}
+				if (strncmp(line, "ATD", 3) == 0) {
+					printf("LAPIS AT <: ATD (number not said)\n");
+				} else if (is_net && modem_quiet && !at_loud) {
+					/* k290: polled every 10 s: said by net_update() when the bars, type or operator change */
+				} else if (!modem_quiet || at_loud || (!is_clcc && strcmp(line, "AT+CLCC") != 0 && strcmp(line, "OK") != 0) ||
+				    (is_clcc && strcmp(line, at_last_clcc) != 0)) {
+					printf("LAPIS AT <: %s\n", line);
+				}
+				if (is_clcc) {
+					strlcpy(at_last_clcc, line, sizeof(at_last_clcc));
+				}
+				if (strncmp(line, "RING", 4) == 0 || strncmp(line, "+CRING", 6) == 0) {
+					at_ring_seen = 1;
+				}
+				if (at_clcc_ring && strncmp(line, "+CLCC: ", 7) == 0 && line[7] >= '1' && line[7] <= '9' &&
+				    strncmp(line + 8, ",1,4,", 5) == 0) {
+					at_ring_seen = 1;       /* k244: an incoming call, ringing */
+				}
 			}
 			k = 0;
 			digits = 0;
@@ -968,8 +1666,1327 @@ send_at(const char *cmd)
 	pkt[2] = 12u | ((uint32_t)(at_seq++ & 0x7fff) << 16) | (1u << 31);
 	pkt[3] = 0;
 	memcpy(&pkt[4], cmd, len);
-	printf("LAPIS AT >: %.*s -> %s\n", (int)(len - 1), cmd, ring_put(5, pkt, 16 + len) == 0 ? "sent" : "NOT sent");
+	int ok = ring_put(5, pkt, 16 + len) == 0;
+
+	at_busy = ok;
+	at_busy_t = at_t;
+
+	if (at_quiet_send) {
+		at_quiet_send = 0;
+		printf("LAPIS AT >: %s (digits not said) -> %s\n", strncmp(cmd, "ATD", 3) == 0 ? "ATD" : "AT+VTS",
+		    ok ? "sent" : "NOT sent");
+	} else if (!modem_quiet || strcmp(cmd, "AT+CLCC\r") != 0 || !ok) {
+		printf("LAPIS AT >: %.*s -> %s\n", (int)(len - 1), cmd, ok ? "sent" : "NOT sent");
+	}
 }
+/*
+ * k272: MIPC (libmipc.so): header {u32 0x24541984, u16 pad[2], u8 sim_ps_id (1), u8 flag, u16 msg_id, u16 txid,
+ * u16 payload length}, then TLVs {u16 type, u16 len, value}, each padded to 8 bytes.
+ */
+static uint8_t mipc_buf[1100];
+static uint32_t mipc_len;
+static uint16_t mipc_txid = 0x100, mipc_seq, mipc_want_tx;
+static int mipc_result = -1, mipc_got_cnf;
+
+static void
+mipc_tlv(uint16_t type, uint16_t len, const void *v)
+{
+	uint8_t *p = mipc_buf + 16 + mipc_len;
+
+	if (16 + mipc_len + 4 + len + 8 > sizeof(mipc_buf)) {
+		return;
+	}
+	memcpy(p, &type, 2);
+	memcpy(p + 2, &len, 2);
+	memset(p + 4, 0, (4u + len + 7u) & ~7u);
+	if (v != NULL) {
+		memcpy(p + 4, v, len);
+	}
+	mipc_len += (4u + len + 7u) & ~7u;
+}
+
+static void
+mipc_u8(uint16_t type, uint8_t v)
+{
+	mipc_tlv(type, 1, &v);
+}
+
+static void
+mipc_u32(uint16_t type, uint32_t v)
+{
+	mipc_tlv(type, 4, &v);
+}
+
+static void
+mipc_begin(void)
+{
+	mipc_len = 0;
+}
+
+static void
+mipc_send(uint16_t msg_id, const char *what)
+{
+	static uint32_t pkt[(16 + sizeof(mipc_buf)) / 4];
+	uint8_t *h = mipc_buf;
+	uint32_t magic = 0x24541984u;
+	uint16_t tx = mipc_txid++, plen = (uint16_t)mipc_len;
+
+	memset(h, 0, 16);
+	memcpy(h, &magic, 4);
+	h[8] = 1;                       /* sim_ps_id: SIM 1, as the RIL */
+	memcpy(h + 10, &msg_id, 2);
+	memcpy(h + 12, &tx, 2);
+	memcpy(h + 14, &plen, 2);
+	pkt[0] = 0;
+	pkt[1] = 16 + 16 + mipc_len;
+	pkt[2] = 215u | ((uint32_t)(mipc_seq++ & 0x7fff) << 16) | (1u << 31);
+	pkt[3] = 0;
+	memcpy(&pkt[4], mipc_buf, 16 + mipc_len);
+	mipc_want_tx = tx;
+	mipc_got_cnf = 0;
+	mipc_result = -1;
+	int ok = ring_put(5, pkt, 16 + 16 + mipc_len) == 0;
+
+	at_busy = ok;                   /* the next step waits for the CNF (or 8 s) */
+	at_busy_t = at_t;
+	printf("LAPIS MIPC >: %s (%#x, txid %#x, %u bytes of TLVs) -> %s\n", what, msg_id, tx, mipc_len, ok ? "sent" : "NOT sent");
+}
+
+/*
+ * k283: Android's RIL sends DATA_SET_CONFIG_REQ (0x0211) before every data call (logcat tag "AT", 2026-12-14 data
+ * off/on): TLV 0x0100 = 1 with mobile data on (0 when it is switched off), 0x0101 = 0, 0x0103 = 0, one byte each.
+ * We never sent it: the PDN came up, but the modem may treat mobile data as off and pass no packets.
+ */
+static void
+mipc_set_config(void)
+{
+	mipc_begin();
+	mipc_u8(0x0100, 1);
+	mipc_u8(0x0101, 0);
+	mipc_u8(0x0103, 0);
+	mipc_send(0x0211, "DATA_SET_CONFIG_REQ (mobile data on)");
+}
+
+static void
+mipc_data_allow(void)
+{
+	mipc_begin();
+	mipc_send(0x020d, "DATA_SET_DATA_ALLOW_REQ");
+}
+
+static void
+mipc_act_call(const char *apn, int auth)
+{
+	static uint8_t prof[672];
+	size_t n = strlen(apn);
+
+	mipc_begin();
+	if (auth) {
+		mipc_tlv(0x8106, 9, "internet");
+		mipc_tlv(0x8107, 9, "internet");
+	}
+	mipc_u32(0x010f, 0);
+	mipc_u8(0x0108, 0x7f);
+	mipc_tlv(0x0101, (uint16_t)(n + 1), apn);
+	mipc_u32(0x0109, 0x7ffdffffu);
+	mipc_u32(0x0102, 1);            /* apn type: default */
+	mipc_u8(0x010a, 0);
+	mipc_u8(0x0103, 3);             /* IPV4V6 */
+	mipc_u32(0x010c, 0);
+	mipc_u8(0x0104, 3);             /* roaming: IPV4V6 */
+	memset(prof, 0, sizeof(prof));
+	prof[1] = (uint8_t)n;
+	memcpy(prof + 4, apn, n < sizeof(prof) - 5 ? n : sizeof(prof) - 5);
+	mipc_tlv(0x010d, sizeof(prof), prof);
+	mipc_send(0x0201, auth ? "DATA_ACT_CALL_REQ (user/password)" : "DATA_ACT_CALL_REQ");
+}
+
+/*
+ * k273: DPMAIF v3, the AP<->modem packet engine (MediaTek eccci/hif/ccci_dpmaif_{drv_v3,drv_com,com,bat}.c, ported
+ * step by step). Android starts it at BOOT_WAITING_FOR_HS1 (after the modem's start call, before the handshake):
+ * drv3_start (infra_ao 0x208 bit 15, SRAM clear, CG_EN, the modem bus remap, interrupt masks), rxq0 (PIT), the BAT
+ * and the fragment BAT, txq0 (DRB), init done, clear IP busy. Rings and buffers here live in 4 MB of DRAM at
+ * 0xe8000000 (between md_mem_usage blocks; the FDT lets DPMAIF's pools sit anywhere in 0x40000000-0xf0000000; no
+ * IOMMU: physical addresses), mapped non-cached. No interrupts: the PIT write index is polled. Test: after the
+ * DATA_ACT_CALL CNF, one DNS query (UDP 53) from our address to the first DNS server on channel 1 (ccmni1), and
+ * every packet that comes back said (its first bytes).
+ */
+#define DP_PA           0xe8000000ULL
+#define DP_SIZE         0x400000u
+#define DP_PIT_OFF      0x0u            /* 2048 x 16 B */
+#define DP_PIT_N        2048u
+#define DP_BAT_OFF      0x8000u         /* 1024 x 8 B */
+#define DP_BAT_N        1024u
+#define DP_FRG_OFF      0xa000u         /* 256 x 8 B */
+#define DP_FRG_N        256u
+#define DP_DRB_OFF      0xb000u         /* txq0: 256 x 8 B */
+#define DP_DRB_N        256u
+#define DP_TXB_OFF      0xe000u         /* one TX packet (k277: after the four DRB rings) */
+#define DP_BUF_OFF      0x100000u       /* BAT buffers, 2 KB each */
+#define DP_FBUF_OFF     0x300000u       /* fragment BAT buffers, 2 KB each */
+#define DP_TXS_OFF      0x380000u       /* k285: en1's TX packets: 128 slots of 2 KB, slot = DRB index / 2 */
+
+static int dp_on;
+static void dp_regs(const char *when);
+static volatile uint32_t *dp_ifr;
+static volatile uint8_t *dp_mem;
+static volatile uint32_t *dp_ao_ul, *dp_ao_dl, *dp_pd_ul, *dp_pd_dl, *dp_pd_misc, *dp_dl_sram, *dp_ul_sram, *dp_misc_sram;
+static uint32_t dp_pit_rd, dp_drb_wr, dp_rx_said, dp_last_wr = ~0u, dp_last_ul = ~0u;
+static uint8_t dp_ip[4], dp_dns[4], dp_dns2[4];
+static volatile int dp_cell;    /* k285: en1 owns DPMAIF's RX and TX (no more tests; the modem loop leaves the PIT alone) */
+static uint64_t dp_cell_tx, dp_cell_rx, dp_cell_tx_drop, dp_cell_rx_drop, dp_cell_trim, dp_rx_bytes;
+static int dp_tx_kicks = 1;      /* k292: 0 = sends as Android: UL MD/PWR not ready (0x8401) at once; k293: 1 again */
+static volatile int dp_ul_reset;  /* k293: set by the stall watchdog, done by the next send (under cell_lock) */
+static int dp_ul_reinit_on;          /* k295: the k293 txq0 re-init, off */
+static unsigned dp_call_drops, dp_call_said;   /* k295: data held during a call */
+static unsigned dp_ul_resets;
+
+static int dp_have_ip, dp_tx_t = -1, dp_tx_n, dp_ccmni = 1;
+/* k280: the DRB channel id tried per DNS+ping pair (the PDN's ccmni first) */
+static const uint8_t dp_ch_list[6] = { 1, 1, 0, 2, 1, 1 };
+#define DP_CH() ((uint32_t)dp_ch_list[(dp_tx_n / 2) % 6])
+
+#define DPR(b, o)       ((b)[(o) / 4])
+#define DPW(b, o, v)    ((b)[(o) / 4] = (v))
+
+static int
+dp_wait_clear(volatile uint32_t *b, uint32_t o, uint32_t bit, const char *what)
+{
+	for (int i = 0; i < 100000; i++) {
+		if (!(DPR(b, o) & bit)) {
+			return 0;
+		}
+	}
+	printf("LAPIS DPMAIF: %s: bit %#x still set (%#x)\n", what, bit, DPR(b, o));
+	return -1;
+}
+
+static void
+dp_bus_remap(void)
+{
+	static const uint32_t off[8] = { 0x0c, 0x10, 0x14, 0x18, 0x1c, 0x20, 0x24, 0x28 };
+	static const uint32_t en[8] = { 0x100401, 0x100401, 0x100401, 0x100401, 0x100401, 0x1, 0, 0 };
+	uint64_t t = 0xd0000000ULL;     /* md_mem_usage: the modem's memory at the AP (FDT mblock 34) */
+
+	for (int i = 0; i < 8; i++) {
+		uint32_t v = (uint32_t)(((t >> 24) & 0x3fe) + (((t + 0x2000000) >> 14) & (0x3feu << 10)) +
+		    (((t + 0x4000000) >> 4) & (0x3feu << 20)));
+
+		DPW(dp_misc_sram, off[i], v | en[i]);
+		t += 0x2000000ULL * 3;
+	}
+}
+
+static int
+dp_dl_add(uint32_t o, uint32_t v, const char *what)
+{
+	if (dp_wait_clear(dp_pd_dl, o, 1u << 31, what)) {
+		return -1;
+	}
+	DPW(dp_pd_dl, o, v | (1u << 31));
+	return 0;
+}
+
+static int
+dp_bat_init(uint32_t extra, const char *what)
+{
+	if (dp_wait_clear(dp_pd_dl, 0x00, 1u << 31, what)) {
+		return -1;
+	}
+	DPW(dp_pd_dl, 0x00, extra | (1u << 31));
+	return dp_wait_clear(dp_pd_dl, 0x00, 1u << 31, what);
+}
+
+static void
+dp_bat_base_size(uint64_t pa, uint32_t n)
+{
+	DPW(dp_pd_dl, 0x08, (uint32_t)pa);
+	DPW(dp_pd_dl, 0x0c, (DPR(dp_pd_dl, 0x0c) & ~0xff00ffffu) | ((uint32_t)(pa >> 8) & 0xff000000u) | n);
+}
+
+static void
+dp_start(void)
+{
+	volatile uint32_t *ifr = reg_map(0x10001000);
+	uint32_t v;
+
+	dp_ifr = ifr;
+
+	if ((ifr[0xc8 / 4] >> 26) & 1) {
+		ifr[0xc4 / 4] = 1u << 26;       /* ifrao_dpmaif_main on (clr) */
+	}
+	if ((ifr[0xe8 / 4] >> 17) & 1) {
+		ifr[0xe4 / 4] = 1u << 17;       /* ifrao_dpmaif_26m on */
+	}
+	if (((ifr[0xc8 / 4] >> 26) & 1) || ((ifr[0xe8 / 4] >> 17) & 1)) {
+		printf("LAPIS DPMAIF: a clock gate stays closed (CG3 %#x CG4 %#x): not started\n", ifr[0xc8 / 4], ifr[0xe8 / 4]);
+		return;
+	}
+	dp_mem = (volatile uint8_t *)ml_io_map_wcomb((vm_offset_t)DP_PA, DP_SIZE);
+	if (dp_mem == NULL) {
+		printf("LAPIS DPMAIF: %#llx not mapped\n", DP_PA);
+		return;
+	}
+	dp_ao_ul = (volatile uint32_t *)ml_io_map(0x10014000, 0x1000);
+	dp_ao_dl = dp_ao_ul + 0x400 / 4;
+	dp_pd_ul = (volatile uint32_t *)ml_io_map(0x1022d000, 0x1000);
+	dp_pd_dl = dp_pd_ul + 0x100 / 4;
+	dp_pd_misc = dp_pd_ul + 0x400 / 4;
+	dp_dl_sram = dp_pd_ul + 0xc00 / 4;
+	dp_ul_sram = dp_pd_ul + 0xd00 / 4;
+	dp_misc_sram = dp_pd_ul + 0xe00 / 4;
+	printf("LAPIS DPMAIF: start: CODA %#x, infra_ao+0x208 %#x\n", DPR(dp_pd_misc, 0x6c), ifr[0x208 / 4]);
+
+	/* rings and buffers */
+	for (uint32_t o = 0; o < DP_BUF_OFF; o += 4) {
+		*(volatile uint32_t *)(dp_mem + o) = 0;
+	}
+	for (uint32_t i = 0; i < DP_BAT_N; i++) {
+		volatile uint32_t *e = (volatile uint32_t *)(dp_mem + DP_BAT_OFF + 8 * i);
+
+		e[0] = (uint32_t)(DP_PA + DP_BUF_OFF + 2048u * i);
+		e[1] = 0;
+	}
+	for (uint32_t i = 0; i < DP_FRG_N; i++) {
+		volatile uint32_t *e = (volatile uint32_t *)(dp_mem + DP_FRG_OFF + 8 * i);
+
+		e[0] = (uint32_t)(DP_PA + DP_FBUF_OFF + 2048u * i);
+		e[1] = 0;
+	}
+
+	/* drv3_start: drv3_infra_ao_com_set, drv3_common_hw_init, drv3_intr_hw_init */
+	ifr[0x208 / 4] |= 1u << 15;
+	DPW(dp_pd_misc, 0x94, DPR(dp_pd_misc, 0x94) | 1);
+	if (dp_wait_clear(dp_pd_misc, 0x94, 1, "SRAM clear")) {
+		return;
+	}
+	DPW(dp_pd_misc, 0x68, 0x7f);
+	dp_bus_remap();
+	DPW(dp_ao_ul, 0x8c, (1u << 9) | (1u << 10) | (1u << 15) | (1u << 16));
+	DPW(dp_pd_dl, 0xa8, 0xff);
+	DPW(dp_pd_misc, 0x00, 0xffffffffu);
+	v = (0x1fu << 20) | (0x1fu << 15) | 0xfu;               /* AP_UL_L2INTR_En_Msk */
+	DPW(dp_ao_ul, 0x84, v);
+	DPW(dp_ao_ul, 0x88, ~v);
+	DPW(dp_pd_misc, 0x50, 0xffffffffu);
+	DPW(dp_ao_ul, 0x94, 0x41);                              /* AP_DL_L2INTR_En_Msk: MTU error + queue done */
+	DPW(dp_ao_ul, 0x98, ~0x41u);
+	DPW(dp_pd_misc, 0x60, 0xffffffffu);
+	DPW(dp_ao_ul, 0x9c, 0);
+	printf("LAPIS DPMAIF: masks dl %#x ul %#x\n", DPR(dp_ao_ul, 0x90), DPR(dp_ao_ul, 0x80));
+	/* k278: dpmaif_wakeup_source_init: INFRA_DPMAIF_CTRL_REG (infra_ao+0xc00) |= IP busy mask (3 << 12), clear bit 13 */
+	v = ifr[0xc00 / 4];
+	ifr[0xc00 / 4] = (v | (3u << 12)) & ~(1u << 13);
+	printf("LAPIS DPMAIF: infra_ao+0xc00 %#x -> %#x\n", v, ifr[0xc00 / 4]);
+
+	/* rxq0 (dpmaif_rxq_hw_init, v3) */
+	v = DPR(dp_dl_sram, 0x00);
+	v = (v & ~0xffffffffu) | (1u << 16) | ((64u / 16) << 8) | 64u;  /* bid maxcnt 1, remain min 64 B, chk rb pit 64 */
+	DPW(dp_dl_sram, 0x00, v);
+	v = DPR(dp_dl_sram, 0x0c);
+	v = (v & ~(3u << 22)) | (1u << 23);                     /* 64 B packet align */
+	DPW(dp_dl_sram, 0x0c, v);
+	DPW(dp_dl_sram, 0x04, 3 * 1024 + 8);                    /* MTU */
+	DPW(dp_dl_sram, 0x08, (DPR(dp_dl_sram, 0x08) & ~0xff000000u) | (124u << 24));
+	DPW(dp_pd_dl, 0x0c, DPR(dp_pd_dl, 0x0c) | (1u << 22));  /* BAT cache */
+	DPW(dp_dl_sram, 0x0c, DPR(dp_dl_sram, 0x0c) | (1u << 13));      /* PIT burst */
+	DPW(dp_pd_dl, 0x28, (uint32_t)(DP_PA + DP_PIT_OFF));
+	DPW(dp_pd_dl, 0x2c, (DPR(dp_pd_dl, 0x2c) & ~(0xff000000u | 0x3ffffu)) |
+	    ((uint32_t)((DP_PA + DP_PIT_OFF) >> 8) & 0xff000000u) | DP_PIT_N);
+	DPW(dp_pd_dl, 0x34, DPR(dp_pd_dl, 0x34) | 1);
+	if (dp_wait_clear(dp_pd_dl, 0x20, 1u << 31, "PIT init")) {
+		return;
+	}
+	DPW(dp_pd_dl, 0x20, (1u << 31) | 1);
+	if (dp_wait_clear(dp_pd_dl, 0x20, 1u << 31, "PIT init done")) {
+		return;
+	}
+
+	/* BAT and fragment BAT (dpmaif_bat_hw_init) */
+	DPW(dp_dl_sram, 0x08, (DPR(dp_dl_sram, 0x08) & ~(0x1ff00u | 0xffu)) | ((1664u / 128) << 8));
+	DPW(dp_dl_sram, 0x0c, (DPR(dp_dl_sram, 0x0c) & ~(0x3fu << 16)) | (62u << 16));
+	dp_bat_base_size(DP_PA + DP_BAT_OFF, DP_BAT_N);
+	DPW(dp_pd_dl, 0x0c, DPR(dp_pd_dl, 0x0c) & ~(1u << 16));
+	if (dp_bat_init(1, "BAT init")) {
+		return;
+	}
+	v = DPR(dp_dl_sram, 0x10);
+	v = (v & ~((1u << 28) | (0xffu << 8) | 0xffu)) | (1u << 28) | ((1920u / 128) << 8) | 62u;
+	DPW(dp_dl_sram, 0x10, v);
+	dp_bat_base_size(DP_PA + DP_FRG_OFF, DP_FRG_N);
+	DPW(dp_pd_dl, 0x0c, DPR(dp_pd_dl, 0x0c) & ~(1u << 16));
+	if (dp_bat_init((1u << 16) | 1, "FRG init")) {
+		return;
+	}
+	DPW(dp_dl_sram, 0x0c, DPR(dp_dl_sram, 0x0c) | (1u << 31));     /* checksum on */
+	if (dp_dl_add(0x04, (DP_FRG_N - 1) | (1u << 16), "FRG add") || dp_dl_add(0x04, DP_BAT_N - 1, "BAT add")) {
+		return;
+	}
+	DPW(dp_pd_dl, 0x0c, DPR(dp_pd_dl, 0x0c) | (1u << 16));
+	if (dp_bat_init(1u << 16, "FRG enable")) {
+		return;
+	}
+	DPW(dp_pd_dl, 0x0c, DPR(dp_pd_dl, 0x0c) | (1u << 16));
+	if (dp_bat_init(0, "BAT enable")) {
+		return;
+	}
+
+	/* k277: all four txqs as Android (its txq status 0xf), each a 256-entry DRB ring 0x800 apart; we send on 0 */
+	for (uint32_t q = 0; q < 4; q++) {
+		uint64_t drb = DP_PA + DP_DRB_OFF + 0x800u * q;
+
+		DPW(dp_ul_sram, 0x14 + 0x10 * q, (DPR(dp_ul_sram, 0x14 + 0x10 * q) & ~0xffffu) | (DP_DRB_N * 8 / 4));
+		DPW(dp_ul_sram, 0x10 + 0x10 * q, (uint32_t)drb);
+		DPW(dp_ul_sram, 0x14 + 0x10 * q, (DPR(dp_ul_sram, 0x14 + 0x10 * q) & ~0xff000000u) | ((uint32_t)(drb >> 32) << 24));
+		DPW(dp_ao_ul, 0x1c, DPR(dp_ao_ul, 0x1c) | (1u << q) | (1u << (q + 8)));
+	}
+
+	/* ccci_drv3_hw_init_done, ccci_drv_clear_ip_busy */
+	DPW(dp_pd_misc, 0x90, DPR(dp_pd_misc, 0x90) | 1);
+	if (dp_wait_clear(dp_pd_misc, 0x90, 1, "SRAM sync")) {
+		return;
+	}
+	DPW(dp_ao_ul, 0x00, 1);
+	DPW(dp_ao_dl, 0x00, 1);
+	v = DPR(dp_pd_misc, 0x60);
+	if (v) {
+		DPW(dp_pd_misc, 0x60, v);
+	}
+	dp_on = 1;
+	dp_regs("after start");
+	printf("LAPIS DPMAIF: started: PIT wr %u, BAT rd %u wr %u, UL ch0 %#x, ARB0 %#x, DL dbg %#x\n",
+	    DPR(dp_dl_sram, 0x60) & 0x3ffff, DPR(dp_dl_sram, 0xd8) & 0xffff, DPR(dp_dl_sram, 0xdc) & 0xffff,
+	    DPR(dp_ul_sram, 0xe0), DPR(dp_ao_ul, 0x1c), DPR(dp_pd_dl, 0xb4));
+}
+
+static uint16_t
+dp_csum(const uint8_t *p, uint32_t n)
+{
+	uint32_t s = 0;
+
+	for (uint32_t i = 0; i + 1 < n; i += 2) {
+		s += ((uint32_t)p[i] << 8) | p[i + 1];
+	}
+	if (n & 1) {
+		s += (uint32_t)p[n - 1] << 8;
+	}
+	while (s >> 16) {
+		s = (s & 0xffff) + (s >> 16);
+	}
+	return (uint16_t)~s;
+}
+
+/* one IPv4/UDP DNS query ("A apple.com") to the first DNS server, on txq0 for ccmni dp_ccmni */
+static void
+dp_send_dns(void)
+{
+	static const uint8_t q[] = { 5, 'a', 'p', 'p', 'l', 'e', 3, 'c', 'o', 'm', 0, 0, 1, 0, 1 };
+	uint8_t p[128];
+	uint32_t n = 20 + 8 + 12 + sizeof(q);
+	uint16_t c;
+	volatile uint32_t *drb = (volatile uint32_t *)(dp_mem + DP_DRB_OFF);
+	uint32_t i0 = dp_drb_wr, i1 = (dp_drb_wr + 1) % DP_DRB_N;
+
+	memset(p, 0, sizeof(p));
+	p[0] = 0x45; p[2] = (uint8_t)(n >> 8); p[3] = (uint8_t)n;
+	p[4] = 0x4c; p[5] = (uint8_t)(0x41 + dp_tx_n);         /* id */
+	p[6] = 0x40;                                            /* DF */
+	p[8] = 64; p[9] = 17;
+	memcpy(p + 12, dp_ip, 4);
+	memcpy(p + 16, dp_dns, 4);
+	c = dp_csum(p, 20);
+	p[10] = (uint8_t)(c >> 8); p[11] = (uint8_t)c;
+	p[20] = 0xc3; p[21] = (uint8_t)(0x50 + dp_tx_n);        /* source port */
+	p[23] = 53;
+	p[24] = (uint8_t)((n - 20) >> 8); p[25] = (uint8_t)(n - 20);
+	p[28] = 0x4c; p[29] = (uint8_t)(0x41 + dp_tx_n);        /* DNS id */
+	p[30] = 0x01;                                           /* recursion desired */
+	p[33] = 1;                                              /* one question */
+	memcpy(p + 40, q, sizeof(q));
+	for (uint32_t k = 0; k < n; k++) {
+		dp_mem[DP_TXB_OFF + k] = p[k];
+	}
+	/* DRB message (dtyp 1, more follows, packet length; channel id = the ccmni) then the payload's DRB */
+	drb[2 * i0] = 1u | (1u << 2) | (n << 16);
+	drb[2 * i0 + 1] = DP_CH() << 16;
+	drb[2 * i1] = 0u | ((uint32_t)((DP_PA + DP_TXB_OFF) >> 32) << 8) | (n << 16);
+	drb[2 * i1 + 1] = (uint32_t)(DP_PA + DP_TXB_OFF);
+	__asm__ volatile ("dsb sy" ::: "memory");
+	dp_drb_wr = (i1 + 1) % DP_DRB_N;
+	dp_tx_n++;
+	if (dp_wait_clear(dp_pd_ul, 0xb0, 1u << 31, "DRB add")) {
+		return;
+	}
+	DPW(dp_pd_ul, 0xb0, 4u | (1u << 31));                   /* 2 DRBs = 4 words */
+	printf("LAPIS DPMAIF TX: DNS query %d (%u bytes) on channel %u -> DRB %u..%u, UL ch0 %#x\n", dp_tx_n, n, (uint32_t)dp_ch_list[((dp_tx_n - 1) / 2) % 6], i0, i1,
+	    DPR(dp_ul_sram, 0xe0));
+}
+
+/* k274: an ICMP echo to 8.8.8.8 (a public address) on txq0 */
+static void
+dp_send_ping(void)
+{
+	uint8_t p[64];
+	uint32_t n = 20 + 8 + 32;
+	uint16_t c;
+	volatile uint32_t *drb = (volatile uint32_t *)(dp_mem + DP_DRB_OFF);
+	uint32_t i0 = dp_drb_wr, i1 = (dp_drb_wr + 1) % DP_DRB_N;
+	static const uint8_t dst[4] = { 8, 8, 8, 8 };
+
+	memset(p, 0, sizeof(p));
+	p[0] = 0x45; p[3] = (uint8_t)n;
+	p[4] = 0x50; p[5] = (uint8_t)dp_tx_n;
+	p[8] = 64; p[9] = 1;
+	memcpy(p + 12, dp_ip, 4);
+	memcpy(p + 16, dst, 4);
+	c = dp_csum(p, 20);
+	p[10] = (uint8_t)(c >> 8); p[11] = (uint8_t)c;
+	p[20] = 8;                                              /* echo request */
+	p[24] = 0x4c; p[25] = 0x41; p[27] = (uint8_t)dp_tx_n;  /* id, seq */
+	for (int k = 0; k < 32; k++) {
+		p[28 + k] = (uint8_t)('a' + k % 26);
+	}
+	c = dp_csum(p + 20, n - 20);
+	p[22] = (uint8_t)(c >> 8); p[23] = (uint8_t)c;
+	for (uint32_t k = 0; k < n; k++) {
+		dp_mem[DP_TXB_OFF + 0x800 + k] = p[k];
+	}
+	drb[2 * i0] = 1u | (1u << 2) | (n << 16);
+	drb[2 * i0 + 1] = DP_CH() << 16;
+	drb[2 * i1] = (n << 16);
+	drb[2 * i1 + 1] = (uint32_t)(DP_PA + DP_TXB_OFF + 0x800);
+	__asm__ volatile ("dsb sy" ::: "memory");
+	dp_drb_wr = (i1 + 1) % DP_DRB_N;
+	dp_tx_n++;
+	if (dp_wait_clear(dp_pd_ul, 0xb0, 1u << 31, "DRB add")) {
+		return;
+	}
+	DPW(dp_pd_ul, 0xb0, 4u | (1u << 31));
+	printf("LAPIS DPMAIF TX: ping %d to 8.8.8.8 (%u bytes) on channel %u -> DRB %u..%u\n", dp_tx_n, n, (uint32_t)dp_ch_list[((dp_tx_n - 1) / 2) % 6], i0, i1);
+}
+
+/* k274: the registers that say what DPMAIF did (interrupt status, DMA errors, UL/DL debug, the modem side) */
+static void
+dp_regs(const char *when)
+{
+	printf("LAPIS DPMAIF REGS %s:\n", when);
+	dpmaif_dump("pd_misc", 0x1022d400, 0xa0);
+	dpmaif_dump("pd_ul", 0x1022d000, 0x100);
+	dpmaif_dump("pd_dl", 0x1022d100, 0x100);
+	dpmaif_dump("ao_ul", 0x10014000, 0xa0);
+	dpmaif_dump("ao_dl", 0x10014400, 0x80);
+	dpmaif_dump("ao_md_dl", 0x10014800, 0x80);
+	dpmaif_dump("dl_sram", 0x1022dc00, 0x100);
+	dpmaif_dump("ul_sram", 0x1022dd00, 0x100);
+	dpmaif_dump("pd_md_misc", 0x1022c000, 0x120);
+}
+
+/* k282: what Android left in DPMAIF (warm reboot from Android), read before anything here touches it */
+static void __attribute__((unused))
+dp_leftovers(void)
+{
+	volatile uint32_t *ifr = reg_map(0x10001000);
+	uint32_t cg3 = ifr[0xc8 / 4], cg4 = ifr[0xe8 / 4];
+
+	printf("LAPIS DPMAIF: k282: Android's leftovers: CG3 %#x (dpmaif_main %s), CG4 %#x (dpmaif_26m %s), infra_ao+0x208 %#x, "
+	    "+0xc00 %#x\n", cg3, ((cg3 >> 26) & 1) ? "off" : "on", cg4, ((cg4 >> 17) & 1) ? "off" : "on", ifr[0x208 / 4],
+	    ifr[0xc00 / 4]);
+	if ((cg3 >> 26) & 1) {
+		ifr[0xc4 / 4] = 1u << 26;
+	}
+	if ((cg4 >> 17) & 1) {
+		ifr[0xe4 / 4] = 1u << 17;
+	}
+	if (((ifr[0xc8 / 4] >> 26) & 1) || ((ifr[0xe8 / 4] >> 17) & 1)) {
+		printf("LAPIS DPMAIF: k282: clocks stay off: no dump\n");
+		return;
+	}
+	printf("LAPIS DPMAIF REGS Android's leftovers:\n");
+	dpmaif_dump("pd_misc", 0x1022d400, 0x100);
+	dpmaif_dump("pd_ul", 0x1022d000, 0x100);
+	dpmaif_dump("pd_dl", 0x1022d100, 0x100);
+	dpmaif_dump("ao_ul", 0x10014000, 0x100);
+	dpmaif_dump("ao_dl", 0x10014400, 0x100);
+	dpmaif_dump("ao_md_dl", 0x10014800, 0x100);
+	dpmaif_dump("dl_sram", 0x1022dc00, 0x100);
+	dpmaif_dump("ul_sram", 0x1022dd00, 0x100);
+	dpmaif_dump("misc_sram", 0x1022de00, 0x100);
+	dpmaif_dump("pd_md_misc", 0x1022c000, 0x200);
+}
+
+/* k274: the PIT and the buffers read straight from memory (in case the write index register is not the one) */
+static void
+dp_scan(int t)
+{
+	static uint32_t last_pit = ~0u, last_buf = ~0u;
+	uint32_t pit = 0, first = ~0u, buf = 0, fb = ~0u;
+
+	for (uint32_t i = 0; i < DP_PIT_N; i++) {
+		volatile uint32_t *e = (volatile uint32_t *)(dp_mem + DP_PIT_OFF + 16 * i);
+
+		if (e[0] | e[1] | e[2] | e[3]) {
+			pit++;
+			if (first == ~0u) {
+				first = i;
+			}
+		}
+	}
+	for (uint32_t i = 0; i < DP_BAT_N; i++) {
+		uint8_t b0 = dp_mem[DP_BUF_OFF + 2048u * i];
+
+		if (b0 != 0) {
+			buf++;
+			if (fb == ~0u) {
+				fb = i;
+			}
+		}
+	}
+	for (uint32_t i = 0; i < DP_FRG_N; i++) {
+		if (dp_mem[DP_FBUF_OFF + 2048u * i] != 0) {
+			buf++;
+		}
+	}
+	if (pit != last_pit || buf != last_buf) {
+		printf("LAPIS DPMAIF SCAN: +%d0 ms: %u PIT entries not zero (first %d), %u buffers written (first %d)\n", t, pit,
+		    (int)first, buf, (int)fb);
+		if (first != ~0u) {
+			volatile uint32_t *e = (volatile uint32_t *)(dp_mem + DP_PIT_OFF + 16 * first);
+
+			printf("LAPIS DPMAIF SCAN: PIT %u: %08x %08x %08x %08x\n", first, e[0], e[1], e[2], e[3]);
+		}
+		if (fb != ~0u) {
+			char hx[3 * 32 + 1];
+
+			for (int k = 0; k < 32; k++) {
+				snprintf(hx + 3 * k, 4, "%02x ", dp_mem[DP_BUF_OFF + 2048u * fb + k]);
+			}
+			printf("LAPIS DPMAIF SCAN: buffer %u: %s\n", fb, hx);
+		}
+		last_pit = pit;
+		last_buf = buf;
+	}
+}
+
+/* every 10 ms: new PIT entries said (and the buffers given back), the TX test on time */
+static void
+dp_poll(int t)
+{
+	uint32_t wr, ul, nb = 0, nf = 0, cnt = 0;
+
+	if (!dp_on) {
+		return;
+	}
+	static int regs_t = -1;
+
+	static int isr_t = -1;
+
+	if (t == 0 || t == 3000 || t == 6000) {
+		char w[32];
+
+		snprintf(w, sizeof(w), "loop +%d0 ms", t);
+		dp_regs(w);
+	}
+	if (dp_cell) {
+		return;         /* k285: en1's thread polls the PIT (lapis_dp_rx) */
+	}
+	if (t == isr_t) {
+		printf("LAPIS DPMAIF: 10 ms after send %d: UL L2 status %#x, DL L2 status %#x, L1 %#x, ARB0 %#x, UL ch0 %#x\n",
+		    dp_tx_n, DPR(dp_pd_misc, 0x00), DPR(dp_pd_misc, 0x50), DPR(dp_pd_misc, 0x10), DPR(dp_ao_ul, 0x1c),
+		    DPR(dp_ul_sram, 0xe0));
+	}
+	if (dp_tx_t >= 0 && t >= dp_tx_t) {
+		/* k276: k274 found ARB0 0x101 -> 0 and CG_EN 0x7f -> 2 by the first send, and UL status 0x8421 (q0 done,
+		 * empty, MD not ready, MD power not ready): put them back, clear the status, read it 10 ms later */
+		printf("LAPIS DPMAIF: before send %d: ARB0 %#x, CG_EN %#x, UL L2 status %#x, DL L2 status %#x, IP busy mask %#x, "
+		    "AP IP busy %#x, infra_ao+0xc00 %#x\n", dp_tx_n + 1,
+		    DPR(dp_ao_ul, 0x1c), DPR(dp_pd_misc, 0x68), DPR(dp_pd_misc, 0x00), DPR(dp_pd_misc, 0x50), DPR(dp_ao_ul, 0x9c),
+		    DPR(dp_pd_misc, 0x60), dp_ifr ? dp_ifr[0xc00 / 4] : 0);
+		/* k278: the modem's own DPMAIF set-up (20-30 s after boot) sets AO_UL_AP_DL_UL_IP_BUSY_MASK to 1 (UL busy
+		 * masked: our UL cannot wake it = "MD power not ready"?): unmask as Android's drv3 init, clear AP IP busy */
+		DPW(dp_pd_misc, 0x60, 0xffffffffu);
+		DPW(dp_ao_ul, 0x9c, 0);
+		DPW(dp_pd_misc, 0x68, 0x7f);
+		DPW(dp_ao_ul, 0x1c, DPR(dp_ao_ul, 0x1c) | 0xf0fu);
+		DPW(dp_pd_misc, 0x00, 0xffffffffu);
+		DPW(dp_pd_misc, 0x50, 0xffffffffu);
+		isr_t = t + 1;
+		if (dp_tx_n % 2 == 0) {
+			dp_send_dns();
+		} else {
+			dp_send_ping();
+		}
+		regs_t = t + 100;
+		dp_tx_t = dp_tx_n < 12 ? t + 300 : -1;
+	}
+	if (t == regs_t) {
+		char w[32];
+
+		snprintf(w, sizeof(w), "1 s after send %d", dp_tx_n);
+		dp_regs(w);
+	}
+	if (t % 5 == 0) {
+		dp_scan(t);
+	}
+	wr = DPR(dp_dl_sram, 0x60) & 0x3ffff;
+	ul = DPR(dp_ul_sram, 0xe0);
+	if (ul != dp_last_ul) {
+		printf("LAPIS DPMAIF: +%d0 ms: UL ch0 rd %u wr %u\n", t, ul >> 16, ul & 0xffff);
+		dp_last_ul = ul;
+	}
+	if (wr != dp_last_wr) {
+		printf("LAPIS DPMAIF: +%d0 ms: PIT wr %u (rd %u), BAT rd %u, DL dbg %#x\n", t, wr, dp_pit_rd,
+		    DPR(dp_dl_sram, 0xd8) & 0xffff, DPR(dp_pd_dl, 0xb4));
+		dp_last_wr = wr;
+	}
+	while (dp_pit_rd != wr && wr < DP_PIT_N && cnt < 64) {
+		volatile uint32_t *e = (volatile uint32_t *)(dp_mem + DP_PIT_OFF + 16 * dp_pit_rd);
+		uint32_t w0 = e[0], w1 = e[1], w2 = e[2], w3 = e[3];
+
+		if (w0 & 1) {
+			printf("LAPIS DPMAIF RX: PIT %u msg: channel %u, net %u, count %u, csum %u, err %u, seq %u (%08x %08x %08x %08x)\n",
+			    dp_pit_rd, (w0 >> 16) & 0xff, (w0 >> 24) & 7, w1 & 0xffff, (w0 >> 2) & 3, (w0 >> 4) & 1, w3 & 0xff,
+			    w0, w1, w2, w3);
+		} else {
+			uint32_t frag = (w0 >> 2) & 1, bid = ((w0 >> 3) & 0x1fff) | (((w3 >> 8) & 7) << 13), len = w0 >> 16;
+			uint64_t pa = (uint64_t)w1 | ((uint64_t)(w2 & 0xff) << 32);
+			char hx[3 * 48 + 1];
+			uint32_t m = len < 48 ? len : 48;
+
+			hx[0] = 0;
+			if (pa >= DP_PA && pa + m <= DP_PA + DP_SIZE) {
+				for (uint32_t k = 0; k < m; k++) {
+					snprintf(hx + 3 * k, 4, "%02x ", dp_mem[pa - DP_PA + k]);
+				}
+			}
+			if (dp_rx_said < 40) {
+				printf("LAPIS DPMAIF RX: PIT %u data: %s bid %u, %u bytes at %#llx, seq %u: %s\n", dp_pit_rd,
+				    frag ? "fragment" : "buffer", bid, len, pa, w3 & 0xff, hx);
+				dp_rx_said++;
+			}
+			if (frag) {
+				nf++;
+			} else {
+				nb++;
+			}
+		}
+		dp_pit_rd = (dp_pit_rd + 1) % DP_PIT_N;
+		cnt++;
+	}
+	if (cnt) {
+		(void)dp_dl_add(0x24, cnt, "PIT add");
+		if (nb) {
+			(void)dp_dl_add(0x04, nb, "BAT add");
+		}
+		if (nf) {
+			(void)dp_dl_add(0x04, nf | (1u << 16), "FRG add");
+		}
+	}
+}
+
+/*
+ * k285: DPMAIF as en1's packet path (lapis_cell.c). TX: each IPv4 packet copied to its own 2 KB slot, a DRB message
+ * (channel = the PDN's ccmni) and a DRB for the data, on txq0 as k284. RX: the PIT read from en1's thread; a data entry
+ * after a message entry for the PDN's channel goes up as a packet; its BAT buffer and the PIT entries are given back.
+ * Packets' contents are never logged.
+ */
+static void lapis_cell_attach(void);
+static void lapis_cell_session(bool up, uint32_t address, uint32_t mask, uint32_t gateway, uint32_t dns1, uint32_t dns2, uint32_t mtu);
+
+static bool
+lapis_dp_ready(void)
+{
+	return dp_on && dp_cell;
+}
+
+/*
+ * k293: k292 at 3-4 bars: ~2 MB/s, then the UL stalled for good at TX 25274 (rd 240 words, as k287's; kicks do
+ * nothing). Re-initialise txq0 as Android's drv3_txq_hw_init(): arbitration and ready off, the engine's idle
+ * waited for (UL DBG_STA2 bit 11), the DRB ring's size and base written again, the SRAM synced (pd_misc 0x90, as
+ * ccci_drv3_hw_init_done), ready and arbitration on; then our write index from the hardware's read index and count.
+ */
+static void
+dp_ul_reinit(void)
+{
+	uint64_t drb = DP_PA + DP_DRB_OFF;
+	uint32_t before = DPR(dp_ul_sram, 0xe0), dbg = DPR(dp_pd_ul, 0x88), after;
+	int idle = 0;
+
+	DPW(dp_ao_ul, 0x1c, DPR(dp_ao_ul, 0x1c) & ~0x101u);
+	for (int i = 0; i < 100000; i++) {
+		if ((DPR(dp_pd_ul, 0x88) >> 11) & 1) {
+			idle = 1;
+			break;
+		}
+	}
+	DPW(dp_ul_sram, 0x14, (DPR(dp_ul_sram, 0x14) & ~0xffffu) | (DP_DRB_N * 8 / 4));
+	DPW(dp_ul_sram, 0x10, (uint32_t)drb);
+	DPW(dp_ul_sram, 0x14, (DPR(dp_ul_sram, 0x14) & ~0xff000000u) | ((uint32_t)(drb >> 32) << 24));
+	DPW(dp_pd_misc, 0x90, DPR(dp_pd_misc, 0x90) | 1);
+	(void)dp_wait_clear(dp_pd_misc, 0x90, 1, "SRAM sync (UL re-init)");
+	DPW(dp_pd_misc, 0x00, 0xffffffffu);
+	DPW(dp_pd_misc, 0x60, 0xffffffffu);
+	DPW(dp_ao_ul, 0x1c, DPR(dp_ao_ul, 0x1c) | 0x101u);
+	after = DPR(dp_ul_sram, 0xe0);
+	dp_drb_wr = (((after >> 16) + (after & 0xffff)) / 2) % DP_DRB_N;
+	dp_ul_resets++;
+	if (dp_ul_resets <= 20) {
+		printf("LAPIS DPMAIF: UL re-init %u: UL ch0 %#x -> %#x, dbg %#x -> %#x (%s), our write index %u\n", dp_ul_resets,
+		    before, after, dbg, DPR(dp_pd_ul, 0x88), idle ? "went idle" : "never idle", dp_drb_wr);
+	}
+}
+
+/*
+ * k297: the UL stalls (k287-k296) stop one txq for good, k291/k296 at a 5G <-> LTE change; no re-init moved it (k293).
+ * Android has four txqs (drv3 inits all; ccmni sends ACKs on txq1). We set up all four in dp_start: at a stall, send
+ * on the next txq whose ring is empty (q0/q2 use the k285 slots, q1/q3 the free 256 KB above them).
+ */
+#define DP_TXQ_SLOTS() (DP_TXS_OFF + ((dp_txq & 1) ? 0x40000u : 0u))
+static uint32_t dp_txq, dp_txq_moves;
+static volatile unsigned dp_txq_move;
+
+static void
+dp_txq_next(unsigned stalls)
+{
+	for (uint32_t k = 1; k < 4; k++) {
+		uint32_t q = (dp_txq + k) % 4, sta = DPR(dp_ul_sram, 0xe0 + 4 * q);
+
+		if ((sta & 0xffff) == 0) {
+			printf("LAPIS DPMAIF: UL stall %u on txq%u (%#x): sending on txq%u now (its state %#x, move %u)\n", stalls,
+			    dp_txq, DPR(dp_ul_sram, 0xe0 + 4 * dp_txq), q, sta, dp_txq_moves + 1);
+			dp_txq = q;
+			dp_txq_moves++;
+			dp_drb_wr = ((sta >> 16) / 2) % DP_DRB_N;
+			return;
+		}
+	}
+	printf("LAPIS DPMAIF: UL stall %u on txq%u: no other txq is empty\n", stalls, dp_txq);
+}
+
+static bool
+lapis_dp_transmit(__unused uint8_t mux, const void *packet, size_t length)
+{
+	volatile uint32_t *drb = (volatile uint32_t *)(dp_mem + DP_DRB_OFF + 0x800u * dp_txq);
+	uint32_t i0 = dp_drb_wr, i1 = (dp_drb_wr + 1) % DP_DRB_N, slot = DP_TXQ_SLOTS() + 2048u * (i0 / 2);
+	uint32_t n = (uint32_t)length;
+	const uint8_t *p = packet;
+
+	if (dp_txq_move) {
+		dp_txq_next(dp_txq_move);
+		dp_txq_move = 0;
+		drb = (volatile uint32_t *)(dp_mem + DP_DRB_OFF + 0x800u * dp_txq);
+		i0 = dp_drb_wr;
+		i1 = (dp_drb_wr + 1) % DP_DRB_N;
+		slot = DP_TXQ_SLOTS() + 2048u * (i0 / 2);
+	}
+
+	/*
+	 * k289: the IP packet's own length, not the frame's: the stack pads short Ethernet frames to 60 bytes (a 40-byte
+	 * TCP ACK went with 6 bytes of padding), and the modem's UL engine read packet_len against the IP header.
+	 */
+	if (n >= 20 && (p[0] >> 4) == 4) {
+		uint32_t ipl = (uint32_t)p[2] << 8 | p[3];
+
+		if (ipl >= 20 && ipl < n) {
+			dp_cell_trim++;
+			n = ipl;
+		}
+	} else if (n >= 40 && (p[0] >> 4) == 6) {
+		uint32_t ipl = 40 + ((uint32_t)p[4] << 8 | p[5]);
+
+		if (ipl < n) {
+			dp_cell_trim++;
+			n = ipl;
+		}
+	}
+	if (lapis_call_audio) {
+		/* k295: k294 (no data) carried the voice up, k292/k293 (data, UL stalled) did not: no data sends in a call */
+		if (!dp_call_said) {
+			dp_call_said = 1;
+			printf("LAPIS DPMAIF: a call: data sends held until it ends (UL ch0 %#x)\n", DPR(dp_ul_sram, 0xe0 + 4 * dp_txq));
+		}
+		dp_call_drops++;
+		return false;
+	}
+	if (dp_call_said) {
+		dp_call_said = 0;
+		printf("LAPIS DPMAIF: the call ended: data sends again (%u held)\n", dp_call_drops);
+	}
+	if (!dp_on || n == 0 || n > 2048 || (!dp_ul_reset && (DPR(dp_ul_sram, 0xe0 + 4 * dp_txq) & 0xffff) + 4 > 2 * DP_DRB_N - 8)) {
+		dp_cell_tx_drop++;
+		return false;
+	}
+	for (uint32_t k = 0; k < n; k++) {
+		dp_mem[slot + k] = p[k];
+	}
+	/*
+	 * k292: k284-k291 wrote, before each send, the IP busy, its mask, CG_EN and the txqs' arbitration (ARB0 |= 0xf0f),
+	 * and acknowledged all status. Android sets those once at start and only acknowledges in its interrupt; ARB0 reads
+	 * 0 on Android while data flows (the modem clears it). The UL stalls (k287, k288, k291) came under load, k291's
+	 * at a 5G -> LTE change: sends now as Android's (DRBs, the add, then the add's not-ready waited out); the old
+	 * writes only after a stall (dp_tx_kicks, set by the stall watchdog).
+	 */
+	if (dp_ul_reset) {
+		dp_ul_reset = 0;
+		dp_ul_reinit();
+		if ((DPR(dp_ul_sram, 0xe0 + 4 * dp_txq) & 0xffff) + 4 > 2 * DP_DRB_N - 8) {
+			dp_cell_tx_drop++;
+			return false;
+		}
+		i0 = dp_drb_wr;
+		i1 = (dp_drb_wr + 1) % DP_DRB_N;
+		slot = DP_TXQ_SLOTS() + 2048u * (i0 / 2);
+		for (uint32_t k = 0; k < n; k++) {
+			dp_mem[slot + k] = p[k];
+		}
+	}
+	if (dp_tx_kicks) {
+		DPW(dp_pd_misc, 0x60, 0xffffffffu);
+		DPW(dp_ao_ul, 0x9c, 0);
+		DPW(dp_pd_misc, 0x68, 0x7f);
+		DPW(dp_ao_ul, 0x1c, DPR(dp_ao_ul, 0x1c) | 0xf0fu);
+		DPW(dp_pd_misc, 0x00, 0xffffffffu);
+		DPW(dp_pd_misc, 0x50, 0xffffffffu);
+	} else if (DPR(dp_pd_misc, 0x60)) {
+		DPW(dp_pd_misc, 0x60, DPR(dp_pd_misc, 0x60));   /* Android's ccci_drv_clear_ip_busy() */
+	}
+	drb[2 * i0] = 1u | (1u << 2) | (n << 16);
+	drb[2 * i0 + 1] = (uint32_t)dp_ccmni << 16;
+	drb[2 * i1] = n << 16;
+	drb[2 * i1 + 1] = (uint32_t)(DP_PA + slot);
+	__asm__ volatile ("dsb sy" ::: "memory");
+	dp_drb_wr = (i1 + 1) % DP_DRB_N;
+	if (dp_wait_clear(dp_pd_ul, 0xb0 + 4 * dp_txq, 1u << 31, "DRB add")) {
+		dp_cell_tx_drop++;
+		return false;
+	}
+	DPW(dp_pd_ul, 0xb0 + 4 * dp_txq, 4u | (1u << 31));
+	(void)dp_wait_clear(dp_pd_ul, 0xb0 + 4 * dp_txq, 1u << 31, "DRB add (after)");
+	dp_cell_tx++;
+	return true;
+}
+
+
+/*
+ * k298: Android's drv3_hw_reset_v1 (dpmaif node hw-reset-ver 1, mt6878 = the "other" platforms): infra_ao 0x208
+ * bit 15 off, infracfg 0x1020e000 + 0xF50 bit 22 (PD reset), infra_ao 0x130 bit 0 (AO reset), 0x134 bit 0 (AO
+ * clear), 0xF54 bit 22 (PD clear), each 500 us apart; then our dp_start again (rings, BAT, txqs, init done).
+ * Android does it only with the modem stopped (and force-asserts the modem when a txq stays blocked): here with the
+ * modem up. All four DPMAIF pages are kept before and compared after, to see what the modem had written.
+ */
+static uint32_t dp_snap[2][4][1024];
+static const uint64_t dp_snap_pa[4] = { 0x10014000, 0x1022c000, 0x1022d000, 0x1022e000 };
+static unsigned dp_hw_resets, dp_reset_at_stall;
+/* k301: k300's reset brought data back (713 KB/s) and the modem asserted at once (lhif_dev_data.c 1519): off;
+ * lapisdp_reset=N allows N */
+static unsigned dp_hw_reset_max;
+
+static void
+dp_snapshot(int k)
+{
+	for (int b = 0; b < 4; b++) {
+		volatile uint32_t *r = reg_map(dp_snap_pa[b]);
+
+		for (int i = 0; i < 1024; i++) {
+			dp_snap[k][b][i] = r[i];
+		}
+	}
+}
+
+static void
+dp_hw_reset(void)
+{
+	volatile uint32_t *ifr = reg_map(0x10001000), *icfg = reg_map(0x1020e000);
+	unsigned said = 0, diffs = 0;
+	uint32_t dbg;
+	int i;
+
+	dp_hw_resets++;
+	printf("LAPIS DPMAIF: k298: UL engine stuck (UL ch%u %#x, UL dbg %#x): hardware reset %u and start again\n", dp_txq,
+	    DPR(dp_ul_sram, 0xe0 + 4 * dp_txq), DPR(dp_pd_ul, 0x88), dp_hw_resets);
+	dp_on = 0;
+	delay(3000);                    /* a send in progress ends */
+	dp_snapshot(0);
+	DPW(dp_ao_ul, 0x1c, DPR(dp_ao_ul, 0x1c) & ~0xf0fu);
+	for (i = 0; i < 1000 && !((dbg = DPR(dp_pd_ul, 0x88)) & (1u << 11)); i++) {
+		delay(100);
+	}
+	printf("LAPIS DPMAIF: k298: arbitration off: UL %s after %d00 us (dbg %#x)\n", (dbg & (1u << 11)) ? "idle" : "NOT idle", i, dbg);
+	ifr[0x208 / 4] &= ~(1u << 15);
+	delay(500);
+	icfg[0xf50 / 4] = 1u << 22;
+	delay(500);
+	ifr[0x130 / 4] = 1u;
+	delay(500);
+	ifr[0x134 / 4] = 1u;
+	delay(500);
+	icfg[0xf54 / 4] = 1u << 22;
+	delay(500);
+	printf("LAPIS DPMAIF: k298: reset done: infra_ao+0x208 %#x, UL ch0 %#x, PIT wr %u\n", ifr[0x208 / 4],
+	    DPR(dp_ul_sram, 0xe0), DPR(dp_dl_sram, 0x60) & 0x3ffff);
+	dp_pit_rd = 0;
+	dp_drb_wr = 0;
+	dp_txq = 0;
+	dp_start();
+	dp_snapshot(1);
+	for (int b = 0; b < 4; b++) {
+		for (i = 0; i < 1024; i++) {
+			if (dp_snap[0][b][i] != dp_snap[1][b][i]) {
+				diffs++;
+				if (said++ < 120) {
+					printf("LAPIS DPMAIF: k298: %#llx: %#x -> %#x\n", dp_snap_pa[b] + 4u * i, dp_snap[0][b][i], dp_snap[1][b][i]);
+				}
+			}
+		}
+	}
+	printf("LAPIS DPMAIF: k298: after the restart: %s, %u words differ; UL ch0 %#x, ARB0 %#x, UL L2 %#x\n",
+	    dp_on ? "running" : "NOT running", diffs, DPR(dp_ul_sram, 0xe0), DPR(dp_ao_ul, 0x1c), DPR(dp_pd_misc, 0x00));
+}
+
+static unsigned
+lapis_dp_rx(void (*receive)(uint8_t mux, const uint8_t *packet, size_t length))
+{
+	static uint32_t ch = 0xff;
+	static uint8_t buf[2048];
+	uint32_t wr, nb = 0, nf = 0, cnt = 0, got = 0;
+
+	if (!dp_on || !dp_cell) {
+		return 0;
+	}
+	/*
+	 * k288: k287's UL stopped after ~13000 packets with the ring full (UL ch0 0xf001f8: read index 240 words, 504
+	 * waiting) and never moved again. Watch it: unchanged with packets waiting for ~1 s of polls -> say the UL
+	 * state once per stall and kick it (status acknowledged, IP busy unmasked, CG_EN, arbitration, AP IP busy clear).
+	 */
+	{
+		static uint32_t last, same, stalls;
+		uint32_t ul = DPR(dp_ul_sram, 0xe0 + 4 * dp_txq);
+
+		if ((ul & 0xffff) != 0 && ul == last) {
+			if (++same == 400) {
+				stalls++;
+				if (stalls <= 8) {
+					printf("LAPIS DPMAIF: UL stall %u: UL ch0 %#x, UL L2 %#x, DL L2 %#x, ARB0 %#x, CG_EN %#x, "
+					    "IP busy mask %#x, AP IP busy %#x, infra_ao+0xc00 %#x, UL dbg %#x %#x %#x; TX %llu RX %llu: kicked\n",
+					    stalls, ul, DPR(dp_pd_misc, 0x00), DPR(dp_pd_misc, 0x50), DPR(dp_ao_ul, 0x1c), DPR(dp_pd_misc, 0x68),
+					    DPR(dp_ao_ul, 0x9c), DPR(dp_pd_misc, 0x60), dp_ifr ? dp_ifr[0xc00 / 4] : 0,
+					    DPR(dp_pd_ul, 0x88), DPR(dp_pd_ul, 0x8c), DPR(dp_pd_ul, 0x90), dp_cell_tx, dp_cell_rx);
+				}
+				if (stalls <= 8) {
+					volatile uint32_t *d = (volatile uint32_t *)(dp_mem + DP_DRB_OFF + 0x800u * dp_txq);
+					uint32_t k = ((ul >> 16) / 2) % DP_DRB_N, sl = DP_TXQ_SLOTS() + 2048u * (k / 2);
+
+					printf("LAPIS DPMAIF: stuck at DRB %u: %08x %08x | %08x %08x; IP v%u len %u proto %u frag %#x\n", k,
+					    d[2 * k], d[2 * k + 1], d[2 * ((k + 1) % DP_DRB_N)], d[2 * ((k + 1) % DP_DRB_N) + 1],
+					    dp_mem[sl] >> 4, (uint32_t)dp_mem[sl + 2] << 8 | dp_mem[sl + 3], dp_mem[sl + 9],
+					    (uint32_t)dp_mem[sl + 6] << 8 | dp_mem[sl + 7]);
+				}
+				if (!dp_tx_kicks) {
+					dp_tx_kicks = 1;
+					printf("LAPIS DPMAIF: k292: UL stall: back to k291's writes before each send\n");
+				}
+				dp_ul_reset = dp_ul_reinit_on;	/* k295: off (k293's re-init never reset the engine) */
+				DPW(dp_pd_misc, 0x00, 0xffffffffu);
+				DPW(dp_pd_misc, 0x50, 0xffffffffu);
+				DPW(dp_pd_misc, 0x60, 0xffffffffu);
+				DPW(dp_ao_ul, 0x9c, 0);
+				DPW(dp_pd_misc, 0x68, 0x7f);
+				DPW(dp_ao_ul, 0x1c, DPR(dp_ao_ul, 0x1c) | 0xf0fu);
+				if (stalls - dp_reset_at_stall >= 2 && dp_hw_resets < dp_hw_reset_max) {
+					/* k298: k297 moved to txq1..3 and none of them sent even one packet: the UL engine is stuck */
+					dp_reset_at_stall = stalls;
+					same = 0;
+					last = 0;
+					dp_hw_reset();
+					return 0;
+				}
+				same = 0;
+			}
+		} else {
+			same = 0;
+		}
+		last = ul;
+	}
+	wr = DPR(dp_dl_sram, 0x60) & 0x3ffff;
+	while (dp_pit_rd != wr && wr < DP_PIT_N && cnt < 256) {
+		volatile uint32_t *e = (volatile uint32_t *)(dp_mem + DP_PIT_OFF + 16 * dp_pit_rd);
+		uint32_t w0 = e[0], w1 = e[1], w2 = e[2];
+
+		if (w0 & 1) {
+			ch = (w0 >> 16) & 0xff;
+		} else {
+			uint32_t frag = (w0 >> 2) & 1, len = w0 >> 16;
+			uint64_t pa = (uint64_t)w1 | ((uint64_t)(w2 & 0xff) << 32);
+
+			if (!frag && ch == (uint32_t)dp_ccmni && len > 0 && len <= sizeof(buf) && pa >= DP_PA &&
+			    pa + len <= DP_PA + DP_SIZE) {
+				for (uint32_t k = 0; k < len; k++) {
+					buf[k] = dp_mem[pa - DP_PA + k];
+				}
+				dp_cell_rx++;
+				dp_rx_bytes += len;
+				got++;
+				receive(1, buf, len);
+			} else {
+				dp_cell_rx_drop++;
+			}
+			if (frag) {
+				nf++;
+			} else {
+				nb++;
+			}
+		}
+		dp_pit_rd = (dp_pit_rd + 1) % DP_PIT_N;
+		cnt++;
+	}
+	/*
+	 * k291: k290 downloaded ~29 MB at ~1.9 MB/s for 3 min, then ~10 KB/s at 3-4 bars: every 10 s while anything
+	 * moves, one line: packets and bytes each way, the rings (PIT wr/rd, BAT rd/wr), DL/UL status, drops.
+	 */
+	{
+		static uint64_t next_ns, rx0, tx0, rxb0;
+		uint64_t now;
+
+		absolutetime_to_nanoseconds(mach_absolute_time(), &now);
+		if (next_ns == 0) {
+			next_ns = now + 10000000000ULL;
+		} else if (now >= next_ns) {
+			if (dp_cell_rx != rx0 || dp_cell_tx != tx0) {
+				printf("LAPIS DPMAIF 10s: RX +%llu (%llu KB/s), TX +%llu, drops rx %llu tx %llu; PIT wr %u rd %u, "
+				    "BAT rd %u wr %u, DL L2 %#x, UL L2 %#x, UL ch0 %#x, DL dbg %#x, ARB0 %#x, AP IP busy %#x\n",
+				    dp_cell_rx - rx0, (dp_rx_bytes - rxb0) / 10240, dp_cell_tx - tx0, dp_cell_rx_drop, dp_cell_tx_drop,
+				    DPR(dp_dl_sram, 0x60) & 0x3ffff, dp_pit_rd, DPR(dp_dl_sram, 0xd8) & 0xffff,
+				    DPR(dp_dl_sram, 0xdc) & 0xffff, DPR(dp_pd_misc, 0x50), DPR(dp_pd_misc, 0x00), DPR(dp_ul_sram, 0xe0 + 4 * dp_txq),
+				    DPR(dp_pd_dl, 0xb4), DPR(dp_ao_ul, 0x1c), DPR(dp_pd_misc, 0x60));
+			}
+			rx0 = dp_cell_rx; tx0 = dp_cell_tx; rxb0 = dp_rx_bytes;
+			next_ns = now + 10000000000ULL;
+		}
+	}
+	if (cnt) {
+		(void)dp_dl_add(0x24, cnt, "PIT add");
+		if (nb) {
+			(void)dp_dl_add(0x04, nb, "BAT add");
+		}
+		if (nf) {
+			(void)dp_dl_add(0x04, nf | (1u << 16), "FRG add");
+		}
+	}
+	return got;
+}
+
+static void
+lapis_dp_status(char *to, size_t size)
+{
+	snprintf(to, size, "TX %llu (trimmed %llu, dropped %llu), RX %llu (dropped %llu), PIT rd %u, UL ch0 %#x, UL L2 %#x",
+	    dp_cell_tx, dp_cell_trim, dp_cell_tx_drop, dp_cell_rx, dp_cell_rx_drop, dp_pit_rd, DPR(dp_ul_sram, 0xe0), DPR(dp_pd_misc, 0x00));
+}
+
+static void
+dp_cell_up(void)
+{
+	uint32_t a = (uint32_t)dp_ip[0] << 24 | (uint32_t)dp_ip[1] << 16 | (uint32_t)dp_ip[2] << 8 | dp_ip[3];
+	uint32_t d1 = (uint32_t)dp_dns[0] << 24 | (uint32_t)dp_dns[1] << 16 | (uint32_t)dp_dns[2] << 8 | dp_dns[3];
+	uint32_t d2 = (uint32_t)dp_dns2[0] << 24 | (uint32_t)dp_dns2[1] << 16 | (uint32_t)dp_dns2[2] << 8 | dp_dns2[3];
+
+	dp_tx_t = -1;
+	dp_cell = 1;
+	lapis_cell_attach();
+	lapis_cell_session(true, a, 0, 0, d1, d2, 1500);
+}
+
+/* k272: a message from the modem on a MIPC channel: header and every TLV said */
+static void
+mipc_rx(uint32_t ch, const uint8_t *b, uint32_t n)
+{
+	uint32_t magic;
+	uint16_t id, tx, plen;
+
+	if (n < 16) {
+		return;
+	}
+	memcpy(&magic, b, 4);
+	memcpy(&id, b + 10, 2);
+	memcpy(&tx, b + 12, 2);
+	memcpy(&plen, b + 14, 2);
+	printf("LAPIS MIPC <: ch %u id %#06x txid %#x sim %u flag %u, %u bytes of TLVs%s\n", ch, id, tx, b[8], b[9], plen,
+	    magic == 0x24541984u ? "" : " (bad magic)");
+	for (uint32_t o = 16; o + 4 <= n && o + 4 <= 16u + plen;) {
+		uint16_t t, l;
+		char hx[3 * 24 + 1];
+
+		memcpy(&t, b + o, 2);
+		memcpy(&l, b + o + 2, 2);
+		uint32_t m = l < 24 ? l : 24;
+
+		for (uint32_t k = 0; k < m && o + 4 + k < n; k++) {
+			snprintf(hx + 3 * k, 4, "%02x ", b[o + 4 + k]);
+		}
+		hx[3 * m] = 0;
+		printf("LAPIS MIPC <:   tlv %#06x len %u: %s%s\n", t, l, hx, l > 24 ? "..." : "");
+		if (id == 0x0202 && tx == mipc_want_tx && l == 4 && o + 8 <= n) {      /* k273: the PDN's address */
+			if (t == 0x0104) {      /* k281: the PDN's own address (= +EIF ifup, +CGPADDR); 0x0121 is another one */
+				memcpy(dp_ip, b + o + 4, 4);
+				dp_have_ip = 1;
+			} else if (t == 0x010e) {
+				memcpy(dp_dns, b + o + 4, 4);
+			} else if (t == 0x010f) {
+				memcpy(dp_dns2, b + o + 4, 4);
+			} else if (t == 0x012a) {
+				dp_ccmni = (int)(b[o + 4] % 100);
+			}
+		}
+		if (t == 0 && l == 4 && (id & 0xff) % 2 == 0 && id < 0x4000 && tx == mipc_want_tx) {
+			uint32_t r;
+
+			memcpy(&r, b + o + 4, 4);
+			mipc_result = (int)r;
+		}
+		o += (4u + l + 7u) & ~7u;
+	}
+	if (id < 0x4000 && tx == mipc_want_tx) {
+		mipc_got_cnf = 1;
+		at_busy = 0;
+		printf("LAPIS MIPC: answer to txid %#x: result %d%s\n", tx, mipc_result, mipc_result == 0 ? " (OK)" : "");
+		if (id == 0x0202 && mipc_result == 0 && modem_dpmaif && !dp_on && dp_have_ip) {
+			/* k279: k273-k278 set the AP side up before the modem's own DPMAIF set-up (20-30 s after boot, which
+			 * rewrites AP registers too) and every send was "MD not ready": set it up now, after the PDN is up */
+			printf("LAPIS DPMAIF: PDN up: AP side set up now (after the modem's own DPMAIF set-up)\n");
+			dp_start();
+		}
+		if (id == 0x0202 && mipc_result == 0 && dp_on && dp_have_ip && !dp_cell) {
+			/* k285: the PDN up and DPMAIF ready (k284: DNS and pings answered on its ccmni): en1 on it */
+			printf("LAPIS DPMAIF: PDN up on ccmni%d (LHIF mapping ccmni%u): en1 on it\n", dp_ccmni, dp_map_if);
+			dp_cell_up();
+		}
+	}
+}
+
+/* k245: speech messages to the modem on ccci_aud (tx ch 5, queue 0), as the Android HAL writes them.
+ * k248: one sequence for the channel, from 0: k247's payload went with seq 0x100 and the modem asserted
+ * (nccci ccci_error_code.c 168, 0x201 ch 5 seq 0x100). */
+static uint16_t sph_seq;
+static void
+send_sph_mailbox(uint16_t msg_id, uint16_t p16, uint32_t p32)
+{
+	static uint32_t pkt[4];
+
+	pkt[0] = 0xffffffffu;
+	pkt[1] = ((uint32_t)msg_id << 16) | p16;
+	pkt[2] = 5u | ((uint32_t)(sph_seq++ & 0x7fff) << 16) | (1u << 31);
+	pkt[3] = p32;
+	printf("LAPIS SPH >: mailbox %#x p16 %#x p32 %#x -> %s\n", msg_id, p16, p32, ring_put(0, pkt, 16) == 0 ? "sent" : "NOT sent");
+}
+
+static void
+send_sph_payload(uint16_t msg_id, uint16_t type, const void *data, uint16_t size)
+{
+	static uint32_t pkt[64];
+	uint16_t *h = (uint16_t *)&pkt[4];
+
+	pkt[0] = 0;
+	pkt[1] = 16u + 6u + size;
+	pkt[2] = 5u | ((uint32_t)(sph_seq++ & 0x7fff) << 16) | (1u << 31);
+	pkt[3] = (uint32_t)(size + 6u) | ((uint32_t)msg_id << 16);
+	h[0] = 0xa2a2;
+	h[1] = type;
+	h[2] = size;
+	memcpy(&h[3], data, size);
+	printf("LAPIS SPH >: payload %#x type %#x %u bytes -> %s\n", msg_id, type, size,
+	    ring_put(0, pkt, 16u + 6u + size) == 0 ? "sent" : "NOT sent");
+}
+
+/*
+ * k305: the speech enhancement parameters, made by Android's own parser (libspeechparser_vendor.so getParamBuffer,
+ * run on Android by tools/lapis_usip/sphgen with MDVERSION 0x3000; blobs in lapis_sph_param.h, not in git) and put
+ * where Android's SpeechExtMemUSIP would put them: the modem's USIP share memory (runtime data feature 31: MD
+ * 0x4a500000 = AP 0x8a500000), parameter region at +0x4000 (the modem's own header there: [0xc20] = 0xc28,
+ * [0xc24] = 0x4000). The SPH_ON / 0x2f7b info then says where: [4] = 2 (USIP), [5] = offset ? 1 : 2, [0x14] offset,
+ * [0x18] length (SpeechDriverNormal::configSpeechInfo). Android itself sends none on this phone (its ADSP does the
+ * enhancement), so the modem has run on defaults. lapiscall_param=0: none.
+ */
+#include "lapis_sph_param.h"
+static int call_param = 1, sph_param_spk = -1;
+static volatile uint8_t *sph_usip;
+
+static uint32_t
+sph_param_put(bool spk)
+{
+	const uint8_t *src = spk ? lapis_sph_spk : lapis_sph_rcv;
+	uint32_t n = spk ? lapis_sph_spk_len : lapis_sph_rcv_len;
+
+	if (!call_param) {
+		return 0;
+	}
+	if (sph_usip == NULL) {
+		sph_usip = (volatile uint8_t *)ml_io_map(0x8a500000, 0x10000);
+	}
+	uint32_t h0 = *(volatile uint32_t *)(sph_usip + 0xc20), h1 = *(volatile uint32_t *)(sph_usip + 0xc24);
+	if (h0 != 0xc28 || h1 != 0x4000 || n > 0xbfe0) {
+		printf("LAPIS SPH: k305: USIP header %#x %#x (not 0xc28 0x4000): no parameters\n", h0, h1);
+		return 0;
+	}
+	for (uint32_t i = 0; i < n; i++) {
+		sph_usip[0x4000 + i] = src[i];
+	}
+	__builtin_arm_dsb(0xf);
+	sph_param_spk = spk;
+	printf("LAPIS SPH: k305: %s parameters (%#x bytes) written to USIP +0x4000\n", spk ? "speaker" : "earpiece", n);
+	return n;
+}
+
+static void
+sph_info_param(uint8_t *info, bool spk)
+{
+	uint32_t n = sph_param_put(spk), off = 0;
+
+	if (n == 0) {
+		return;
+	}
+	info[4] = 2;
+	info[5] = off ? 1 : 2;
+	memcpy(&info[0x14], &off, 4);
+	memcpy(&info[0x18], &n, 4);
+}
+
+static void
+send_sph_on(void)
+{
+	uint8_t info[0x80] = { 0 };
+
+	info[0] = 0;    /* application: normal call */
+	info[1] = 0;    /* bt info: none */
+	info[2] = (uint8_t)sph_rate_now;        /* k312: rate enum per call (was 0 = 8 kHz) */
+	printf("LAPIS SPH: k312: speech rate enum %d (%s)\n", sph_rate_now,
+	    sph_rate_now == 0 ? "8 kHz" : sph_rate_now == 1 ? "16 kHz" : sph_rate_now == 2 ? "32 kHz" : "48 kHz");
+	info[3] = 0;    /* opendsp: no, the modem does the speech enhancement */
+	info[5] = 0;    /* param emi valid: no */
+	if (call_enh) {
+		/*
+		 * k302: the modem's own speech enhancement (echo cancel, noise reduction), never asked for before: the
+		 * k301 call had echo both ways and hiss. As SpeechDriverNormal: SetSpeechEnhancementMask (mailbox 0x2f2c,
+		 * p16 = speechEnhancementMaskWrapper: 0x02 always | 0x01 | 0x04 | 0x10) and SetSpeechEnhancement(true)
+		 * (0x2f23, p16 1). The modem reads its speech NVRAM (SP80..SP84) itself. lapiscall_enh=0: neither.
+		 */
+		send_sph_mailbox(0x2f2c, 0x17, 0);
+		send_sph_mailbox(0x2f23, 1, 0);
+	}
+	sph_info_param(info, lapis_call_speaker != 0);
+	send_sph_payload(0x2f20, 0x19, info, sizeof(info));
+}
+
+/* k305: the output changed in a call: new parameters and the speech info again (as updateSpeechParam, 0x2f7b) */
+static void
+send_sph_param_update(void)
+{
+	uint8_t info[0x80] = { 0 };
+
+	info[2] = (uint8_t)sph_rate_now;        /* k312: as SPH_ON */
+	sph_info_param(info, lapis_call_speaker != 0);
+	if (info[4] == 2) {
+		send_sph_payload(0x2f7b, 0x19, info, sizeof(info));
+	}
+}
+
 static int modem_fs_join;
 static uint32_t fs_join[0x1800], fs_join_len, fs_join_pieces, fs_join_said;
 
@@ -988,12 +3005,26 @@ serve_queues(volatile uint32_t *ccif, uint32_t rch)
 		while ((n = ring_take(q, msg, 0x1400)) >= 16) {
 			uint32_t ch = msg[2] & 0xffff;
 
-			printf("LAPIS RX: q%d %d bytes: data %08x %08x ch %u seq %u reserved %#x\n", q, n, msg[0], msg[1], ch,
-			    (msg[2] >> 16) & 0x7fff, msg[3]);
+			if (!modem_quiet) {
+				printf("LAPIS RX: q%d %d bytes: data %08x %08x ch %u seq %u reserved %#x\n", q, n, msg[0], msg[1], ch,
+				    (msg[2] >> 16) & 0x7fff, msg[3]);
+			}
 			if (ch == 32 && n >= 24) {
 				serve_rpc(msg, n);
+			} else if (ch == 4 && modem_sph) {
+				const uint8_t *b = (const uint8_t *)msg;
+				char hx[3 * 48 + 1];
+				uint32_t k, m = (uint32_t)n < 48 ? (uint32_t)n : 48;
+
+				for (k = 0; k < m; k++) {
+					snprintf(hx + 3 * k, 4, "%02x ", b[k]);
+				}
+				hx[3 * m] = 0;
+				printf("LAPIS SPH <: %d bytes: %s\n", n, hx);
 			} else if (ch == 10 && modem_at && n > 16) {
 				say_at_text((const uint8_t *)&msg[4], (uint32_t)n - 16);
+			} else if (ch >= 214 && ch <= 232 && (ch & 1) == 0 && n > 16) {
+				mipc_rx(ch, (const uint8_t *)&msg[4], (uint32_t)n - 16);   /* k272: MIPC0..9 RX */
 			} else if (ch == 14 && n >= 20 && modem_fs_join && ((msg[0] & 0x80000000u) || fs_join_len)) {
 				/* k233: a request split over packets */
 				uint32_t add = fs_join_len ? (uint32_t)n - 20 : (uint32_t)n;
@@ -1483,6 +3514,9 @@ modem_boot_and_answer(void)
 	uint64_t cnt;
 	int t, dumps = 0, exrec_at = -1;
 
+	if (modem_dpmaif) {
+		printf("LAPIS DPMAIF: k279: not started at boot; set up once the PDN is up\n");
+	}
 	modem_power_cycle_and_boot_quick();
 	if (!modem_booted) {
 		printf("LAPIS HS: modem did not boot: no reply\n");
@@ -1554,14 +3588,31 @@ modem_boot_and_answer(void)
 	if (modem_serve) {
 		rings = (volatile uint32_t *)ml_io_map(0x8c043000, 0xb5000);
 	}
-	for (t = 0; t <= 6000; t++) {
+	for (t = 0; modem_normal || t <= (modem_call ? 18000 : modem_radio ? 12000 : 6000); t++) {
 		rch = ccif[4]; busy = ccif[1]; start = ccif[2];
+		if (modem_dpprobe && (t == 0 || t == 3000 || t == 7000)) {
+			volatile uint32_t *ifr = reg_map(0x10001000), *top = reg_map(0x10000000);
+			uint32_t cg3 = ifr[0xc8 / 4], cg4 = ifr[0xe8 / 4], cfg11 = top[0xc0 / 4];
+
+			printf("LAPIS DPMAIF: +%d0 ms: CG3 sta %#x (dpmaif_main %s), CG4 sta %#x (dpmaif_26m %s), CLK_CFG_11 %#x"
+			    " (mux sel %u, pdn %u)\n", t, cg3, (cg3 >> 26) & 1 ? "GATED" : "on", cg4, (cg4 >> 17) & 1 ? "GATED" : "on",
+			    cfg11, (cfg11 >> 16) & 7, (cfg11 >> 23) & 1);
+		}
 		if (modem_serve && (rch & 0x7fff)) {
 			serve_queues(ccif, rch);
 			rch = ccif[4];
 		}
+		if (modem_serve && modem_normal && t > 4500 && t % 100 == 50) {
+			ring_watch(5);
+		}
+		at_t = t;
+		dp_poll(t);
+		if (at_busy && t - at_busy_t > 800) {
+			printf("LAPIS AT: no final result in 8 s: the next command goes anyway\n");
+			at_busy = 0;
+		}
 		if (rch != last_r || busy != last_b || start != last_s) {
-			printf("LAPIS HS: +%d0 ms: RCHNUM %#x BUSY %#x START %#x\n", t, rch, busy, start);
+			if (!modem_quiet) printf("LAPIS HS: +%d0 ms: RCHNUM %#x BUSY %#x START %#x\n", t, rch, busy, start);
 			if (rch != last_r && rch != 0 && dumps < 6) {
 				printf("LAPIS HS: SRAM +000: %08x %08x %08x %08x %08x %08x %08x %08x\n", sram[0], sram[1], sram[2], sram[3],
 				    sram[4], sram[5], sram[6], sram[7]);
@@ -1591,7 +3642,318 @@ modem_boot_and_answer(void)
 			static const char *const sim3_cmds[] = { "AT+CMEE=1\r", "AT+EFUN=0\r", "AT+ESIMPOWER?\r", "AT+ESIMS?\r",
 				                                 "AT+ESIMEXIST?\r", "AT+CPIN?\r", "AT+EFUN?\r", "AT+CFUN?\r" };
 
-			if (modem_efun0) {
+			static const char *const reg_cmds[] = { "AT+CREG?\r", "AT+CEREG?\r", "AT+C5GREG?\r", "AT+COPS?\r",
+				                                "AT+CSQ\r", "AT+CESQ\r", "AT+EFUN?\r" };
+
+			static const char *const call_cmds[] = { "AT+CLCC\r", "AT+CREG?\r", "AT+CEREG?\r", "AT+CSQ\r" };
+			static int call_answer_t = -1, call_hangup_t = -1;
+
+			if (modem_normal) {
+				/*
+				 * k253: a normal call. The radio stays on; each second AT+CLCC. A ringing call is answered after
+				 * 2 s (no answer button yet) with the call audio (PCM_0 master, Android's two mic channels). The call
+				 * lasts until the other side hangs up (CLCC lists no call, or NO CARRIER); a safety ATH after 60 min.
+				 */
+				static int ans_t = -1, end_t = -1, calls, ring_t = -1, ring_block_t;
+
+				/*
+				 * k310: where is the earpiece buzz? 10-20 s after the answer the modem's sound is cut from the amps
+				 * (mode 3: mic channel 2 on, speakers' feed off), then back. Buzz gone in that silence = it is in the
+				 * call signal; buzz still there = the amp / its I2S feed itself. lapisbuzz_test=0: off.
+				 */
+				if (buzz_test && ans_t > 0 && end_t < 0 && lapis_call_audio) {
+					int want = (t >= ans_t + 1000 && t < ans_t + 2000) ? 3 : call_echo_mode(calls);
+
+					if (lapis_call_mode != want) {
+						lapis_call_mode = want;
+						printf("LAPIS CALL: k310: %d s after the answer: the modem's sound to the earpiece %s\n",
+						    (t - ans_t) / 100, want == 3 ? "CUT (10 s of silence)" : "back");
+					}
+				}
+				if (t >= 3000 && t <= 3400 && (t - 3000) % 200 == 0) {
+					send_at(sim3_cmds[(t - 3000) / 200]);       /* CMEE=1, EFUN=0, ESIMPOWER? */
+				} else if (t == 3600) {
+					send_at("AT+CRC=1\r");
+				} else if (t == 3700) {
+					send_at("AT+CLIP=0\r");
+				} else if (t == 3800) {
+					send_at("AT+ECPI=4294967295\r");
+				} else if (t == 3900) {
+					send_at("AT+CPIN?\r");
+				} else if (t == 3950) {
+					send_at("AT+COPS=3,0\r");      /* k290: +COPS? names the operator (long alphanumeric) */
+				} else if (t == 4000) {
+					send_at("AT+EFUN=1\r");
+					printf("LAPIS CALL: radio on; call the phone any time (calls are answered after 2 s)\n");
+				} else if (t == 4400) {
+					modem_quiet = 1;
+					printf("LAPIS CALL: quiet now: only call events are said\n");
+				} else if (t > 4500 && cell_dial_pending && ans_t < 0) {
+					/* k257: the Phone app's number: dial it, the call audio on as for an answered call */
+					char cmd[48];
+
+					cell_dial_pending = 0;
+					snprintf(cmd, sizeof(cmd), "ATD%s;\r", cell_dial_number);
+					memset(cell_dial_number, 0, sizeof(cell_dial_number));
+					lapis_call_mode = call_echo_mode(calls + 1);
+					lapis_ear_gain = call_ear_gain(calls + 1);
+					sph_rate_now = call_sph_rate(calls + 1);
+					lapis_call_audio = 1;
+					at_quiet_send = 1;
+					send_at(cmd);
+					memset(cmd, 0, sizeof(cmd));
+					ans_t = t;
+					cell_mute = 0;
+					lapis_call_speaker = 0;
+					call_dl_gain_sent = 1;
+					call_ul_gain_sent = 1;
+					sph_param_spk = -1;
+					cell_state = 2;
+					at_no_call = at_no_carrier = 0;
+					printf("LAPIS CALL: call %d: dialing from the Phone app, audio on\n", ++calls);
+				} else if (cell_hangup_pending && ans_t > 0 && end_t < 0) {
+					cell_hangup_pending = 0;
+					printf("LAPIS CALL: call %d: hung up from iOS after %d s\n", calls, (t - ans_t) / 100);
+					if (modem_sph) {
+						send_sph_mailbox(0x2f21, 0, 0);
+					}
+					end_t = t;
+				} else if (cell_hangup_pending && ans_t < 0 && ring_t > 0) {
+					/* k258: declined on the incoming-call screen */
+					cell_hangup_pending = 0;
+					send_at("ATH\r");
+					printf("LAPIS CALL: call %d: declined from iOS\n", calls);
+					ring_t = -1;
+					ring_block_t = t + 400;
+					at_ring_seen = at_no_call = at_no_carrier = 0;
+					cell_state = -1;
+				} else if (cell_hangup_pending && ans_t < 0) {
+					cell_hangup_pending = 0;
+				} else if (t > 4500 && at_ring_seen && ans_t < 0 && ring_t < 0 && t < ring_block_t) {
+					at_ring_seen = 0;       /* k258: the declined call still listed a moment */
+				} else if (t > 4500 && at_ring_seen && ans_t < 0 && ring_t < 0) {
+					ring_t = t;
+					cell_answer_pending = 0;
+					at_no_call = at_no_carrier = 0;
+					if (cell_ui == 1) {     /* k260: 2/3 = the screens being tried, not there yet */
+						printf("LAPIS CALL: call %d: RING at %d s, waiting for the answer on the screen\n", ++calls, t / 100);
+					} else {
+						ans_t = t + 200;
+						printf("LAPIS CALL: call %d: RING at %d s, answering in 2 s\n", ++calls, t / 100);
+					}
+				} else if (ring_t > 0 && ans_t < 0 && cell_answer_pending) {
+					cell_answer_pending = 0;
+					ans_t = t + 1;
+					printf("LAPIS CALL: call %d: answered on the screen\n", calls);
+				} else if (ring_t > 0 && ans_t < 0 && t > ring_t + 200 && (at_no_call || at_no_carrier)) {
+					printf("LAPIS CALL: call %d: the caller gave up after %d s\n", calls, (t - ring_t) / 100);
+					ring_t = -1;
+					at_ring_seen = at_no_call = at_no_carrier = 0;
+					cell_state = -1;
+				} else if (t == ans_t) {
+					cell_mute = 0;
+					lapis_call_speaker = 0;
+					call_dl_gain_sent = 1;
+					call_ul_gain_sent = 1;
+					sph_param_spk = -1;
+					lapis_call_mode = call_echo_mode(calls);
+					lapis_ear_gain = call_ear_gain(calls);
+					sph_rate_now = call_sph_rate(calls);
+					lapis_call_audio = 1;
+					send_at("ATA\r");
+					at_no_call = at_no_carrier = 0;
+					printf("LAPIS CALL: call %d answered, audio on\n", calls);
+				} else if (modem_sph && ans_t > 0 && end_t < 0 && t == ans_t + 50) {
+					send_sph_on();
+				} else if (ans_t > 0 && end_t < 0 && t > ans_t + 300 &&
+				    (at_no_call || at_no_carrier || t >= ans_t + 360000)) {
+					printf("LAPIS CALL: call %d over after %d s (%s)\n", calls, (t - ans_t) / 100,
+					    at_no_carrier ? "NO CARRIER" : at_no_call ? "no call listed" : "60 min limit");
+					if (modem_sph) {
+						send_sph_mailbox(0x2f21, 0, 0);
+					}
+					end_t = t;
+				} else if (end_t > 0 && t == end_t + 100) {
+					/*
+					 * k265: k263's and k264's lost hang-ups were the AT port stuck, not ATH: after AT+VTS (k263, the
+					 * keypad) and after AT+CHUP (k264) the modem echoed the command and then answered nothing more on
+					 * the AT port (ATH never echoed; speech messages still came). k262's ATH worked (the next call
+					 * dialed and CLCC listed only it). So: ATH again; AT+CLCC 1 s on, ATH once more if a call is
+					 * still listed; every AT line said from the hang-up to the reset.
+					 */
+					lapis_call_audio = 0;
+					at_no_call = 0;
+					at_loud = 1;
+					send_at("ATH\r");
+					printf("LAPIS CALL: audio off; hanging up (ATH)\n");
+				} else if (end_t > 0 && t == end_t + 150) {
+					send_at("AT+CLCC\r");
+				} else if (end_t > 0 && t == end_t + 200 && !at_no_call) {
+					send_at("ATH\r");
+					printf("LAPIS CALL: still listed after ATH: ATH again\n");
+				} else if (end_t > 0 && t == end_t + 250) {
+					send_at("AT+CLCC\r");
+				} else if (end_t > 0 && t == end_t + 300) {
+					printf("LAPIS CALL: %s; waiting for the next call\n", at_no_call ? "the call is gone" :
+					    "a call is STILL LISTED (or the AT port says nothing) after ATH twice");
+					at_loud = 0;
+					ans_t = end_t = ring_t = -1;
+					ring_block_t = t + 100;
+					at_ring_seen = at_no_call = at_no_carrier = 0;
+					cell_state = -1;
+					cell_mute = 0;
+					cell_dtmf_head = cell_dtmf_tail;
+				} else if (ans_t > 0 && end_t < 0 && cell_dtmf_head != cell_dtmf_tail && !at_vtd_set && !at_busy) {
+					/* k265: k263's AT+VTS left the AT port stuck (a tone with no end, +VTD 0?): 0.2 s tones */
+					at_vtd_set = 1;
+					at_loud = 1;
+					send_at("AT+VTD=2\r");
+				} else if (ans_t > 0 && end_t < 0 && cell_dtmf_head != cell_dtmf_tail && !at_busy && t % 10 == 5) {
+					char vts[16];
+
+					snprintf(vts, sizeof(vts), "AT+VTS=%c\r", cell_dtmf[cell_dtmf_head % sizeof(cell_dtmf)]);
+					cell_dtmf_head++;
+					at_quiet_send = 1;      /* a tone can be a digit of a PIN: not said */
+					send_at(vts);
+					printf("LAPIS CALL: keypad tone sent\n");
+				} else if (modem_sph && ans_t > 0 && end_t < 0 && t > ans_t + 60 && t % 10 == 5 &&
+				    call_dl_gain() != call_dl_gain_sent) {
+					uint32_t below = 0, gen = 0;
+					bool muted = false;
+
+					call_dl_gain_sent = call_dl_gain();
+					(void)hakios_audio_volume(&below, &muted, &gen);
+					send_sph_mailbox(0x2f00, (uint16_t)(int16_t)call_dl_gain_sent, 0);
+					printf("LAPIS CALL: level -%d.%02d dB (%s, iOS call volume %d, HAL %u.%u dB below full)\n",
+					    -call_dl_gain_sent / 4, (-call_dl_gain_sent % 4) * 25, lapis_call_speaker ? "speaker" : "earpiece",
+					    cell_volume, below / 8, (below % 8) * 10 / 8);
+				} else if (modem_sph && call_param && ans_t > 0 && end_t < 0 && t > ans_t + 30 && t % 10 == 3 &&
+				    sph_param_spk >= 0 && sph_param_spk != (lapis_call_speaker != 0)) {
+					send_sph_param_update();
+				} else if (modem_sph && ans_t > 0 && end_t < 0 && t > ans_t + 70 && t % 10 == 7 && call_ul_gain_sent != call_ul_db * 4) {
+					/*
+					 * k300: the uplink's digital gain, as Android's SpeechDriverNormal::SetUplinkGain (mailbox 0x2f01,
+					 * p16 = gain in 0.25 dB). Never sent before: the mic reached the modem at ~-45 dBFS peaks (k293-k299
+					 * call logs) and the far side heard a weak, noisy voice. lapiscall_ul_db=N (default 18).
+					 */
+					call_ul_gain_sent = call_ul_db * 4;
+					send_sph_mailbox(0x2f01, (uint16_t)(int16_t)call_ul_gain_sent, 0);
+					printf("LAPIS CALL: k300: uplink gain %+d dB sent\n", call_ul_db);
+				} else if (t >= 6000 && t >= data_retry_t && ans_t < 0 && ring_t < 0 && !at_busy && t % 50 == 25 && data_q < DATA_STEPS) {
+					char dcmd[400];
+					int r = data_cmd(data_q, dcmd, sizeof(dcmd));
+
+					at_loud = 1;            /* k268: the data commands' answers said */
+					data_q++;               /* before send: +EAPNSET (step 2's answer) is read at data_q 3 */
+					if (r == 5) {
+						mipc_set_config();
+					} else if (r == 2) {
+						mipc_data_allow();
+					} else if (r == 3) {
+						mipc_act_call(data_apn, 0);
+					} else if (r == 4) {
+						if (mipc_result != 0) {
+							mipc_act_call(data_apn, 1);
+						}
+					} else if (r > 0) {
+						send_at(dcmd);
+					} else if (r < 0 && data_retries < 30 && !data_off) {
+						/* k296: k295 asked before the modem had the SIM's APN (registered late): ask again in 20 s */
+						data_retries++;
+						data_q = 0;
+						data_retry_t = t + 2000;
+						printf("LAPIS DATA: no APN yet: asking again in 20 s (try %u)\n", data_retries);
+					} else if (r < 0) {
+						data_q = DATA_STEPS;
+					}
+					if (data_q >= DATA_STEPS) {
+						data_q_end_t = t + 300;
+					}
+				} else if (data_q_end_t > 0 && t >= data_q_end_t && ans_t < 0) {
+					data_q_end_t = 0;
+					at_loud = 0;
+					printf("LAPIS DATA: queries done\n");
+				} else if (t >= 4500 && (t - 4500) % 100 == 0 && !at_busy) {
+					int slot = (t - 4500) / 100 % 10;
+
+					/* k290: the status bar's signal and operator every 10 s while no call is up */
+					send_at(ans_t >= 0 || ring_t >= 0 || cell_state >= 0 ? "AT+CLCC\r" :
+					    slot == 3 ? "AT+CESQ\r" : slot == 5 ? "AT+COPS?\r" : slot == 7 ? "AT+CSQ\r" : "AT+CLCC\r");
+				}
+			} else if (modem_call) {
+				if (t >= 3000 && t <= 3400 && (t - 3000) % 200 == 0) {
+					send_at(sim3_cmds[(t - 3000) / 200]);       /* CMEE=1, EFUN=0, ESIMPOWER? */
+				} else if (t == 3600) {
+					send_at("AT+CRC=1\r");
+				} else if (t == 3700) {
+					send_at("AT+CLIP=0\r");
+				} else if (t == 3800) {
+					send_at("AT+ECPI=4294967295\r");
+				} else if (t == 3900) {
+					send_at("AT+CPIN?\r");
+				} else if (t == 4000) {
+					send_at("AT+EFUN=1\r");
+					printf("LAPIS CALL: radio on; call the phone now (until 172 s)\n");
+				} else if (t == 17200) {
+					send_at("AT+EFUN=0\r");
+				} else if (t == 17500) {
+					send_at("AT+EFUN?\r");
+				} else if (at_ring_seen && call_answer_t < 0 && t < 16000) {
+					call_answer_t = t + (at_clcc_ring ? 200 : 300);
+					printf("LAPIS CALL: RING at %d.%02d s, answering in %d s\n", t / 100, t % 100, at_clcc_ring ? 2 : 3);
+				} else if (t == call_answer_t) {
+					if (modem_callaudio) {
+						lapis_call_mode = modem_phases ? 0 : 1;
+						lapis_call_audio = 1;
+						printf("LAPIS CALL: audio on (speakers + microphone, AFE routes)\n");
+					}
+					send_at("ATA\r");
+					call_hangup_t = t + (modem_phases ? 3400 : 1500);
+				} else if (modem_phases && call_hangup_t > 0 && (t == call_answer_t + 900 || t == call_answer_t + 1700 ||
+				    t == call_answer_t + 2500)) {
+					/* k252 (modem_phases 2): no mic, then Android's two channels, the same with the speakers off, again */
+					static const int k252_modes[4] = { 0, 4, 5, 4 };
+					int ph = (int)((t - call_answer_t) / 800);
+					lapis_call_mode = modem_phases == 2 ? k252_modes[ph] : ph;
+					printf("LAPIS CALL: phase %d (mode %d) at %d s after the answer\n", ph, lapis_call_mode,
+					    (t - call_answer_t) / 100);
+				} else if (modem_sph && call_hangup_t > 0 && t == call_answer_t + 50) {
+					send_sph_on();
+				} else if (modem_sph && call_hangup_t > 0 && t == call_hangup_t - 100) {
+					send_sph_mailbox(0x2f21, 0, 0);
+				} else if (t == call_hangup_t) {
+					if (modem_callaudio) {
+						lapis_call_audio = 0;
+						printf("LAPIS CALL: audio off\n");
+					}
+					send_at("ATH\r");
+				} else if (modem_data && t >= 6000 && t <= 6800 && (t - 6000) % 200 == 0) {
+					static const char *const data_cmds[] = { "AT+CGDCONT?\r", "AT+CGACT?\r", "AT+CGPADDR\r",
+						                                 "AT+CGCONTRDP\r", "AT+CGDATA=?\r" };
+
+					send_at(data_cmds[(t - 6000) / 200]);
+				} else if (modem_data && (t == 12000 || t == 12200)) {
+					send_at(t == 12000 ? "AT+CGACT?\r" : "AT+CGCONTRDP\r");
+				} else if (at_clcc_ring && t >= 4500 && t < 17200 && (t - 4500) % 100 == 0) {
+					send_at(((t - 4500) / 100) % 2 == 0 ? "AT+CLCC\r" : call_cmds[1 + ((t - 4500) / 200) % 3]);
+				} else if (t >= 4500 && t < 17200 && (t - 4500) % 200 == 0) {
+					send_at(call_cmds[((t - 4500) / 200) % 4]);
+				}
+			} else if (modem_radio) {
+				if (t >= 3000 && t <= 3400 && (t - 3000) % 200 == 0) {
+					send_at(sim3_cmds[(t - 3000) / 200]);       /* CMEE=1, EFUN=0, ESIMPOWER? */
+				} else if (t == 3800) {
+					send_at("AT+CPIN?\r");
+				} else if (t == 4000) {
+					send_at("AT+EFUN=1\r");
+				} else if (t >= 4500 && t < 11200 && (t - 4500) % 100 == 0) {
+					send_at(reg_cmds[((t - 4500) / 100) % 7]);
+				} else if (t == 11200) {
+					send_at("AT+EFUN=0\r");
+				} else if (t == 11500) {
+					send_at("AT+EFUN?\r");
+				}
+			} else if (modem_efun0) {
 				if (t >= 3000 && t <= 4400 && (t - 3000) % 200 == 0) {
 					send_at(sim3_cmds[(t - 3000) / 200]);
 				} else if (t == 5000) {
@@ -1695,6 +4057,64 @@ static void
 modem_state_thread(void *arg, wait_result_t wr)
 {
 	(void)wr;
+	if (arg == (void *)45) {
+		modem_dpmaif = 1;
+		arg = (void *)44;
+	}
+	if (arg == (void *)44) {
+		arg = (void *)43;       /* k258: the same; the call screens decide by hw.cell.ui */
+	}
+	if (arg == (void *)43) {
+		arg = (void *)42;       /* k257: + hw.cell (calls from the Phone app); the sysctls are always there */
+	}
+	if (arg == (void *)42) {
+		modem_normal = 1;
+		arg = (void *)41;
+	}
+	if (arg == (void *)41) {
+		modem_phases = 2;
+		arg = (void *)40;
+	}
+	if (arg == (void *)40) {
+		if (!modem_phases) {
+			modem_phases = 1;
+		}
+		arg = (void *)39;
+	}
+	if (arg == (void *)39) {
+		arg = (void *)38;
+	}
+	if (arg == (void *)38) {
+		modem_callaudio = 1;
+		arg = (void *)37;
+	}
+	if (arg == (void *)37) {
+		arg = (void *)36;
+	}
+	if (arg == (void *)36) {
+		modem_dpprobe = 1;
+		arg = (void *)35;
+	}
+	if (arg == (void *)35) {
+		modem_data = 1;
+		arg = (void *)34;
+	}
+	if (arg == (void *)34) {
+		modem_sph = 1;
+		arg = (void *)33;
+	}
+	if (arg == (void *)33) {
+		at_clcc_ring = 1;
+		arg = (void *)32;
+	}
+	if (arg == (void *)32) {
+		modem_call = 1;
+		arg = (void *)31;
+	}
+	if (arg == (void *)31) {
+		modem_radio = 1;
+		arg = (void *)30;
+	}
 	if (arg == (void *)30) {
 		modem_ovl512 = 1;
 		arg = (void *)29;
@@ -1843,9 +4263,32 @@ hakios_lapis_modem_state_init(void)
 	if (!PE_parse_boot_argn("lapismodem_state", &enabled, sizeof(enabled)) || !enabled) {
 		return;
 	}
-	if (kernel_thread_start(modem_state_thread, enabled == 30 ? (void *)30 : enabled == 29 ? (void *)29 : enabled == 28 ? (void *)28 : enabled == 27 ? (void *)27 : enabled == 26 ? (void *)26 : enabled == 25 ? (void *)25 : enabled == 24 ? (void *)24 : enabled == 23 ? (void *)23 : enabled == 22 ? (void *)22 : enabled == 21 ? (void *)21 : enabled == 20 ? (void *)20 : enabled == 19 ? (void *)19 : enabled == 18 ? (void *)18 : enabled == 17 ? (void *)17 : enabled == 16 ? (void *)16 : enabled == 15 ? (void *)15 : enabled == 14 ? (void *)14 : enabled == 13 ? (void *)13 : enabled == 12 ? (void *)12 : enabled == 11 ? (void *)11 : enabled == 10 ? (void *)10 : enabled == 9 ? (void *)9 : enabled == 8 ? (void *)8 : enabled == 7 ? (void *)7 : enabled == 6 ? (void *)6 : enabled == 5 ? (void *)5 : enabled == 4 ? (void *)4 : enabled == 3 ? (void *)3 : enabled == 2 ? (void *)1 : NULL, &thread) == KERN_SUCCESS) {
+	(void)PE_parse_boot_argn("lapiscall_rcv_db", &call_rcv_db, sizeof(call_rcv_db));
+	(void)PE_parse_boot_argn("lapiscall_ul_db", &call_ul_db, sizeof(call_ul_db));
+	(void)PE_parse_boot_argn("lapisdp_reset", &dp_hw_reset_max, sizeof(dp_hw_reset_max));
+	(void)PE_parse_boot_argn("lapiscall_enh", &call_enh, sizeof(call_enh));
+	(void)PE_parse_boot_argn("lapiscall_param", &call_param, sizeof(call_param));
+	(void)PE_parse_boot_argn("lapiscall_echo", &call_echo_fixed, sizeof(call_echo_fixed));
+	(void)PE_parse_boot_argn("lapisear_gain", &ear_gain_fixed, sizeof(ear_gain_fixed));
+	(void)PE_parse_boot_argn("lapisbuzz_test", &buzz_test, sizeof(buzz_test));
+	(void)PE_parse_boot_argn("lapissph_rate", &sph_rate_fixed, sizeof(sph_rate_fixed));
+	{
+		/* k294: lapisdata=0: no data bearer at all (no MIPC data calls, no DPMAIF): calls as in k253-k267 */
+		int data = 1;
+
+		(void)PE_parse_boot_argn("lapisdata", &data, sizeof(data));
+		if (!data) {
+			data_off = 1;
+			data_q = DATA_STEPS;
+			printf("LAPIS DATA: lapisdata=0: no data bearer this run (calls only)\n");
+		}
+	}
+	if (kernel_thread_start(modem_state_thread, enabled == 45 ? (void *)45 : enabled == 44 ? (void *)44 : enabled == 43 ? (void *)43 : enabled == 42 ? (void *)42 : enabled == 41 ? (void *)41 : enabled == 40 ? (void *)40 : enabled == 39 ? (void *)39 : enabled == 38 ? (void *)38 : enabled == 37 ? (void *)37 : enabled == 36 ? (void *)36 : enabled == 35 ? (void *)35 : enabled == 34 ? (void *)34 : enabled == 33 ? (void *)33 : enabled == 32 ? (void *)32 : enabled == 31 ? (void *)31 : enabled == 30 ? (void *)30 : enabled == 29 ? (void *)29 : enabled == 28 ? (void *)28 : enabled == 27 ? (void *)27 : enabled == 26 ? (void *)26 : enabled == 25 ? (void *)25 : enabled == 24 ? (void *)24 : enabled == 23 ? (void *)23 : enabled == 22 ? (void *)22 : enabled == 21 ? (void *)21 : enabled == 20 ? (void *)20 : enabled == 19 ? (void *)19 : enabled == 18 ? (void *)18 : enabled == 17 ? (void *)17 : enabled == 16 ? (void *)16 : enabled == 15 ? (void *)15 : enabled == 14 ? (void *)14 : enabled == 13 ? (void *)13 : enabled == 12 ? (void *)12 : enabled == 11 ? (void *)11 : enabled == 10 ? (void *)10 : enabled == 9 ? (void *)9 : enabled == 8 ? (void *)8 : enabled == 7 ? (void *)7 : enabled == 6 ? (void *)6 : enabled == 5 ? (void *)5 : enabled == 4 ? (void *)4 : enabled == 3 ? (void *)3 : enabled == 2 ? (void *)1 : NULL, &thread) == KERN_SUCCESS) {
 		thread_deallocate(thread);
-		printf(enabled == 30 ? "LAPIS HS: at 20 s: k240 with 512 RAM overlays\n" : enabled == 29 ? "LAPIS HS: at 20 s: k239, then AT+EFUN=0 and SIM queries\n" : enabled == 28 ? "LAPIS HS: at 20 s: k238, SIM pins read and more SIM AT queries\n" : enabled == 27 ? "LAPIS HS: at 20 s: k237 with the SIM GPIO numbers answered\n" : enabled == 26 ? "LAPIS HS: at 20 s: k236, then SIM status AT queries from 30 s\n" : enabled == 25 ? "LAPIS HS: at 20 s: k235, then read-only AT commands on ttyC0 from 30 s\n" : enabled == 24 ? "LAPIS HS: at 20 s: k234 with FS replies sent without the assert bit\n" : enabled == 23 ? "LAPIS HS: at 20 s: k233 with long FS replies split\n" : enabled == 22 ? "LAPIS HS: at 20 s: k232 with split FS requests joined\n" : enabled == 21 ? "LAPIS HS: at 20 s: k231 with CMPT_READ_EX and MOVE served\n" : enabled == 20 ? "LAPIS HS: at 20 s: k230 with FS reply op words marked 0xffff0000\n" : enabled == 19 ? "LAPIS HS: at 20 s: k229 with the modem's own log lines said\n" : enabled == 18 ? "LAPIS HS: at 20 s: k228 with the NVRAM cache memory zeroed before the start call\n" : enabled == 17 ? "LAPIS HS: at 20 s: k227 with RAM writes that grow as needed\n" : enabled == 16 ? "LAPIS HS: at 20 s: k226 with CMPT_READ/CMPT_WRITE served (writes in RAM)\n" : enabled == 15 ? "LAPIS HS: at 20 s: k225 with the modem's RESTORE requests answered (file there: 0)\n" : enabled == 14 ? "LAPIS HS: at 20 s: k224 with the modem's NVRAM files served from UFS (read only, writes in RAM)\n" : enabled == 13 ? "LAPIS HS: at 20 s: k223 with the modem's FS requests said and answered not found\n" : enabled == 12 ? "LAPIS HS: at 20 s: k222 with md1drdi read at the right UFS offset (header checked)\n" : enabled == 11 ? "LAPIS HS: at 20 s: k221 with the AMMS COPY done from md1drdi on UFS (read only)\n" : enabled == 10 ? "LAPIS HS: at 20 s: k220 with the AMMS DRDI INIT answered and COPY ranges said\n" : enabled == 9 ? "LAPIS HS: at 20 s: k219 with the band-detect GPIOs answered (190..193 = 0,0,1,0)\n" : enabled == 8 ? "LAPIS HS: at 20 s: k218, then the modem's queues read and its RPC requests answered\n" : enabled == 7 ? "LAPIS HS: at 20 s: CCIF rings formatted before the start call, then k217's handshake and reads\n" : enabled == 6 ? "LAPIS HS: at 20 s: k216's handshake, then the modem's exception record read\n" : enabled == 5 ? "LAPIS HS: at 20 s: k214's boot, then the modem's runtime-data query answered as Android does\n" : enabled == 4 ? "LAPIS CCIF: at 20 s: k214's power cycle and start call, then the AP CCIF watched (read only)\n" : enabled == 3 ? "LAPIS MODEM POWER: at 20 s: Android's power cycle, then the start call, then the status\n" : enabled == 2 ? "LAPIS MODEM BOOT: at 20 s: the start call if the modem waits (0x544300F0), then its status\n" :
+		printf(enabled == 45 ? "LAPIS HS: at 20 s: k313: calls at 48 kHz speech rate, echo reference, mic 2, our routes\n" : enabled == 44 ? "LAPIS HS: at 20 s: k272: data brought up with MIPC (DATA_SET_DATA_ALLOW, DATA_ACT_CALL) as Android does\n" : enabled == 43 ? "LAPIS HS: at 20 s: k253's normal calls plus dialing from the Phone app (hw.cell)\n" : enabled == 42 ? "LAPIS HS: at 20 s: k252's call audio in normal calls (no time limit, radio stays on)\n" : enabled == 41 ? "LAPIS HS: at 20 s: k251 with PCM_0 as clock master (Android's call), two mic channels\n" : enabled == 40 ? "LAPIS HS: at 20 s: k250 with a 34 s call in four mic phases\n" : enabled == 39 ? "LAPIS HS: at 20 s: k249 with mic channel 1 to both modem channels\n" : enabled == 38 ? "LAPIS HS: at 20 s: k248 plus the call audio path (AFE routes, speakers + mic)\n" : enabled == 37 ? "LAPIS HS: at 20 s: k247 with the speech channel sequence from 0\n" : enabled == 36 ? "LAPIS HS: at 20 s: k246 plus the read-only DPMAIF clock probe\n" : enabled == 35 ? "LAPIS HS: at 20 s: k245 plus data-bearer queries (CGDCONT?, CGACT?, CGPADDR, CGCONTRDP)\n" : enabled == 34 ? "LAPIS HS: at 20 s: k244 plus SPH_ON after the answer and SPH_OFF before hanging up\n" : enabled == 33 ? "LAPIS HS: at 20 s: k243 with the incoming call found by AT+CLCC each second\n" : enabled == 32 ? "LAPIS HS: at 20 s: k242, radio on 40-172 s, an incoming call answered then hung up\n" : enabled == 31 ? "LAPIS HS: at 20 s: k241, then the radio on from 40 s to 112 s (registration status)\n" : enabled == 30 ? "LAPIS HS: at 20 s: k240 with 512 RAM overlays\n" : enabled == 29 ? "LAPIS HS: at 20 s: k239, then AT+EFUN=0 and SIM queries\n" : enabled == 28 ? "LAPIS HS: at 20 s: k238, SIM pins read and more SIM AT queries\n" : enabled == 27 ? "LAPIS HS: at 20 s: k237 with the SIM GPIO numbers answered\n" : enabled == 26 ? "LAPIS HS: at 20 s: k236, then SIM status AT queries from 30 s\n" : enabled == 25 ? "LAPIS HS: at 20 s: k235, then read-only AT commands on ttyC0 from 30 s\n" : enabled == 24 ? "LAPIS HS: at 20 s: k234 with FS replies sent without the assert bit\n" : enabled == 23 ? "LAPIS HS: at 20 s: k233 with long FS replies split\n" : enabled == 22 ? "LAPIS HS: at 20 s: k232 with split FS requests joined\n" : enabled == 21 ? "LAPIS HS: at 20 s: k231 with CMPT_READ_EX and MOVE served\n" : enabled == 20 ? "LAPIS HS: at 20 s: k230 with FS reply op words marked 0xffff0000\n" : enabled == 19 ? "LAPIS HS: at 20 s: k229 with the modem's own log lines said\n" : enabled == 18 ? "LAPIS HS: at 20 s: k228 with the NVRAM cache memory zeroed before the start call\n" : enabled == 17 ? "LAPIS HS: at 20 s: k227 with RAM writes that grow as needed\n" : enabled == 16 ? "LAPIS HS: at 20 s: k226 with CMPT_READ/CMPT_WRITE served (writes in RAM)\n" : enabled == 15 ? "LAPIS HS: at 20 s: k225 with the modem's RESTORE requests answered (file there: 0)\n" : enabled == 14 ? "LAPIS HS: at 20 s: k224 with the modem's NVRAM files served from UFS (read only, writes in RAM)\n" : enabled == 13 ? "LAPIS HS: at 20 s: k223 with the modem's FS requests said and answered not found\n" : enabled == 12 ? "LAPIS HS: at 20 s: k222 with md1drdi read at the right UFS offset (header checked)\n" : enabled == 11 ? "LAPIS HS: at 20 s: k221 with the AMMS COPY done from md1drdi on UFS (read only)\n" : enabled == 10 ? "LAPIS HS: at 20 s: k220 with the AMMS DRDI INIT answered and COPY ranges said\n" : enabled == 9 ? "LAPIS HS: at 20 s: k219 with the band-detect GPIOs answered (190..193 = 0,0,1,0)\n" : enabled == 8 ? "LAPIS HS: at 20 s: k218, then the modem's queues read and its RPC requests answered\n" : enabled == 7 ? "LAPIS HS: at 20 s: CCIF rings formatted before the start call, then k217's handshake and reads\n" : enabled == 6 ? "LAPIS HS: at 20 s: k216's handshake, then the modem's exception record read\n" : enabled == 5 ? "LAPIS HS: at 20 s: k214's boot, then the modem's runtime-data query answered as Android does\n" : enabled == 4 ? "LAPIS CCIF: at 20 s: k214's power cycle and start call, then the AP CCIF watched (read only)\n" : enabled == 3 ? "LAPIS MODEM POWER: at 20 s: Android's power cycle, then the start call, then the status\n" : enabled == 2 ? "LAPIS MODEM BOOT: at 20 s: the start call if the modem waits (0x544300F0), then its status\n" :
 		    "LAPIS MODEM STATE: will ask ATF at 20 s and 40 s (read-type questions only)\n");
 	}
 }
+
+/* k285: en1 over DPMAIF */
+#include "lapis_cell.c"

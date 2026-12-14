@@ -71,11 +71,47 @@ static const int16_t au_tone[48] = {
 static uint32_t au_queue[AU_QUEUE_FRAMES];
 static volatile uint32_t au_queue_head, au_queue_tail;  /* written by the sink / by the feeder */
 static uint64_t au_accepted, au_dropped;
+/* k299: what Darwin sent (peak per channel, before our level) and the feeder's gaps while sound plays */
+static int au_in_peak_l, au_in_peak_r;
+static uint32_t au_prebuf = 2048;      /* lapissound_prebuf=N frames held before playing, and again after a gap */
 /* how the HAL writes (k35: its timed waits wake on time, yet it keeps up at 0.69): per write, its frames and the time
  * since the one before, while one stretch of sound lasts; said with the feeder's counts */
 static uint64_t au_w_last, au_w_calls, au_w_gap_sum, au_w_gap_max, au_w_gap_min = ~0ULL, au_w_long;
 static uint32_t au_w_min = ~0u, au_w_max, au_w_sizes[4], au_w_size_n[4];
 static volatile int au_mic_busy;       /* the microphone probe runs: the speakers wait (k121) */
+/*
+ * k249: a phone call (lapis_modem_state.c sets it after ATA, clears it at hang-up). While set: the speakers run (silence
+ * from DL0) and the microphone path is up even with nobody reading /dev/hakios-mic; the AFE carries the modem's speech
+ * straight, no DSP (Android's AFE during a call, mt6878-reg.h names): PCM_1 on (AFE_PCM1_INTF_CON0 0xd0 = 0x5f: on,
+ * mode B, 48 kHz, async FIFO; CON1 0xd4 [25:18] = 0x0a: 1x-enable slave), ADDA_UL_CH1/2 -> PCM_1_PB_CH1/2
+ * (AFE_CONN102_0 0x2d40 bit 16, AFE_CONN103_0 0x2d60 bit 17; k250: CH1 to both, bit 16 in 0x2d60 too: our microphone
+ * path fills channel 1 only, and k249's channel 2 reached the far end as crackle), PCM_1_CAP_CH1 -> I2SOUT4_CH1/CH2 (AFE_CONN116_4 0x2f10 and
+ * AFE_CONN117_4 0x2f30, bit 4 = I_PCM_1_CAP_CH1).
+ */
+volatile int lapis_call_audio;
+/* k251: what the modem gets from the microphone and whether it is heard: 0 nothing (mic routes off), 1 CH1 to both,
+ * 2 CH2 to both, 3 CH2 to both with the speakers' route off (no feedback from speakers to mic) */
+volatile int lapis_call_mode = 1;
+/*
+ * k309: the earpiece amp's (6-0034) gain in calls. k308's dump: reg 0x52 = 0x1400 before and after Android's setup;
+ * as AMPGAIN in NXP's TFA9872/4/8 maps (0x5257: reg 0x52 bits 12:5) that is 0xa0. The hiss stayed with Android's
+ * setup, so: is it the amp's own noise (falls with a lower gain) or in the call signal (falls with the voice)?
+ * Set per call by lapis_modem_state.c; 0 = leave 0xa0.
+ */
+volatile int lapis_ear_gain = 0;
+#define AU_AMPGAIN_DEFAULT 0xa0
+static int au_gain_set = AU_AMPGAIN_DEFAULT;
+/*
+ * k261: the earpiece. The phone has no separate earpiece: Android's tfa98xx.cnt names its two amps RCV (6-0034, the
+ * top one, the receiver) and SPK (6-0037, the bottom one), and Android's call runs I2S OUT4 through them with the
+ * codec's earpiece output unused (tinymix during a call: "RCV Mux" Open). So: while a call is up and
+ * lapis_call_speaker is 0 (hw.cell.speaker, iOS's audio button), the SPK amp is stopped (0x00 = 0xf250, amp enable
+ * bit 3 clear) and only the top one plays; 1 -> it plays again (0xf258). Boot-arg lapiscall_spk_amp swaps the amps.
+ */
+volatile int lapis_call_speaker;
+static uint32_t au_spk_amp = 0x37;
+static int au_spk_off;
+static volatile int au_call_routed, au_call_mode_set = -1;
 static volatile int au_clocks_done;    /* APLL2 and the audio clocks set */
 
 static uint32_t
@@ -106,6 +142,10 @@ lapis_sink(const int16_t *frames, uint32_t count)
 
 	for (uint32_t i = 0; i < n; i++) {
 		int l = frames[i * 2] * (int)au_ceiling / 32768, r = frames[i * 2 + 1] * (int)au_ceiling / 32768;
+		int al = frames[i * 2] < 0 ? -frames[i * 2] : frames[i * 2], ar = frames[i * 2 + 1] < 0 ? -frames[i * 2 + 1] : frames[i * 2 + 1];
+
+		au_in_peak_l = al > au_in_peak_l ? al : au_in_peak_l;
+		au_in_peak_r = ar > au_in_peak_r ? ar : au_in_peak_r;
 
 		au_queue[(head + i) % AU_QUEUE_FRAMES] = (uint16_t)l | ((uint32_t)(uint16_t)r << 16);
 	}
@@ -252,6 +292,104 @@ tfa_both(uint8_t reg, uint16_t value)
 	(void)tfa_write(0x34, reg, value);
 }
 
+/*
+ * k308: Android's amp setup. The amps come out of reset at their power-on defaults, and until k307 iOS never wrote
+ * tfa98xx.cnt's device list (Android writes it at boot); the earpiece hissed. The list (39 bitfields, the same for
+ * RCV and SPK) plus the voice/music profiles' common part (sample rate 48 kHz, 0x0256 = 0x61, 0x2030 = 0).
+ * bitfield = reg << 8 | pos << 4 | (len - 1). lapisamp_init=0: not written (as k307).
+ */
+static const uint16_t tfa_setup[][2] = {
+	{ 0x20c3, 0x0002 },
+	{ 0x2081, 0x0003 },
+	{ 0x20a1, 0x0003 },
+	{ 0x2061, 0x0000 },
+	{ 0x2140, 0x0001 },
+	{ 0x2183, 0x0000 },
+	{ 0x2130, 0x0001 },
+	{ 0x21c3, 0x0001 },
+	{ 0x2203, 0x0000 },
+	{ 0x6802, 0x0004 },
+	{ 0x6842, 0x0001 },
+	{ 0x6872, 0x0002 },
+	{ 0x8790, 0x0000 },
+	{ 0x5f54, 0x0005 },
+	{ 0x63c1, 0x0001 },
+	{ 0x62b2, 0x0006 },
+	{ 0x6243, 0x0004 },
+	{ 0x65b0, 0x0000 },
+	{ 0x68a1, 0x0002 },
+	{ 0xce30, 0x0000 },
+	{ 0x5a13, 0x0008 },
+	{ 0xda20, 0x0000 },
+	{ 0x7509, 0x01aa },
+	{ 0x75a4, 0x0007 },
+	{ 0x7424, 0x000a },
+	{ 0x7687, 0x00f0 },
+	{ 0x6705, 0x0021 },
+	{ 0x0834, 0x0013 },
+	{ 0x50f0, 0x0001 },
+	{ 0x5b41, 0x0002 },
+	{ 0x5b62, 0x0003 },
+	{ 0x5a53, 0x000a },
+	{ 0x5a91, 0x0002 },
+	{ 0x5b03, 0x000b },
+	{ 0x5ab3, 0x0006 },
+	{ 0x5c81, 0x0003 },
+	{ 0x5b93, 0x0000 },
+	{ 0x5c43, 0x0000 },
+	{ 0x7ce1, 0x0001 },
+	{ 0x0203, 0x0008 },
+	{ 0x0256, 0x0061 },
+	{ 0x2030, 0x0000 },
+};
+static int au_amp_init = 1;
+
+static void
+tfa_bf_write(uint32_t addr7, uint16_t bf, uint16_t value)
+{
+	uint8_t reg = (uint8_t)(bf >> 8);
+	unsigned pos = (bf >> 4) & 15u, len = (bf & 15u) + 1u;
+	uint16_t mask = (uint16_t)(((1u << len) - 1u) << pos);
+	int v = tfa_read(addr7, reg);
+
+	if (v >= 0) {
+		(void)tfa_write(addr7, reg, (uint16_t)(((unsigned)v & ~mask) | (((unsigned)value << pos) & mask)));
+	}
+}
+
+static void
+tfa_dump(uint32_t addr7, const char *when)
+{
+	static const uint8_t regs[] = { 0x02, 0x08, 0x20, 0x21, 0x22, 0x50, 0x52, 0x5a, 0x5b, 0x5c, 0x5f, 0x62, 0x63, 0x67,
+	    0x68, 0x74, 0x75, 0x76, 0x7c };
+	char line[256];
+	size_t n = 0;
+
+	for (unsigned i = 0; i < sizeof(regs) && n + 12 < sizeof(line); i++) {
+		n += (size_t)snprintf(line + n, sizeof(line) - n, " %02x=%04x", regs[i], (unsigned)(tfa_read(addr7, regs[i]) & 0xffff));
+	}
+	printf("LAPIS SOUND: k308: amp 6-%04x %s:%s\n", addr7, when, line);
+}
+
+static void
+tfa_setup_both(void)
+{
+	static int logged;
+
+	for (uint32_t a = 0x34; a <= 0x37; a += 3) {
+		if (!logged) {
+			tfa_dump(a, "before Android's setup");
+		}
+		for (unsigned i = 0; i < sizeof(tfa_setup) / sizeof(tfa_setup[0]); i++) {
+			tfa_bf_write(a, tfa_setup[i][0], tfa_setup[i][1]);
+		}
+		if (!logged) {
+			tfa_dump(a, "after");
+		}
+	}
+	logged = 1;
+}
+
 static void
 au_pin_mode(unsigned pin, uint32_t mode)
 {
@@ -303,10 +441,44 @@ au_stream_pump(void)
 	}
 	uint32_t safe = (((cur - AU_RING_PA) & ~3u) + AU_RING_BYTES - 512u) % AU_RING_BYTES;
 	uint64_t last = mach_absolute_time(), underruns = 0, played = 0;
-	unsigned idle_ticks = 0;
+	unsigned idle_ticks = 0, gaps = 0, buf_ticks = 0;
+	bool buffering = true;
 	bool ok = true;
 	for (;;) {
 		au_sleep_ms(5);
+		int want_off = lapis_call_audio && !lapis_call_speaker;
+		if (want_off != au_spk_off) {
+			/* k261: this thread is the amps' only I2C user while it runs */
+			/* k262: k261's 0xf250 (amp enable off) left the sound as it was: powered down (bit 0) now; back on
+			 * with the start's sequence */
+			if (want_off) {
+				(void)tfa_write(au_spk_amp, 0x00, 0xf250);
+				(void)tfa_write(au_spk_amp, 0x00, 0xf251);
+			} else {
+				(void)tfa_write(au_spk_amp, 0x00, 0xf250);
+				delay(2000);
+				(void)tfa_write(au_spk_amp, 0x00, 0xf258);
+				(void)tfa_write(au_spk_amp, 0x00, 0xf250);
+				(void)tfa_write(au_spk_amp, 0xe0, 1);
+				(void)tfa_write(au_spk_amp, 0xe1, 1);
+				(void)tfa_write(au_spk_amp, 0x00, 0xf258);
+			}
+			au_spk_off = want_off;
+			printf("LAPIS CALL: %s (amp 6-%04x %s, 0x00 %#x 0x10 %#x)\n", want_off ? "earpiece: the top amp only" :
+			    "speaker: both amps", au_spk_amp, want_off ? "off" : "on", (unsigned)tfa_read(au_spk_amp, 0x00),
+			    (unsigned)tfa_read(au_spk_amp, 0x10));
+		}
+		int want_gain = (lapis_call_audio && !lapis_call_speaker && lapis_ear_gain > 0 && lapis_ear_gain < 256) ?
+		    lapis_ear_gain : AU_AMPGAIN_DEFAULT;
+		if (want_gain != au_gain_set) {
+			int v = tfa_read(0x34, 0x52);
+			if (v >= 0) {
+				(void)tfa_write(0x34, 0x52, (uint16_t)(((unsigned)v & ~0x1fe0u) | ((unsigned)want_gain << 5)));
+			}
+			au_gain_set = want_gain;
+			printf("LAPIS CALL: k309: earpiece amp gain %#x (reg 0x52 %#x -> %#x)\n", want_gain, (unsigned)v,
+			    (unsigned)tfa_read(0x34, 0x52));
+		}
 		uint64_t now = mach_absolute_time(), elapsed_ns = 0;
 		absolutetime_to_nanoseconds(now - last, &elapsed_ns);
 		last = now;
@@ -337,11 +509,33 @@ au_stream_pump(void)
 		unsigned shift = below / 48;    /* eighths of a dB: 6 dB a halving */
 		if (shift > 15) shift = 15;
 		unsigned got_tick = 0;
+		/*
+		 * k299: the HAL writes 1024 frames every ~21 ms (up to 40 ms apart) and the ring is 2016 frames: the queue ran
+		 * dry between writes and the gaps were filled with silence (k298: ~45000 silent frames in a 36 s stretch),
+		 * a buzz under all sound. Hold au_prebuf frames before playing, and again after the queue runs dry.
+		 */
+		if (buffering && au_queue_count() >= au_prebuf) {
+			buffering = false;
+		} else if (buffering && au_queue_count() && ++buf_ticks >= 20) {
+			buffering = false;      /* a short sound (100 ms of waiting): play what there is */
+		}
 		while (bytes) {
 			uint32_t frames[256];
 			unsigned count = bytes / 4;
 			if (count > 256) count = 256;
-			unsigned got = au_queue_pop(frames, count);
+			unsigned got = buffering ? au_queue_pop(frames, 0) : au_queue_pop(frames, count);
+
+			if (buffering) {
+				for (unsigned i = 0; i < count; i++) {
+					frames[i] = 0;
+				}
+			} else if (got < count) {
+				buffering = true;
+				buf_ticks = 0;
+				if (got || played) {
+					gaps++;
+				}
+			}
 			for (unsigned i = 0; i < count; i++) {
 				int l = (int16_t)(frames[i] & 0xffff), r = (int16_t)(frames[i] >> 16);
 				if (muted) l = r = 0;
@@ -359,13 +553,15 @@ au_stream_pump(void)
 			bytes -= count * 4;
 		}
 		idle_ticks = got_tick ? 0 : idle_ticks + 1;
-		if (idle_ticks >= 200) {
+		if (idle_ticks >= 200 && !lapis_call_audio) {
 			break;
 		}
 	}
-	printf("LAPIS SOUND: accepted %llu dropped %llu fed %llu silent %llu frames\n",
+	printf("LAPIS SOUND: accepted %llu dropped %llu fed %llu silent %llu frames; k299: %u gaps while playing (held %u frames), "
+	    "Darwin's peak L %d R %d of 32768\n",
 	    (unsigned long long)au_accepted, (unsigned long long)au_dropped,
-	    (unsigned long long)played, (unsigned long long)underruns);
+	    (unsigned long long)played, (unsigned long long)underruns, gaps, au_prebuf, au_in_peak_l, au_in_peak_r);
+	au_in_peak_l = au_in_peak_r = 0;
 	{
 		uint64_t avg = au_w_calls > 1 ? au_w_gap_sum / (au_w_calls - 1) : 0, a_ns = 0, mn_ns = 0, mx_ns = 0;
 		absolutetime_to_nanoseconds(avg, &a_ns);
@@ -408,7 +604,7 @@ au_thread(void *arg __unused, wait_result_t wr __unused)
 	(void)PE_parse_boot_argn("lapissound_chime", &boot_chime, sizeof(boot_chime));
 	const int want_chime = boot_chime;	/* (0: no chime at all, at boot or at Darwin's first sound) */
 	for (;;) {
-		while (!boot_chime && au_queue_count() == 0) {
+		while (!boot_chime && au_queue_count() == 0 && !lapis_call_audio) {
 			au_sleep_ms(20);
 		}
 		boot_chime = 0;
@@ -473,6 +669,9 @@ au_thread(void *arg __unused, wait_result_t wr __unused)
 				(void)tfa_write(a, 0x01, (uint16_t)(r1 | 0x04));
 			}
 		}
+		if (au_amp_init) {
+			tfa_setup_both();
+		}
 		tfa_both(0x00, 0xf250);
 		au_wr(au_afe, 0x13c0, 0x109ff803);
 		au_wr(au_afe, 0x1580, 0x109ff801);
@@ -520,6 +719,14 @@ au_thread(void *arg __unused, wait_result_t wr __unused)
 			}
 		}
 		bool ok = au_stream_pump();
+		au_spk_off = 0;
+		if (au_gain_set != AU_AMPGAIN_DEFAULT) {
+			int v = tfa_read(0x34, 0x52);
+			if (v >= 0) {
+				(void)tfa_write(0x34, 0x52, (uint16_t)(((unsigned)v & ~0x1fe0u) | (AU_AMPGAIN_DEFAULT << 5)));
+			}
+			au_gain_set = AU_AMPGAIN_DEFAULT;
+		}
 		tfa_both(0x00, 0xf250);
 		au_wr(au_afe, 0x4460, au_rd(au_afe, 0x4460) & ~(1u << 28));
 		au_wr(au_afe, 0x13c0, 0x109ff802);
@@ -2712,7 +2919,7 @@ static const struct { uint16_t reg; uint8_t mask, value; } md_codec[] = {
 	{ 0x238f, 0xc0, 0x40 }, { 0x2388, 0x01, 0x01 },
 	{ 0x23de, 0x07, 0x01 }, { 0x23db, 0x3f, 0x22 },
 	{ 0x2508, 0xc1, 0x41 }, { 0x250a, 0xc1, 0xc1 },
-	{ 0x2509, 0xd7, 0xd1 }, { 0x250b, 0x77, 0x51 },
+	{ 0x2509, 0xd7, 0xd3 }, { 0x250b, 0x77, 0x53 },     /* k304: call PGA 3 (k302: 2 as Android; recording: 1) */
 	{ 0x23d0, 0x7f, 0x02 }, { 0x23d1, 0x7f, 0x02 },
 	{ 0x23bc, 0xff, 0x10 }, { 0x23bd, 0xff, 0x02 },
 	{ 0x23d3, 0xff, 0x12 }, { 0x23d3, 0xff, 0x13 },
@@ -2821,18 +3028,97 @@ md_off(void)
 	}
 }
 
+/* k249: the call's AFE routes in or out, following lapis_call_audio (called every 5 ms from the microphone's pump) */
+static uint32_t call_saved_d0, call_saved_d4, call_saved_c0, call_saved_c4, call_saved_14;
+static int au_call_ref = 1;     /* k311 */
+
+static void
+md_call_mode(int mode)
+{
+	/* k252: modes 4/5 are Android's own uplink: mic CH1 -> PCM_1_PB_CH1, CH2 -> PCM_1_PB_CH2 (tinymix during a call) */
+	uint32_t ul = mode == 0 ? 0 : mode == 1 ? 1u << 16 : 1u << 17, dl = (mode == 3 || mode == 5) ? 0 : 1u << 4;
+	uint32_t ul1 = mode >= 4 ? 1u << 16 : ul, ul2 = mode >= 4 ? 1u << 17 : ul;
+
+	au_wr(au_afe, 0x2d40, (au_rd(au_afe, 0x2d40) & ~(3u << 16)) | ul1);
+	au_wr(au_afe, 0x2d60, (au_rd(au_afe, 0x2d60) & ~(3u << 16)) | ul2);
+	au_wr(au_afe, 0x2f10, (au_rd(au_afe, 0x2f10) & ~(1u << 4)) | dl);
+	au_wr(au_afe, 0x2f30, (au_rd(au_afe, 0x2f30) & ~(1u << 4)) | dl);
+	/*
+	 * k311: the modem's echo reference. Android's call feeds what the amps play (DL_24CH ch1/2) back to the modem on
+	 * PCM_1_PB_CH4/CH5 (0x2da4/0x2dc4 = bits 22/23, the same source as I2SOUT4's 0x2f04/0x2f24); without it the
+	 * modem's echo canceller has nothing to cancel with. Ours plays PCM_1_CAP_CH1 (bank 4 bit 4), so CH4/CH5 get it
+	 * too: CONN105_4 0x2db0, CONN106_4 0x2dd0. lapiscall_ref=0: off.
+	 */
+	{
+		uint32_t ref = au_call_ref ? dl : 0;
+		au_wr(au_afe, 0x2db0, (au_rd(au_afe, 0x2db0) & ~(1u << 4)) | ref);
+		au_wr(au_afe, 0x2dd0, (au_rd(au_afe, 0x2dd0) & ~(1u << 4)) | ref);
+	}
+	au_call_mode_set = mode;
+	printf("LAPIS CALL: k311: echo reference PCM_1_PB_CH4/5 %#x %#x\n", au_rd(au_afe, 0x2db0), au_rd(au_afe, 0x2dd0));
+	printf("LAPIS CALL: mode %d (%s): mic->modem %#x %#x, modem->speakers %#x %#x\n", mode,
+	    mode == 0 ? "no microphone" : mode == 1 ? "mic channel 1" : mode == 2 ? "mic channel 2" :
+	    mode == 3 ? "mic channel 2, speakers off" : mode == 4 ? "Android's two mic channels" : "two mic channels, speakers off",
+	    au_rd(au_afe, 0x2d40), au_rd(au_afe, 0x2d60), au_rd(au_afe, 0x2f10), au_rd(au_afe, 0x2f30));
+}
+
+static void
+md_call_routes(void)
+{
+	if (lapis_call_audio && !au_call_routed) {
+		call_saved_d0 = au_rd(au_afe, 0xd0);
+		call_saved_d4 = au_rd(au_afe, 0xd4);
+		call_saved_c0 = au_rd(au_afe, 0xc0);
+		call_saved_c4 = au_rd(au_afe, 0xc4);
+		call_saved_14 = au_rd(au_afe, 0x14);
+		printf("LAPIS CALL: before: ENGEN %#x PCM0 %#x %#x PCM1 %#x %#x MON %#x\n", call_saved_14, call_saved_c0,
+		    call_saved_c4, call_saved_d0, call_saved_d4, au_rd(au_afe, 0xc8));
+		/* k252: Android's call also has AUDIO_ENGEN_CON0 0x14 = 0xb (26M, 3.25M, APLL2) and PCM_0 on as the
+		 * clock master (AFE_PCM0_INTF_CON0 0xc0 = 0x9f: on, mode B, 48 kHz, ASRC bypass, master); PCM_1 is a
+		 * 1x-enable slave, so without PCM_0 its timing may slip: k251 crackled with no microphone at all */
+		au_wr(au_afe, 0x14, call_saved_14 | 0xb);
+		au_wr(au_afe, 0xc4, 0);
+		au_wr(au_afe, 0xc0, 0x9f);
+		au_wr(au_afe, 0xd4, (call_saved_d4 & ~0x3fc0000u) | 0x280000u);
+		au_wr(au_afe, 0xd0, 0x5f);
+		au_call_routed = 1;
+		printf("LAPIS CALL: AFE routes in: ENGEN %#x PCM0 %#x PCM1 %#x %#x, I2SOUT4 %#x, UL0 %#x, DL0 %#x\n",
+		    au_rd(au_afe, 0x14), au_rd(au_afe, 0xc0), au_rd(au_afe, 0xd0),
+		    au_rd(au_afe, 0xd4), au_rd(au_afe, 0x1580), au_rd(au_afe, 0x0bd0), au_rd(au_afe, 0x4460));
+		md_call_mode(lapis_call_mode);
+	} else if (lapis_call_audio && au_call_routed && lapis_call_mode != au_call_mode_set) {
+		md_call_mode(lapis_call_mode);
+	} else if (!lapis_call_audio && au_call_routed) {
+		au_wr(au_afe, 0x2d40, au_rd(au_afe, 0x2d40) & ~(3u << 16));
+		au_wr(au_afe, 0x2d60, au_rd(au_afe, 0x2d60) & ~(3u << 16));
+		au_wr(au_afe, 0x2f10, au_rd(au_afe, 0x2f10) & ~(1u << 4));
+		au_wr(au_afe, 0x2f30, au_rd(au_afe, 0x2f30) & ~(1u << 4));
+		au_wr(au_afe, 0x2db0, au_rd(au_afe, 0x2db0) & ~(1u << 4));
+		au_wr(au_afe, 0x2dd0, au_rd(au_afe, 0x2dd0) & ~(1u << 4));
+		au_wr(au_afe, 0xd0, call_saved_d0 & ~1u);
+		au_wr(au_afe, 0xd4, call_saved_d4);
+		au_wr(au_afe, 0xc0, call_saved_c0 & ~1u);
+		au_wr(au_afe, 0xc4, call_saved_c4);
+		au_wr(au_afe, 0x14, call_saved_14);
+		au_call_routed = 0;
+		au_call_mode_set = -1;
+		printf("LAPIS CALL: AFE routes out (PCM1 %#x)\n", au_rd(au_afe, 0xd0));
+	}
+}
+
 /* while Darwin listens: VUL9's new frames into the ring, every 5 ms; false on a fault */
 static bool
 md_pump(volatile uint32_t *ring)
 {
-	uint32_t last = au_rd(au_afe, 0x4f1c), frames_s = 0, peak = 0, seconds = 0, faults = 0;
+	uint32_t last = au_rd(au_afe, 0x4f1c), frames_s = 0, peak = 0, peak2 = 0, seconds = 0, faults = 0;
 	uint64_t t0 = mach_absolute_time(), tick = t0;
 
 	if (last < AU_MIC_RING_PA || last >= AU_MIC_RING_PA + AU_MIC_RING_SIZE) {
 		last = AU_MIC_RING_PA;
 	}
 	last = AU_MIC_RING_PA + ((last - AU_MIC_RING_PA) & ~7u);
-	while (md_wants) {
+	while (md_wants || lapis_call_audio) {
+		md_call_routes();
 		uint32_t cur = au_rd(au_afe, 0x4f1c);
 		if (au_rd(au_afe, 0x4f18) != 0 || cur < AU_MIC_RING_PA || cur >= AU_MIC_RING_PA + AU_MIC_RING_SIZE) {
 			if (++faults > 50) {
@@ -2852,6 +3138,10 @@ md_pump(volatile uint32_t *ring)
 			int32_t s = (int32_t)(ring[at] << 8) >> 8;      /* 24 bits, sign-extended */
 			int32_t v = s >> (md_gain >= 8 ? 0 : 8 - md_gain);
 			uint32_t mag = (uint32_t)(s < 0 ? -s : s);
+			int32_t s2 = (int32_t)(ring[(at + 1) % (AU_MIC_RING_SIZE / 4)] << 8) >> 8;   /* k250: channel 2 */
+			uint32_t mag2 = (uint32_t)(s2 < 0 ? -s2 : s2);
+
+			peak2 = mag2 > peak2 ? mag2 : peak2;
 
 			if (v > 32767) {
 				v = 32767;
@@ -2879,11 +3169,18 @@ md_pump(volatile uint32_t *ring)
 		uint64_t now = mach_absolute_time(), ns;
 		absolutetime_to_nanoseconds(now - tick, &ns);
 		if (ns >= 1000000000ULL) {
+			if (au_call_routed && (seconds < 5 || (seconds + 1) % 30 == 0)) {
+				/* k252: AFE_PCM_INTF_MON (FIFO overflow / sync glitch bits) in a call (k253: first 5 s, then each 30 s) */
+				printf("LAPIS CALL: %u s: MON %#x, mic peak %u (channel 2: %u)\n", seconds + 1,
+				    au_rd(au_afe, 0xc8), peak, peak2);
+			}
 			if (seconds++ < 3 || seconds % 30 == 0) {
-				printf("LAPIS MIC: %u s: %u frames, peak24 %u\n", seconds, frames_s, peak);
+				printf("LAPIS MIC: %u s: %u frames, peak24 %u (channel 2: %u)%s\n", seconds, frames_s, peak, peak2,
+				    au_call_routed ? " in a call" : "");
 			}
 			frames_s = 0;
 			peak = 0;
+			peak2 = 0;
 			tick = now;
 		}
 		md_sleep_ms(5);
@@ -2908,7 +3205,7 @@ md_thread(void *arg __unused, wait_result_t wr __unused)
 		goto out;
 	}
 	for (;;) {
-		while (!md_wants) {
+		while (!md_wants && !lapis_call_audio) {
 			md_sleep_ms(20);
 		}
 		if ((au_rd(au_scp, 0xe18) & 0xc0000000u) != 0xc0000000u) {
@@ -2931,6 +3228,12 @@ md_thread(void *arg __unused, wait_result_t wr __unused)
 		bool ok = up && md_pump(ring);
 		while (__atomic_exchange_n(&au_mic_busy, 1, __ATOMIC_ACQUIRE)) {
 			md_sleep_ms(5);
+		}
+		if (au_call_routed) {
+			int was = lapis_call_audio;
+			lapis_call_audio = 0;
+			md_call_routes();     /* k249: the call's routes out before the path goes down */
+			lapis_call_audio = was;
 		}
 		md_off();
 		au_mic_busy = 0;
@@ -3037,13 +3340,20 @@ hakios_lapis_sound_init(void)
 	}
 	started = true;
 	(void)PE_parse_boot_argn("lapissound", &enabled, sizeof(enabled));
+	(void)PE_parse_boot_argn("lapiscall_spk_amp", &au_spk_amp, sizeof(au_spk_amp));
+	(void)PE_parse_boot_argn("lapisamp_init", &au_amp_init, sizeof(au_amp_init));
+	(void)PE_parse_boot_argn("lapiscall_ref", &au_call_ref, sizeof(au_call_ref));
 	if (!enabled) {
 		return;
 	}
 	if (PE_parse_boot_argn("lapissound_ceiling", &au_ceiling, sizeof(au_ceiling)) && au_ceiling > 32767) {
 		au_ceiling = 32767;
 	}
-	printf("LAPIS SOUND: ceiling %u of 32768\n", au_ceiling);
+	(void)PE_parse_boot_argn("lapissound_prebuf", &au_prebuf, sizeof(au_prebuf));
+	if (au_prebuf > AU_QUEUE_FRAMES / 2) {
+		au_prebuf = AU_QUEUE_FRAMES / 2;
+	}
+	printf("LAPIS SOUND: ceiling %u of 32768, k299: %u frames held before playing\n", au_ceiling, au_prebuf);
 	if (kernel_thread_start(au_thread, NULL, &thread) == KERN_SUCCESS) {
 		thread_deallocate(thread);
 		hakios_audio_set_sink("lapis speakers (TFA9865 x2)", lapis_sink);

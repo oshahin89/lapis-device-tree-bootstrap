@@ -1190,6 +1190,9 @@ def lapis_modem_inventory(root):
     # k212: ATF's answers on the modem LK left (MD_CHECK_DONE/FLAG/BOOT_STATUS only), boot-arg lapismodem_state=1
     shutil.copyfile(os.path.join(here, 'lapis_touch', 'lapis_modem_state.c'),
                     os.path.join(board, 'lapis_modem_state.c'))
+    # k285: en1 over DPMAIF (hakios cell.c on lapis_dp_*), #included by lapis_modem_state.c
+    shutil.copyfile(os.path.join(here, 'lapis_touch', 'lapis_cell.c'),
+                    os.path.join(board, 'lapis_cell.c'))
     edit(root, 'bsd/conf/files', 'bsd/dev/board/lapis_modem_inventory.c\tstandard\n',
          'bsd/dev/board/lapis_modem_state.c\tstandard\n', before=False)
     edit(root, 'bsd/dev/board/drivers.c', '\t\thakios_lapis_modem_inventory_init();\n',
@@ -1934,6 +1937,75 @@ def lapis_touch(root):
     # single pages had fragmented the shared range the GPU's full-screen buffers come from); LapisGPU (copied above)
     # waits up to a second for memory. One patch over the files as the steps above leave them.
     lapis_memory(root)
+    # 24 (k286): en1 (the modem's data, lapis_cell.c) in the registry as an Ethernet interface, as en0 is as a radio:
+    # configd lists only interfaces it finds as IONetworkInterface objects, and runs DHCP only on those (k285: en1 up,
+    # never asked). HakiosEthernetStart() in BoardWLAN.cpp; net.c calls it for a link that is not a radio.
+    lapis_cell_iokit(root)
+
+
+def lapis_cell_iokit(root):
+    edit(root, 'iokit/Kernel/BoardWLAN.cpp', '/* Once, when the interface of a radio exists. */\n',
+         '/* lapis: an Ethernet interface (en1, the modem\'s data) in the registry: a controller and its interface (apply.py 24) */\n'
+         'extern "C" void HakiosEthernetStart(const char * interface, const uint8_t * address);\n'
+         '\n'
+         'void\n'
+         'HakiosEthernetStart(const char * interface, const uint8_t * address)\n'
+         '{\n'
+         '\tIOService * platform = IOService::getPlatform();\n'
+         '\tIOEthernetController * controller = OSTypeAlloc(IOEthernetController);\n'
+         '\tIONetworkInterface * nif = OSTypeAlloc(IONetworkInterface);\n'
+         '\tOSData * mac;\n'
+         '\tOSNumber * number;\n'
+         '\tunsigned long long unit = 0;\n'
+         '\n'
+         '\tif (platform == NULL || controller == NULL || nif == NULL || !controller->init() || !nif->init()) {\n'
+         '\t\tOSSafeReleaseNULL(controller);\n'
+         '\t\tOSSafeReleaseNULL(nif);\n'
+         '\t\tIOLog("HakiosEthernet: %s: cannot create the services\\n", interface);\n'
+         '\t\treturn;\n'
+         '\t}\n'
+         '\tif ((mac = OSData::withBytes(address, 6)) != NULL) {\n'
+         '\t\tcontroller->setProperty("IOMACAddress", mac);\n'
+         '\t\tmac->release();\n'
+         '\t}\n'
+         '\tcontroller->setProperty("IOBuiltin", true);\n'
+         '\tcontroller = (IOEthernetController *) publish(controller, platform, "HakiosEthernetController");\n'
+         '\tif (controller == NULL) {\n'
+         '\t\tnif->release();\n'
+         '\t\tIOLog("HakiosEthernet: %s: the controller did not start\\n", interface);\n'
+         '\t\treturn;\n'
+         '\t}\n'
+         '\tnif->setProperty("IOInterfaceName", interface);\n'
+         '\tnif->setProperty("BSD Name", interface);\n'
+         '\tnif->setProperty("IOInterfaceNamePrefix", "en");\n'
+         '\tif ((number = OSNumber::withNumber(6ULL, 32)) != NULL) {\n'
+         '\t\tnif->setProperty("IOInterfaceType", number);\n'
+         '\t\tnumber->release();\n'
+         '\t}\n'
+         '\tfor (const char * digit = interface + 2; *digit >= \'0\' && *digit <= \'9\'; digit++) {\n'
+         '\t\tunit = unit * 10 + (unsigned long long) (*digit - \'0\');\n'
+         '\t}\n'
+         '\tif ((number = OSNumber::withNumber(unit, 32)) != NULL) {\n'
+         '\t\tnif->setProperty("IOInterfaceUnit", number);\n'
+         '\t\tnumber->release();\n'
+         '\t}\n'
+         '\tnif->setProperty("IOBuiltin", true);\n'
+         '\tif (publish(nif, controller, "HakiosEthernet") == NULL) {\n'
+         '\t\tIOLog("HakiosEthernet: %s: the service did not start\\n", interface);\n'
+         '\t} else {\n'
+         '\t\tIOLog("HakiosEthernet: %s is in the registry\\n", interface);\n'
+         '\t\tnif->release();\n'
+         '\t}\n'
+         '\tcontroller->release();\n'
+         '}\n'
+         '\n')
+    edit(root, 'bsd/dev/board/net.c',
+         'extern void HakiosWLANStart(const char *interface, const uint8_t *address);  /* iokit/Kernel/BoardWLAN.cpp */\n',
+         'extern void HakiosEthernetStart(const char *interface, const uint8_t *address);\t/* lapis: (apply.py 24) */\n',
+         before=False)
+    edit(root, 'bsd/dev/board/net.c',
+         '\t\tprintf("net: en%u attached on %s, address %02x:%02x:%02x:%02x:%02x:%02x, link %s\\n", unit, link->name, address[0],\n',
+         '\t\tHakiosEthernetStart(uniqueid + 7, address);\t/* lapis: en1 for configd (apply.py 24) */\n')
 
 
 def lapis_memory(root):

@@ -1,5 +1,14 @@
---- reference/hakios-xnu-kernel/components/audio/audio_plugin.c	2026-11-29 11:13:23.165140680 +0200
-+++ /tmp/claude-1000/audio_plugin_lapis.c	2026-11-30 15:48:05.574360282 +0200
+--- reference/hakios-xnu-kernel/components/audio/audio_plugin.c
++++ /tmp/claude-1000/audio_plugin_lapis.c
+@@ -257,7 +257,7 @@
+  */
+ #define MANUFACTURER            CFSTR("HakiOS")
+ /* how often a device says where its clock is, in frames: also the largest I/O buffer the HAL will use */
+-#define TIMESTAMP_PERIOD        16384
++#define TIMESTAMP_PERIOD        2048    /* lapis k300: 16384 left the HAL at its 24 MHz guess (half speed) for the first ~0.7 s of every sound */
+ 
+ static AudioServerPlugInHostRef host;
+ /*
 @@ -590,6 +590,14 @@
  		case kAudioDevicePropertyRelatedDevices:
  			WORD(d->object);
