@@ -30,6 +30,12 @@ static struct {
 	uint64_t        arp, dhcp, to_modem, from_modem, dropped_out, dropped_in, not_ip4;
 } cell_count;
 static bool cell_attached, cell_trace;
+/*
+ * k355: Settings > Cellular > Cellular Data (libhakios-ctsettings.dylib writes hw.cell.data). Off: en1's link down and
+ * nothing passes either way; the modem and its data session stay as they are (no modem state is changed), so on
+ * again is at once. Not kept across boots: on at every boot.
+ */
+static volatile int cell_data_on = 1;
 
 static inline uint32_t
 get32(const uint8_t *p)
@@ -278,7 +284,7 @@ cell_transmit(mbuf_t packet, size_t length)
 			cell_count.dropped_out++;       /* (a release, say, or no session yet: not the modem's either) */
 		}
 	} else if (type == 0x0800) {
-		ok = lc_session.up && cell_routed(frame, length) && lapis_dp_transmit(CELL_MUX, frame + 14, length - 14);
+		ok = lc_session.up && cell_data_on && cell_routed(frame, length) && lapis_dp_transmit(CELL_MUX, frame + 14, length - 14);
 		if (ok) {
 			cell_count.to_modem++;
 		} else {
@@ -301,6 +307,10 @@ cell_receive(uint8_t mux, const uint8_t *packet, size_t length)
 
 	/* (another mux is another session's, one this interface does not stand for) */
 	if (mux != CELL_MUX || length < 20 || length + 14 > sizeof(frame) || (version != 4 && version != 6)) {
+		cell_count.dropped_in++;
+		return;
+	}
+	if (!cell_data_on) {
 		cell_count.dropped_in++;
 		return;
 	}
@@ -401,9 +411,31 @@ lapis_cell_session(bool up, uint32_t address, uint32_t mask, uint32_t gateway, u
 			 */
 			hakios_net_link_state_unit(CELL_UNIT, false);
 		}
-		hakios_net_link_state_unit(CELL_UNIT, lc_session.up);
+		hakios_net_link_state_unit(CELL_UNIT, lc_session.up && cell_data_on);
 	}
 }
+
+static int
+sysctl_cell_data SYSCTL_HANDLER_ARGS
+{
+	int v = cell_data_on, error;
+
+	(void)arg1;
+	(void)arg2;
+	error = sysctl_handle_int(oidp, &v, 0, req);
+	if (error == 0 && req->newptr != USER_ADDR_NULL && (v != 0) != (cell_data_on != 0)) {
+		cell_data_on = v != 0;
+		printf("cell: k355: Cellular Data %s (Settings)%s\n", cell_data_on ? "on" : "off",
+		    lc_session.up ? "" : "; no data session yet");
+		if (cell_attached) {
+			hakios_net_link_state_unit(CELL_UNIT, lc_session.up && cell_data_on);
+		}
+	}
+	return error;
+}
+
+SYSCTL_PROC(_hw_cell, OID_AUTO, data, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0,
+    sysctl_cell_data, "I", "1: Cellular Data on (Settings), 0: off (en1 down, the session kept)");
 
 static void
 lapis_cell_attach(void)
@@ -416,7 +448,7 @@ lapis_cell_attach(void)
 	PE_parse_boot_argn("lapiscell_trace", &t, sizeof(t));
 	cell_trace = t != 0;
 	cell_attached = hakios_net_attach(&cell_link);
-	if (cell_attached && lc_session.up) {
+	if (cell_attached && lc_session.up && cell_data_on) {
 		hakios_net_link_state_unit(CELL_UNIT, true);
 	}
 }

@@ -53,7 +53,11 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 
 /* class names: exact, or (for CSD classes) containing one of these */
 static const char *const exact_names[] = { "CSDCoreTelephonyClient", "CoreTelephonyClient", "CSDCTCallCapabilities",
-	                                   "CSDTelephonyCallCapabilities", "CTXPCServiceSubscriptionContext", NULL };
+	                                   "CSDTelephonyCallCapabilities", "CTXPCServiceSubscriptionContext",
+	                                   /* k350: what Settings' Cellular row is built from */
+	                                   "CTXPCServiceSubscriptionInfo", "CTRegistrationDisplayStatus",
+	                                   "CTXPCServiceActiveContexts", "CTXPCContexts", "CTDataSettings", "CTCarrier",
+	                                   "CTServiceDescriptor", "CTRatSelection", "CTSIMStatus", NULL };
 static const char *const csd_parts[] = { "Telephony", "CTCall", "CallCapabilit", "DialRequest", "Dial", "SIM",
 	                                 "Subscription", NULL };
 
@@ -357,7 +361,9 @@ scan(const char *when)
 	if (strcmp(when, "at start") == 0) {
 		const char *protos[] = { "CSDCoreTelephonyClientDelegate", "CSDTelephonyCallCapabilitiesDelegate",
 			                 "CoreTelephonyClientCallDelegate", "CoreTelephonyClientDelegate",
-			                 "CoreTelephonyClientSubscriberDelegate", NULL };
+			                 "CoreTelephonyClientSubscriberDelegate", "CoreTelephonyClientDataDelegate",
+			                 "CoreTelephonyClientRegistrationDelegate", "CTXPCServiceSubscriberInterface",
+			                 "CTXPCServiceDataInterface", "CTXPCServiceRegistrationInterface", NULL };
 
 		for (int i = 0; protos[i] != NULL; i++) {
 			Protocol *p = objc_getProtocol(protos[i]);
@@ -374,7 +380,8 @@ scan(const char *when)
 __attribute__((constructor)) static void
 cttrace_init(void)
 {
-	if (strcmp(getprogname(), "callservicesd") != 0) {
+	/* k350: Settings too (its Cellular row and page; k349 was inserted there but stopped here) */
+	if (strcmp(getprogname(), "callservicesd") != 0 && strcmp(getprogname(), "Preferences") != 0) {
 		return;
 	}
 	scan("at start");

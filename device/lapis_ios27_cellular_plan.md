@@ -944,3 +944,493 @@ available) or IMS integration.
   routes always).
 - k313: 48 kHz always (lapissph_rate=-1 cycles). Call audio state: mic 2 only, echo reference on PCM_1_PB_CH4/5,
   Android's speech params in USIP, 48 kHz rate, earpiece/speaker toggle.
+- k314: (1) UL stall recovery without touching the AP hardware: at the 2nd stall event MIPC DATA_DEACT_CALL_REQ
+  0x0203 (libmipc mipcIdToString table: 0x0201 ACT_REQ, 0x0202 ACT_CNF, 0x0203 DEACT_REQ, 0x0204 DEACT_CNF; TLVs
+  from libmtkmipc-ril RmmDcEventHandler::deactivateDataCall: 0x0101 u8 call id (ACT_CNF TLV 0x0100, 0 here),
+  0x0102 u8 cause), 1 s later the data steps again from DATA_SET_CONFIG; en1 told the new session; at most 6 a boot
+  (lapisdp_pdn=N). (2) calls alternate: odd = mic 2 alone, even = mode 6, both mics in Android's call order
+  (PCM_1_PB_CH1 <- our CH2, CH2 <- our CH1; Android's call swaps MISO0/1 against its recording).
+- k314 RESULT: calls with mic 2 alone and with both mics (mode 6): no echo either way; the user keeps both -> k315
+  default mode 6. The data call off/on WORKS on the modem side (DEACT -> +EIF ifdown, ACT -> new interface 202 /
+  301 / 402, new address, en1 updated) but the AP UL engine stays stuck at the same read index (UL ch0 0xec01f8,
+  stuck at DRB 118; UL L2 0, UL dbg ..f0 0x8400a2 0xec) through 4 cycles: the stall is in the DPMAIF UL hardware, not
+  the modem's PDN state. Stall DRB positions across k291-k314 are random (0..234), always a small TCP packet
+  (40-80 B, DF) under load. k315: lapisdp_pdn default 0.
+- Stall analysis (k315): Android writes ARB0 (UL rdy bit q, arb bit q+8) once in drv3_txq_hw_init and never again;
+  ccmni sends never touch it. Ours re-set ARB0 |= 0xf0f before every send (k293-k314, needed in some form since
+  k292: without all six per-send writes the first sends got 0x8401), while ARB0 reads 0 in every log (the modem
+  clears it). At the stall UL dbg STA2 bit 11 = 0 (engine not idle). Hypothesis: forcing the UL on after the modem
+  stopped it wedges the engine.
+- k315: per-send writes as a bitmask lapisdp_kick (1 ARB0, 2 AP IP busy clear, 4 IP busy mask 0, 8 CG_EN, 16 UL
+  status ack, 32 DL status ack), default 0x3e = all but ARB0 (the watchdog still writes all at a stall); both mics
+  (mode 6) default; PDN cycle off.
+- k315 RESULT (user): data did not work at all. Log: without the per-send ARB0 write the UL read index stops after
+  every few packets (UL stall 1..8+ within a minute, stuck on DRB 0/2/4/8/12/16/248/252, mostly DNS/UDP); each
+  watchdog kick (which writes ARB0) lets one batch out. So the modem clears ARB0 after almost every send and needs it
+  set again: Android's normal path never does that, so on Android the modem's side does not drop like that.
+  Reading: the modem's UL side goes to sleep (status 0x8421 MD not ready + MD power not ready on every send since
+  k274) and our ARB0 write is what re-arms it; a sleep/wake race is the likely stall cause.
+- k316: ARB0 per-send write back (lapisdp_kick 0x3f); AT+ESLP=0 (modem sleep off) at t=4200 right after radio on
+  (lapismodem_sleep=1 skips it). If the stalls go, the cause is the modem's sleep/wake on UL.
+- k316 RESULT (user): still stalls. AT+ESLP=0 answered; UL status still 0x8421 (MD/PWR not ready) on sends, so the
+  modem's sleep setting is not it. Up to 6 MB/s DL before the stall (TX 50750), stuck DRB 128 (a normal 40-byte TCP
+  ACK). At every real stall pd_ul STA2 (0x88) = 0x210013f0 (bit 11 = 0: engine busy) and STA3 0x8400a2 (same in
+  k312/k314/k316); in k315's ARB0-off pauses STA2 = 0x01001bf0 (idle), STA3 differs.
+- Difference found: Android's drv3_isr0 masks MD_PWR_NOTRDY (ao_ul TIMSR0 0x88, bits 15-19) the first time it fires
+  and unmasks it only on a queue-done; we poll (no ISR), so it stayed unmasked and pending between sends.
+- k317: MD_PWR_NOTRDY masked at start and at each stall kick (lapisdp_pwrmask=0 = k316); the per-send ARB0 write
+  only when ARB0 q0 is off, counted ("ARB0 re-armed N" and the UL mask on the 10 s line).
+- k317 RESULT: UL mask took (0xffff0) but ARB0 was still off at 612 of ~1084 sends, and the UL stalled for good at TX
+  1084 (DRB 124, a 72-byte UDP packet), same STA2 0x210013f0 / STA3 0x8400a2. So MD_PWR_NOTRDY masking is not it.
+- Found: DT dpmaif clocks = ifrao 0x0a (dpmaif_main), 0x05, 0x0c (dpmaif_26m); ifrao index 5 = ifrao_cldmabclk
+  (CG2 sta 0x100010ac bit 3, clr 0xa8) = "infra-dpmaif-blk-clk". We never opened it.
+- k318: cldma bclk opened at DPMAIF start (lapisdp_blkclk=0 = k317), CG2 said before/after and at stalls with UL dbg
+  0x80-0xa4; AT+ESLP=0 off again by default (lapismodem_sleep=0 brings it back); PWR_NOTRDY mask kept.
+- k318 RESULT (user: "data seems fixed"): 12 min of data, 115737 packets out / 186553 in, up to ~4.7 MB/s, NO UL stall.
+  But the cldma bclk was already on (CG2 0), so k318 changed nothing in the data path vs k317 except AT+ESLP=0 off
+  again; signal was good (4 bars, -81 dBm). Not proven fixed: watch for stalls in the next runs (weak signal,
+  5G<->LTE).
+- k319: radio schedule moved up to 2 s after "+EIND: 128" (modem AT ready; k318 saw it ~15 s before the 30 s mark):
+  tt = t + shift for SIM commands/radio on/polls; COPS? every 2 s until an operator is known; data steps start as
+  soon as an operator is known (tt >= 4300, 3 s after radio on) instead of tt 6000. lapismodem_fast=0: old times.
+- k319 RESULT (user: modem "almost falls / did not work"): the shift worked (+EIND at ~15 s, CMEE/EFUN=0/SIM queries
+  from ~16 s, all answered), but right after AT+CRC=1 (~19 s) the modem went silent for good: no AT echo, no FS
+  requests, no RX on any queue; no exception logged. In k318 (SIM commands at ~30 s) the modem was fine. The modem is
+  still busy (NVRAM writes) after +EIND; early AT is not safe.
+- k320: radio schedule back to the old times (lapismodem_fast=1 = k319); kept: COPS? every 2 s until an operator,
+  data steps as soon as registered (tt >= 4300) instead of 60 s.
+- k320 RESULT (user: modem OK, data came up then stuck soon): data UP ~11 s after radio on (registration gate works).
+  After ~20 s at 5.3 MB/s DL the DL stopped first: DL L2 0x8 (PITCNT_LEN_ERR), RX +0, PIT wr = rd 228, then the UL
+  stalled (DRB 140, normal 40-byte ACK; ARB0 0xf0f). UL dbg 0x94/0x98/0x9c = the DRB address and words it read.
+  Earlier stalls had no DL error (DL kept flowing), so this is a second failure, at high DL rate.
+- Difference found: v3 PIT entries carry pit_seq (word 3 bits 0-7; 0..0xfe without LRO); Android reads an entry only
+  when the seq matches (dpmaif_rxq_check_pit_seq), else error. We never checked.
+- k321: PIT seq checked (lapisdp_pitseq=0 = k320): mismatch -> stop and re-read next poll; same entry ~1 s -> take
+  its seq (said). Waits counted on the 10 s line.
+- k321 RESULT (user: data came up, then stopped): UL stall after only TX 388 at low rate (DRB 12, a 40-byte ACK),
+  same STA2 0x210013f0 / STA3 0x8400a2; PIT seq waits 0 (no stale PIT seen). DL fine.
+- Android live state (phone on USB, /proc/ccci_dump + dmesg, read only): dpmaif-txq "[2048]": every txq has a 2048-DRB
+  ring; txq0 and txq1 both used (TCP ACKs on txq1, NET_ACK_TXQ_INDEX), w/r/rel e.g. (845,845,845)(1048,1048,1048).
+  Reserved memory: md_mem_usage blocks are 0xd0000000+0x3510000, 0xd3600000+0x250000, 0xd4000000+0x6ff0000,
+  0xed780000+0x880000; 0xdaff0000-0xed77ffff is Android System RAM, so our 0xe8000000 is not modem memory.
+- k322: DRB rings 2048 x 8 B per txq at 0x10000 (+0x4000 per txq), TX slots stay 128 per txq (slot = (DRB/2) % 128,
+  at most 504 words queued).
+- k322 RESULT: 2048-DRB rings: UL stall again at TX 2302 (DRB 256, a 52-byte ACK), same STA2/STA3. Ring size is not it.
+- k323: TCP pure ACKs (ACK flag, no SYN/FIN/RST, no payload) on txq1 as Android's ccmni ACK queue, each txq with its
+  own write index (lapisdp_ackq=0 = k322); the stall watchdog watches txq0 and txq1 and says which.
+- k323 RESULT: ACKs on txq1 worked (4385 ACKs) until txq1 wedged at DRB 1826 (40-byte ACK); txq0 then stopped too
+  (DRB 920). STA2 0x210023f0 (bits 12-13 = the queue being served: 1 = q0, 2 = q1), STA4 = that queue's read index:
+  the whole UL engine wedges mid-packet, on any queue.
+- Pattern across k315-k323: the engine wedges BUSY (STA2 bit 11 = 0) only in builds that re-arm ARB0; in k315 (no
+  re-arm) every pause was IDLE (0x01001bf0) waiting for ARB0.
+- k324: ARB0 re-armed only when the engine is idle (pd_ul+0x88 bit 11, spin up to 2000 reads), from the send, the
+  receive poll (packets waiting, queue off) and the stall kick; waits and "left busy" counted (lapisdp_arbidle=0 = k323).
+- k324 RESULT: much longer: 20702 sends, up to 1.3 MB/s for minutes (k323: 4571). Then txq1 wedged (DRB 1082, 52-byte
+  ACK); txq0 had already frozen ~10 s before (read index 0x8ac in the last 10 s line): under load the engine was
+  always busy on txq1, so txq0 was never re-armed. The 10 s line gets cut near 400 chars (counters lost).
+- k325: ARB0 re-armed per queue (rdy q | arb q+8, not 0xf0f), skipped only while the engine is serving that queue
+  (STA2 bits 12-13 = q+1 and bit 11 = 0); counters on their own line.
+- k325 RESULT: deadlock at TX 3352: txq1 stuck with ARB0 0x101 (q1 off), STA2 0x211123f1 "serving q1, busy" and we
+  waited for idle (6380 "left busy"). So "busy" in STA2 = the engine waiting MID-PACKET on the queue whose ARB was
+  cleared; the k324/k325 idle theory was wrong. k324's stall was the same (its kick also waited for idle).
+- k326: per-queue re-arm at once (no idle wait), all kicks too; at each stall ARB0 before / right after / 1 ms after
+  the re-arm, to see whether the HW/modem clears it again immediately (MD not ready) or it stays on and the engine
+  still does not move.
+- k326 RESULT: stall at TX 1025 (txq1, DRB 1150, 40-byte ACK). The re-arm STAYS on (ARB0 0 -> 0x303, still 0x303
+  1 ms later) and the engine still does not move; STA2 0x210023f0 -> 0x212223f3 -> 0x213323f3 (bits 0-1 and a
+  counter in bits 16-23 change per kick). So the modem does not refuse: the UL engine itself is wedged mid-packet.
+- Checked again vs Android's dpmaif_tx_send_skb: DRB msg/pd bitfields, DTYP values, wmb + add_wcnt all match.
+- Untested difference: Android acks only the UL status bits that are NOT masked (drv3_isr0: L2TISAR0 &= ~L2TIMR0);
+  we wrote 0xffffffff before every send (clearing masked MD_NOTRDY/PWR_NOTRDY/EMPTY).
+- k327: per-send UL ack = status & ~mask (ao_ul+0x80) (lapisdp_ackall=1 = k326); DL ack unchanged.
+- k327 RESULT: best run of the k32x tests: 31627 sends, DL up to 2.38 MB/s for ~40 s of heavy load, then txq1 wedged
+  (DRB 318, 68-byte TCP) and txq0 (DRB 1242) right after; same STA2/STA3; re-arm stays on, the engine does not move.
+  With Android-exact acks UL L2 keeps 0x8461/0x8462/0x8c62 (MD_NOTRDY + PWR_NOTRDY latched, masked): the modem's UL
+  side still reports not ready on every send. The stall looks random per packet (~1 in 20k-100k sends: k318 115k,
+  k324 20k, k327 31k, k326 1k); no AP-side change so far removed it.
+- Options left: (a) recovery = restart the modem when the UL wedges (the k298 AP-side reset alone made the modem
+  assert in lhif_dev_data.c); (b) real interrupts as Android (DPMAIF IRQ in the GIC, tx-done timer 0.5 ms);
+  (c) find why our modem's UL side sleeps between sends (MD_NOTRDY each send; not on Android).
+- 2026-12-15 Android live dump while data works (echo dpmaif > /sys/kernel/ccci/mdsys/dump): UL status pd_misc+0x00
+  0x560 = empty q0/q1 + MD_NOTRDY q0 (bit 10) + bit 8: MD not ready is NORMAL on Android too. pd_ul STA2 0x2a00
+  (bit 11 idle), STA3 0x86f04. CG_EN pd_misc+0x68 = 2 on Android (the modem changes Android's 0x7f), ours was forced
+  back to 0x7f before every send (kick bit 8) since k292.
+- k328: per-send kick mask 0x37 (no CG_EN write; stall kicks still write it); CG_EN + STA2 on the 10 s line.
+- k328 RESULT: stall at TX 23667 (txq1 DRB 238, 40-byte ACK; then txq0). CG_EN is NOT ours: it moves 0x7f <-> 2 by
+  itself (2 once in the 10 s lines; with CG_EN 2 STA2 reads 0x2a00 exactly as Android's dump). Not the cause.
+- Register diff ours (k328 dumps) vs Android live: pd_ul+0x14 NRL2_DPMAIF_UL_CHNL_ARB1 = 0x3f00 on Android, 0 on ours
+  all the time (the AP source never writes it; the modem does on Android). Rest of pd_ul/pd_misc config matches.
+- k329: ARB1 |= 0x3f00 before a send when not set (counted, first 4 said; lapisdp_arb1=0 = k328); ARB1 on the 10 s line.
+- k329 RESULT: ARB1 stays 0x3f00 (low bits 1/3 come and go), still a stall at TX 23364 (txq1 DRB 1350). Not it.
+- Stuck DRB positions k323-k329: 1826 920 1082 1110 1578 802 1150 1242 318 1778 238 1350 68: 10 of 13 are 2 mod 4
+  = the packet's msg DRB 16 bytes into a 32-byte block. Theory: the UL engine fetches DRBs in 32-byte blocks and can
+  catch a block whose second packet we had not written yet (it then works from a stale copy).
+- k330: one packet = one 32-byte DRB block: msg + 3 payload DRBs (packet split in 3 pieces, like Android's frags),
+  doorbell 8 words; a packet that would start mid-block goes as 2 DRBs (realigns); in-flight check +8;
+  lapisdp_blk4=0 = k329.
+- k330 RESULT: 4-DRB packets (frags) WORK on the modem (13421 sent that way, up to 1 MB/s), but the stall came anyway
+  at TX 13406, now on a block start (txq1 DRB 1448, then txq0 DRB 720): the 32-byte block theory is wrong.
+- Found: our Wi-Fi driver scans all the time (no known network in the lab: ~170-210 scans a run, 9 channels, ~1.3 s
+  each). The last scan before "UL stall 1" (which fires ~1 s after the real stall): 560/82/32/8/29/6/5/70/47 log lines
+  before (k322-k330); scans come every ~110 lines on average, so most stalls fall during or right after a scan.
+  Wi-Fi scanning (conn_infra bus traffic from our driver) is the next suspect: test with Wi-Fi OFF in iOS.
+- k330 with Wi-Fi OFF (user): Wi-Fi scans stopped before data use, the stall came anyway (txq1 DRB 1720, then txq0):
+  Wi-Fi is not it. No link to the modem's FS/NVRAM writes either (last FS op 170-660 lines before each stall).
+- Lead: Android's ccci votes DRAM bandwidth (md_spd_dvfs_fn.c mtk_ccci_qos_dram_update: icc-mdspd-bw ->
+  dvfsrc@1c00f000 opp0/opp1) while data is fast; under iOS nobody votes, so the DRAM/vcore level may hop mid-transfer.
+- k331: read-only DVFSRC probe: first 1 KB of 0x1c00f000 every 50 ms, changes in a ring; the changed words on the
+  10 s line, the last 3 s of changes at stalls 1-3 (lapisdp_dvfsrc=0 off). Otherwise k330.
+- k331 RESULT: stall at TX 6642 (txq1 DRB 1940). The DVFSRC probe saw NO change at all in 0x1c00f000+0..0x3ff (only
+  +0 = 8, rest 0): that window tells nothing (level registers elsewhere or not readable): inconclusive.
+- k332: DPMAIF memory moved to 0x130000000 (above 4 GB, as Android's 0x1_2fexxxxx; 0x40000000-0x13fffffff is unused
+  under iOS after the shim, see lapis_camera.c k176), ext bits set in BAT/FRG entries (buffer_addr_ext) and payload DRBs
+  (data_addr_ext, word0 bits 8-15); ring bases already carried bits 32-39. DVFSRC probe still on.
+- k332 RESULT: memory above 4 GB WORKS (DRB payload 0x1_303cf000, ext 1; up to 609 KB/s) but stalled at TX 3916 (txq1
+  DRB 1084, then txq0): placement is not it. User saw "Optimizing Siri..." in Settings: iOS's own asset setup, no
+  sign in the logs that it matters for DPMAIF (only background traffic).
+- k333: Android's UL ISR run from the en1 poll: IP busy cleared, status & ~mask acked, queue done -> its done bit
+  masked and unmasked 0.5 ms later + MD_PWR_NOTRDY unmasked, else MD_PWR_NOTRDY -> masked (k317's permanent mask
+  off: lapisdp_pwrmask 0); no per-send UL ack (kick mask 0x27). Counters on the 10 s line. lapisdp_isr=0 = k332.
+- k333 RESULT: ISR emulation ran (970 queue-done events, 3 PWR_NOTRDY), still a stall at TX 2020 (txq1 DRB 1596).
+- Never tested: Android's exact arbitration state (ARB0 0 = modem-cleared, never re-armed; ARB1 0x3f00). k315 had
+  no re-arm but no ARB1 (one batch per kick); k329-k333 had ARB1 but still re-armed ARB0 per send.
+- k334: per-send kick mask 0x26 (no ARB0); ARB1 |= 0x3f00 per send when not set; the stall watchdog still re-arms
+  ARB0 (if data only moves on kicks, the log shows k315's pattern again).
+- k334 RESULT: Android's arbitration state (ARB1 0x3f00, no ARB0 re-arm): the queue moves one batch per watchdog kick
+  (as k315): after a batch the HW clears ARB0 with MD_NOTRDY (UL L2 0x400) and the engine sits IDLE (STA2 0x1001bf0).
+  So on Android something else turns ARB0 back on (likely the modem's side). ARB1 alone is not it.
+- Android's live dump has values we never looked at under iOS: AO MISC SRAM +0x00 2, +0x04 0x706ee, +0x30 0xff00ba,
+  +0x34 0x105de (bus remap +0x0c..+0x28 identical to ours, checked); AO UL SRAM +0x90 0x1643, +0x94 0xa6f, +0xa0
+  0x208dd2, +0xa4 0x1ffbc, +0xac 0x6c, +0xec 0x80000, +0xf4 0x0d3e09bc (= txq0/txq1 read indexes), +0xf8 8.
+- k335: k333 sends (ARB0 per send) + those SRAM words read every 10 s and at stalls 1-2.
+- k335 RESULT: stall at TX 13921 (txq1 DRB 1916). MD-side SRAM under iOS = Android's: misc_sram +0/+4/+30/+34 the same
+  values (2, 0x706ee, 0xff00ba, 0x105de); ul_sram +0x90/+0x94 = per-txq packet counters, +0xa0/+0xa4 = per-txq byte
+  counters, +0xf4 = txq0/txq1 write indexes (all moving normally). At the stall BOTH txqs' counters freeze (0x6b4 /
+  0x9b9d) while their write indexes still grow: the whole UL engine stops, nothing on the MD side looks different.
+- Summary k322-k335 (14 tests): ring size, ACK queue, ARB0 re-arm policy, status acks, CG_EN, ARB1, 32-byte DRB
+  blocks, Wi-Fi, memory placement (<4 GB / >4 GB), Android ISR emulation: none removed the stall (1k-115k packets,
+  random, under load). Left: modem-side cause (its UL re-arm on Android), real IRQs, or recovery (modem restart).
+- k336: RECOVERY (user's choice after k335): 3 stall events -> md_restart_want; the modem loop (no call, no dial,
+  no AT pending) breaks out, md_restart_prepare: en1 session down, DPMAIF off (dp_on/dp_cell 0, ARB0 off, idle
+  waited), software state reset (DPMAIF indexes, AT/MIPC/data steps, net_* status); modem_power_cycle_and_boot
+  accepts a running modem when restarting and, with the modem off, acks old CCIF channels + Android's
+  drv3_hw_reset_v1; then the whole bring-up again (handshake, rings, SIM, radio, MIPC data, dp_start at PDN up,
+  en1 up). dp_start maps once. lapis_dp_transmit refuses while DPMAIF is down. lapismodem_restart=N (3; 0 off).
+- k336 RESULT: restart RAN at UL stall 3 (TX 3751): en1 down, DPMAIF off, modem powered off, CCIF acked, DPMAIF reset
+  with the modem off (UL dbg 0x800 after), modem booted again in 100 ms, handshake OK, GPIO RPC answered... then the
+  modem ASSERTED 15.8 s in: nccci ccci_error_code.c 168 "0x201 0x21 0x46" = our RPC reply on ch 0x21 with seq 0x46
+  (our per-channel TX seqs kept counting from the first run; the new modem expects 0, and bit 31 = assert on error).
+  So a running modem CAN be restarted in place (no image reload needed for it to boot).
+- k337: md_seqs_reset() (rpc/at/mipc/sph/fs seqs = 0) in md_restart_prepare; at_seq moved to file scope.
+- k337 RESULT: MODEM RESTART WORKS. Restart 1 (stall at TX 527) and restart 2 (TX 6102): modem off/on, SIM, radio,
+  PDN, DPMAIF, en1 UP again each time, ~1 min each, no assert. After restart 2 the UL wedged again within ~65 packets;
+  restart 3: boot status 0x5443000c for the whole 1 s (never F1): modem not booted, data gone until reboot.
+- k338: restart cap 10; when restarting, boot waited 3 s, and a failed boot gets up to 3 more power cycles (2 s apart).
+- User 2026-12-15: restarts are not a fix: back to finding the stall's cause by comparing the whole data path with
+  Android. md_restart_max default 0 (code kept, lapismodem_restart=N).
+- Review vs Android source (ccci_dpmaif_com.c dpmaif_txq_set_skb_data_to_drb, drv_com ccci_drv_ul_add_wcnt,
+  drv_v3 txq_hw_init/common_hw_init/ul_get_rdidx_6985): DRB msg/pd bit layout identical (msg word1 count_l=0 unless
+  skb->mark&UIDMASK -> 0x1000, channel bits 16-23, ipv4/l4 csum-offload bits 28/29 only for CHECKSUM_PARTIAL);
+  doorbell = wait bit31 clear, write wcnt|bit31, wait clear (same); mt6878 reads UL rd idx at ao_ul_sram+0xe0 (same);
+  txq init = size, base, rdy, arb (same). Android DRB rings in nocache reserved mem (alloc 0x40000000-0x130000000),
+  PIT in cacheable reserved mem, UL payload = dma_map_single'd skb data.
+- k339: Android-format dumps (same ranges as drv3_dump_register, minus pd_sram) under load (4x) and at stalls 1-2
+  before any kick, to diff word by word against an Android dump taken under load.
+- 2026-12-15 Android dumps under a speed test (3, ~3 s apart, scratch android_dpdump_load1-3.txt; parsed to
+  android_load_dumps.json): AO UL SRAM +0x0e0/0x0e4 = txq0/txq1 rd idx moving, +0x0ac 0xa8, +0x0ec 0xc0000, DRB rings at
+  0x1_2fe60000 (stride 0x4000, 0x1000 words). For the k339 word-by-word diff.
+- 2026-12-15 user saw a short internet pause on Android. dmesg (uptime 614-909 s; older lines lost to charger spam)
+  + ccci_dump: DPMAIF txq w/r/rel always equal at the 10 s stats (two 2-DRB momentary pendings), tx_busy 0, no
+  DPMAIF/CCIF errors; ccmni2 = the internet PDN on Android (5.2 MB rx), Wi-Fi took the default route later. No UL
+  wedge on Android in that window: the pause was the network (weak signal) or the Wi-Fi switch, not DPMAIF.
+- k339 RESULT: stall at TX 15131 (txq1 DRB 576, 52-byte TCP). Word-by-word diff vs Android's load dumps
+  (scratch k339_diff.txt): same everywhere except addresses/sizes (our rings/BAT sizes smaller) and:
+  * ul_sram +0xac/+0xec/+0xf8 nonzero on Android = txq3's byte counter / CH3_STA / WIDX23 (Android sent 3 packets on
+    txq3): not config.
+  * UL L2 status: Android 0x160 (empty q0/q1/q3), ours 0x460 (+ MD_NOTRDY q0).
+  * pd_ul+0x14 UL_CHNL_ARB1: under load 0x3f00 (= Android) but 0x3f03 in the stall dump, taken BEFORE any kick.
+    Back in k329-k335 logs: ARB1 low bits (txq0/txq1) appear exactly at every stall and stay (0x3f03); single bits came
+    and went a few times before (k329 0x3f01, k330 0x3f02 twice). Nobody on the AP writes them (Android code never
+    touches ARB1; ours only ORs 0x3f00). At boot ARB1 = 0x1 (the modem's/HW's). Best lead so far.
+- k340: ARB1 changes said each poll (<= 60, with UL state); at a stall (after the dump, before kicks) ARB1 written
+  without its low bits, then (if they stay) written back as read (W1C?), read index checked 1 ms and 6 ms later.
+- k340 RESULT: ARB1 low bits are READ-ONLY per-txq "pending, not served" status: set whenever a txq has DRBs waiting
+  with ARB0 off, cleared once served (60 changes in the first ~35 s of data); writes do not change them. At a stall
+  they stay set only because the queue stays pending: a symptom, lead closed. New: the stall's exact state (STA2
+  0x2111xxf3 / STA3 0x8400a2) also appears transiently right after our ARB0 re-arm and clears in 2-11 ms when ARB0
+  drops back to 0; at a stall it never clears. Stall at TX 4053 (txq1 DRB 1948, 52-byte TCP).
+- Next candidate (not yet compared): the modem's start-up configuration from the AP (ap_query_md_feature reply
+  feature_set, runtime data) vs Android's, since the engine waits on the modem side and only ours never resolves.
+- Startup comparison: the HS1 runtime-data reply (addresses, sizes, MPU ranges, feature_set[1]) is word for word
+  Android's. The difference found: the modem's file requests on drives T: (Android /vendor/etc/mdota) and S:
+  (/mnt/vendor/nvcfg/mdota) were all answered "drive not found" (-4): MTK_OTA.mcfota, MTK_OPOTA_GENERAL/SBPID_N,
+  MTK_NWOTA_SBPID_N (mtk_default + custom), misc_data/plmn/TS25/<sbp>/<mnc>.txt (asked 68 times). So the modem ran
+  without its MCF OTA configuration (MTK + Xiaomi custom).
+- k341: those 9 files (121 KB, copied read only from Android) served on T: from lapis_mdota.h (made by
+  tools/lapis_usip/mk_mdota_header.py, build tree only, vendor data never in git); other T:/S: paths "file not
+  found" (-9) like a real drive, directories answer DIR, finds on them NO_MORE_FILES. lapismodem_mdota=0: as
+  before. ARB1 clear at a stall off by default (k340: no effect). Restarts still off.
+- k341 RESULT: the modem took its MCF OTA files (MTK_OTA, OPOTA_GENERAL/SBPID_N, NWOTA_SBPID_N, mtk_default +
+  custom; 02.txt asked 2 times instead of 68; log "nv_extrn_rst() reset success do mcf ota"). Data up to 997 KB/s,
+  but the stall came anyway (TX 15554, txq1 DRB 1060, then txq0): MCF config not it (kept on). Modem alive after the
+  stall (AT answered, NVRAM writes). Android's drv3_ul_idle_check: STA2 bit 11 = UL idle; ours at the stall
+  0x210023f0 has it 0 (idle reads 0x1001bf0): the UL engine is stuck mid-transfer, not idle.
+- Android DVFSRC (helio-dvfsrc/dvfsrc_dump, read only): CONTROL 0x652e02ab, DRAM OPP 2 of 7 (4212 Mbps), SW_BW 47/98,
+  MD_HRT_BW 3, SPM PC 0x2df6, SPM DVFS CMD0-15 set; history shows DRAM levels changing. k331 saw DVFSRC +0 = 8, rest
+  of 1 KB zero under iOS: DVFSRC/SPM DRAM DVFS likely never set up under iOS (the modem's bandwidth requests unserved?).
+- k342: read-only dumps of every non-zero word of DVFSRC 0x1c00f000 and SPM 0x1c001000 (4 KB each) at the first
+  10 s line, load1 and stall1 (lapisdp_dvfsfull=0 off). k341 kept.
+- k342 RESULT (user: "data almost did not work"): the session came up as usual (same LHIF ccmni1 mapping, DHCP
+  answered), but the modem never wrote one DL entry (PIT wr 0 the whole run, RX 0 from the first 10 s line, BEFORE
+  the first dump), signal 1-2 bars (-111..-117 dBm). UL "stalls" here had the idle signature (STA2 0x1001bf0, rd
+  index moving): a different failure (no downlink at all), not the load stall. Cause not found (network side or
+  modem DL); not our read-only dumps (they came after).
+- k342 DVFSRC/SPM dumps under iOS (identical at "first" and "stall1"): DVFSRC +0 = 8 (Android's CONTROL 0x652e02ab,
+  bit 0 set; mainline dvfsrc has BASIC_CONTROL at +0): DVFSRC NOT enabled under iOS; its level history (+0x3b8..
+  +0x4ac, 8 records 0x3c02) frozen from boot. SPM firmware IS loaded and idle (PC +0x194 0x2df6 = Android's
+  SPM_PC_STA; DVFS CMD table at +0x310 0x144f005c.. vs Android 0x144f0059..). So under iOS DRAM stays at one boot
+  level (no DVFS hops), and nothing answers DRAM bandwidth requests (the modem's MD_HRT/MD_SCEN included).
+- k342 run 2: stall 1 at TX 693, only up to 40 KB/s (same signature: STA2 0x210023f0, 52-byte TCP, txq1 then txq0):
+  the stall does NOT need high load. DVFSRC identical at "first" and "stall1" (frozen; history records differ per
+  boot = boot-time records). SPM +0x21c 0xf8 -> 0x08 (Android SPM_DVFS_LEVEL 0x08) and +0x870 0xf8f8f8 -> 0x080808.
+- How Android starts DVFSRC: mtk-dvfsrc-start.ko (pulled read only, disassembled) = one SMC 0xc2000506
+  (MTK_SIP_VCOREFS_CONTROL) x1 = 1, "Vcore DVFS Enable"; upstream mtk-dvfsrc.c probe does the same SMC with 0 (INIT).
+- k343: both SMCs (INIT, then START) once before the modem is powered, DVFSRC/SPM dumps before/after; lapisdvfsrc=0
+  off. Risk: DRAM/vcore levels start to change under iOS (nobody votes display/GPU bandwidth); a hang -> hard
+  reboot to Android (default slot).
+- k343 RESULT: ATF VCOREFS INIT -> 0, START -> 0; DVFSRC +0 became 0x652e02ab (= Android's CONTROL), more registers
+  filled (level tables at +0xfc..). The screen flickered grey every so often (user): DRAM levels now move and
+  nobody votes display bandwidth under iOS. Data worked (up to 273 KB/s) but the stall came anyway (TX 1875, txq1
+  DRB 388, 40-byte TCP, STA2 0x210023f0): DVFSRC is NOT the cause. Source: lapisdvfsrc default 0 again.
+- Ruled out so far: ring size, ACK queue, ARB0/ARB1 policies, acks, CG_EN, 4-DRB blocks, Wi-Fi, memory placement,
+  ISR emulation, MD SRAM, HS1 runtime data, MCF OTA files, DRAM DVFS, load (stalls at 40 KB/s too). Send path:
+  write-combining memory + dsb sy before the doorbell, DRB layout as Android's.
+- k344 (user OK): at UL stall 3 (kicks did not clear it) the modem is made to assert as Android's
+  md_cd_force_assert (CCIF channel 21 AP_MD_SEQ_ERROR), then Android's exception handshake (INIT -> H2D_EXCEPTION_ACK,
+  INIT_DONE, CLEARQ_DONE -> 2 s -> CLEARQ_ACK, ALLQ_RESET); exception area 0x8c010000 said before, at INIT, INIT_DONE
+  + 1 s, ALLQ_RESET and 15 s after. Once per boot, no restart (data/calls gone until reboot). lapisdp_assert=0 off.
+  DVFSRC off (default 0 since k343). Exception strings now mask runs of 6+ digits.
+- k344 RESULT: stall 1 at TX 1235; at stall 3 the forced assert went out (channel 21); the modem's exception
+  handshake ran exactly as Android's (INIT at +380 ms -> ACK, INIT_DONE +390 ms, CLEARQ_DONE +1.4 s -> CLEARQ_ACK
+  at +3.4 s, ALLQ_RESET +3.4 s). The record (0x8c010000 "CCCIEDBG" + AFOUND text): only the forced assert itself:
+  "[EX Early Stage][core0,vpe2,tc2] Assert fail: mcu/service/hif/nccci/src/ccci_error_code.c 168 0x0 0x0 0x0",
+  context IRQ518 (the CCIF interrupt), Offender/Helper empty. No task or UL-path state in the first 64 bytes of
+  each page; page +0x6000 holds a trace ring (time, id, value, address) not decoded. The DPMAIF UL stayed stuck
+  through the modem's exception (STA2 0x213323f3, ARB0 0x303). The full MD exception dump (tasks, SWLA) is what
+  Android's mdlogger saves from DHL/CCB memory: not read here.
+- k345: k344 plus every non-zero 32-byte line of the 64 KB exception area ("LAPIS EXFULL") before the forced assert,
+  1 s after INIT_DONE and 15 s after the assert (trace ring at +0x6000 and the rest).
+- k345 RESULT: stall 1 at TX 402; forced assert + handshake as k344. Full 64 KB record (scratch only): the modem
+  writes 0x800-0x3560 at the exception (AFOUND text, per-thread records of 0xcc bytes from 0x14f0). Symbolized
+  (P53 ELF, matches): every thread is in the assert path itself (_ccci_error_code_assert, pccif0_irq1_lisr_handler,
+  isrC_Main, exception_enter_setup): the record holds no state of the UL path. Dead end for the stall.
+- Modem symbols: the phone's modem_a (md1img) has md1_dbginfo (LZMA, "CATICTNR", P55 = the running modem; read
+  only into scratch): function name + start + end, no variables. The OS3 package's database/ has the P53 ELF with
+  DWARF (nanoMIPS, machine 0xf9). Modem-side UL names worth reading: lhif_drv_check_ul_buffer_stuck_mode,
+  lhif_drv_check_prb_shortage, lhif_drv_check_vrb_shortage_no_notify, lhif_drv_reg_ack_prb_stall_cb,
+  lhif_drv_force_not_ready, lhif_drv_pwr_sw_ul_unlock, lhif_drv_en_dpmaif_ulq0_que, dpmaif_drv_ul_reg_sts (bss).
+  No nanoMIPS disassembler installed (llvm here has none).
+- ROOT-CAUSE CANDIDATE (modem code, Capstone 6 nanoMIPS on the P53 ELF; P55 symbols from the phone's md1_dbginfo):
+  the modem reads UL_CHNL_ARB0 (MD 0xc001401c = AP 0x1001401c) ONCE in lhifcore_task_init into its own copy
+  (0x25e82190), then writes that copy back over the register in lhif_drv_ul_enable (UL wake-up) and
+  lhif_drv_en_dpmaif_ulq0_que (|9 / &~9 = its flow control of rdy q0/q3). Android (ccci_fsm.c: BOOT_WAITING_FOR_HS1
+  -> ccci_hif_start(DPMAIF) -> txq0-3 rdy|arb = 0xf0f, THEN ccci_md_start) has 0xf0f in that copy. Ours set DPMAIF
+  up after the PDN (k279): the copy was 0, so every modem write wiped our arbitration bits (k340: ARB0 back to 0
+  2-11 ms after each re-arm); a transfer caught by that wipe never finishes.
+- k346: DPMAIF clocks on and ARB0 |= 0xf0f right before the MD boot call (lapisdp_arbpre=0: off); forced assert off
+  by default (lapisdp_assert=1). Watch: "ARB0 re-armed" on the 10 s line should stay near 0, and no stall.
+- k346 RESULT: NOT the fix. The pre-boot write happened (ARB0 0 -> 0xf0f before the MD boot call), but ARB0 still
+  falls to 0 (10 s lines; re-armed 1112 times in ~90 s, the same as before), always together with ARB1 -> 0x1 then
+  0x3f00 and STA2 0x1a00. So the modem's copy is not what we wrote: something (likely a modem-side DPMAIF reset
+  during its boot, before lhifcore_task_init reads it) clears AO UL first. The stall (TX 2460, txq1 DRB 584, IP v4
+  len 52 TCP; then txq0) came WITH ARB0 0xf0f and stayed: the wipes are not what keeps the engine stuck.
+  Next: log ARB0 at each step of the modem boot (boot status, HS1, HS2, PDN) to see when it is cleared.
+- k347 RESULT: ARB0 stays 0xf0f from before the MD boot call through boot, HS1, the HS loop and the PDN (AO UL
+  +0..+c all 0): the modem never clears it before we start, so its copy is 0xf0f now. After dp_start ARB0 goes 0 only
+  at the modem's UL sleep. Stall still came (TX 22610 after ~3 MB/s peaks; txq1 DRB 1128, IP v4 len 68 TCP).
+- lhif_drv_ul_enable read in full: enable(0) = ARB0 := 0, then if any txq pending count (MD 0xc022dde0..0xc022ddf0,
+  low 16 bits) is non-zero ARB0 := copy and fail; else UL path off (0xb1206000 bit 4, desc TLB off). enable(1) = UL
+  path on, ARB0 := copy. Our per-send/idle re-arm (lapisdp_kick bit 1, since k292) forces the engine on while the
+  modem's UL side is asleep: likely the stall. k348: kick mask 0x26 (no ARB0 re-arm) + k346 pre-boot 0xf0f.
+- k348 RESULT: NO STALL. 92 10-s lines (~15 min), RX 234960 / TX 69694 packets, peaks ~2.3 MB/s, 0 UL stalls, 0
+  kicks, 0 drops, ARB0 re-armed 0 (ARB0 0 between bursts = the modem's UL sleep, as Android). ROOT CAUSE: our ARB0
+  re-arm (since k292) forced the UL engine on while the modem's UL side was asleep; it was needed only because we set
+  DPMAIF up after the modem had saved ARB0 = 0. Fix = ARB0 0xf0f before the MD boot (k346) + no ARB0 writes after
+  (k348, lapisdp_kick 0x26). Debug left on: k342 DVFS dumps, k347 arb_watch (boot only), k344 assert (off).
+
+### Settings -> Cellular (2026-12-15)
+- User: Settings has no Cellular row (only an Ethernet-like entry). Settings (Preferences.app, Swift, outside the
+  shared cache) decides it from CoreTelephonyClient: getSubscriptionInfo:, getSIMStatus:completion:,
+  copyRegistrationDisplayStatus:completion:, getActiveContextsWithCallback:, plus _CTServerConnectionGetCellularData
+  Settings / GetRadioModuleIsDead / IsUserIdentityModuleRequired (imports: interposable). No CommCenter here, so all
+  fail. The page itself is SettingsCellular.bundle (more CT calls).
+- k349 (k348 kernel, root only; backups ~/ios27/root26-darwin.apfs.pre-k349, inject.conf.pre-k349): cttrace also in
+  Preferences: its CoreTelephonyClient method list with types + every call. Sent as gz (remote).
+- k349 RESULT: nothing from Settings: cttrace's constructor returns unless the process is callservicesd. Also seen:
+  Settings' main thread hung >3 s inside AppleEthernetSettingsPreferences (the Ethernet page).
+- k350 (root only; backups root26-darwin.apfs.pre-k350, libhakios-cttrace.dylib.pre-k350): cttrace runs in
+  Preferences too, more classes (CTXPCServiceSubscriptionInfo, CTRegistrationDisplayStatus, CTXPCServiceActiveContexts,
+  CTDataSettings...) and protocols (CoreTelephonyClient*Delegate, CTXPCService*Interface).
+- k350 RESULT: Settings asks -[CoreTelephonyClient getSubscriptionInfoWithError:] -> nil and getMobileEquipmentInfo:
+  -> nil, nothing else at the main page. Context class: initWithUUID:andSlot: (q), setIsSimPresent/Good/Hidden/
+  DataOnly: (B), setLabel:/setLabelID:/setUserDataPreferred:/setUserDefaultVoice: (@); info: setSubscriptions:,
+  setSubscriptionsInUse:, setSubscriptionsValid: (@). cttrace's objc_copyClassList at start hung Settings >3 s once.
+- k351 (root only; backups root26-darwin.apfs.pre-k351, inject.conf.pre-k351): device/xnu27-userland/ctsettings.c
+  (libhakios-ctsettings.dylib in Preferences): getSubscriptionInfoWithError: / getSubscriptionInfo: (callback) answer
+  one subscription (fixed UUID, slot 1, SIM present+good, data+voice preferred) when CoreTelephony gives nil.
+- k351 RESULT: no row. The made-up subscription reached Settings (slot, SIM good, data+voice read), then Settings asked
+  getSIMStatus:error: (nil) and -[CoreTelephonyClient supportsCellular] -> 0. Settings still hangs in the Ethernet
+  page (AppleEthernetSettingsPreferences, up to 13 s).
+- k352 (root only; backup root26-darwin.apfs.pre-k352): ctsettings also answers supportsCellular YES and
+  getSIMStatus:error: "kCTSIMSupportSIMStatusReady".
+- k352 RESULT: no row; all three answers given (subscription, SIM ready, supportsCellular YES). Settings' binary
+  imports MobileGestalt_get_cellularDataCapability / _get_telephonyCapability (+ wifi, hotspot, ... 21 in all).
+- k353 (root only; backup root26-darwin.apfs.pre-k353): ctsettings interposes those two -> true.
+- k353 RESULT: SETTINGS -> CELLULAR SHOWS (user photo): Cellular page (Cellular Data switch off, usage Zero KB, call
+  time) and Personal Hotspot. The two MobileGestalt answers were the gate. No data-enabled getter on
+  CoreTelephonyClient: the switch goes through its XPC proxy (synchronousProxyWithErrorHandler:, 18 calls).
+- k354 (root only; backup root26-darwin.apfs.pre-k354): ctsettings wraps those proxies in an NSProxy forwarder that
+  logs each message's selector + argument types once ("ctsettings: ... proxy"), then passes it on.
+- k354 RESULT: the proxy carried no data-enabled message (usage, carrier bundle, capabilities, SIM toolkit...). The
+  switch is ObjC in Settings' cellular controller: -cellularDataEnabled: / -setCellularDataEnabled:specifier:, which
+  use CoreTelephony's C functions (_CTServerConnectionGet/SetCellularDataIsEnabled; no CommCenter).
+- k355 (kernel + root; backups lms_pre_k355.c, lapis_cell_pre_k355.c in scratch, root26-darwin.apfs.pre-k355,
+  inject.conf.pre-k355): kernel hw.cell.data (lapis_cell.c; off = en1 link down, TX/RX dropped, modem session kept;
+  on at every boot). ctsettings finds the class with those two methods as images load and answers/sets hw.cell.data.
+  cttrace out of Settings again (its start scan hung Settings).
+- k355 RESULT: switch still off: no class with -cellularDataEnabled:+-setCellularDataEnabled:specifier: (wrong names).
+  SettingsCellularUI has PSUICoreTelephonyDataCache -isCellularDataEnabled / -setCellularDataEnabled: and
+  PSUICellularDataSpecifier -isCellularDataEnabled: / -setCellularDataEnabled:specifier:.
+- k356 (root only; backup root26-darwin.apfs.pre-k356; k355 kernel): those four hooked when SettingsCellularUI loads
+  (types checked, else logged and left).
+- k356 RESULT: all four "no -[...]": the image-added callback runs before the runtime has SettingsCellularUI's
+  classes. Control Center's cellular button is not in ConnectivityModule.bundle (only airplane/hotspot/buttons there):
+  a separate job.
+- k357 (root only; backup root26-darwin.apfs.pre-k357; k355 kernel): the hooks from the main queue, retried every
+  100 ms until the classes exist.
+- k357 RESULT: CELLULAR DATA SWITCH WORKS (user: off cuts data, on brings it back; log: all four hooked 100 ms after
+  SettingsCellularUI, en1 link down/up, DHCP again). After the toggle the page's rows went grey, and Settings showed an
+  "en0"-style Ethernet entry again (en1 is an Ethernet-type ifnet: Settings' Ethernet section lists it when its link
+  comes up; not fixed yet).
+- k358 (root only; backup root26-darwin.apfs.pre-k358; k355 kernel): -[PSUICellularController
+  shouldCellularDataSpecifiersBeEnabled] -> hw.cell.data.
+- k359 (root only; backup root26-darwin.apfs.pre-k359; k355 kernel): ctsettings: -[PSSystemConfigurationDynamicStore
+  EthernetWatcher hasEthernetNetworkInterfaces] NO (the en0/Ethernet entry); CoreTelephonyClient getSupportedDataRates
+  (sync + completion: CTSupportedMaxDataRates initWithRates: 0..3), getMaxDataRate (3), setMaxDataRate (remembered,
+  modem NOT told), getSupports5G YES; block signatures and the rates' description logged. Personal Hotspot: real
+  tethering needs Wi-Fi AP mode in our Wi-Fi driver + NAT to en1: not attempted.
+- k358 RESULT: off worked, then the switch itself was greyed (k358's shouldCellularDataSpecifiersBeEnabled = data on).
+- k360 (root only; backup root26-darwin.apfs.pre-k360; k355 kernel): k359 + that answer always YES.
+
+### VoLTE / Wi-Fi Calling (2026-12-16)
+- k360 RESULT: the Cellular Data switch no longer greys out (works off/on). Voice & Data still not shown (later).
+- Android (user's getprop/ps): no volte_ua/volte_stack/volte_imcb; only com.mediatek.ims; ro.vendor.md_auto_setup_ims=1,
+  vendor.ims.eims.pdn.info=ims_0_101, volte/wfc enable=1: the IMS stack is IN THE MODEM, Android only configures it.
+- The P53 modem has the IMS AT set: +EIMSCFG, +EIMSPDN, +EIREG, +EVADSREP, +ECFGSET/GET, +EWFC/+EWFCP, +EIWLPL,
+  +EPDNHANDOVER, +EIMSXUI, +CAVIMS ... Under iOS we send none of them and the modem reports no IMS URC.
+- Next: tools/lapis_ims_capture.sh (read-only, masked radio logcat around an airplane + Wi-Fi Calling toggle) to get
+  RIL's exact sequence; then send it from the kernel (needs OK: modem state).
+- ims_cap (Android boot + airplane toggle, read-only): VoLTE registers ~11 s after the IMS config. Order at boot:
+  AT+EIAREG=1 -> IMS_SET_CONFIG (MIPC 0x0a00; logged as AT+EIMSCFG=1,1,1,1,1,1 = volte,vilte,wfc,viwifi,sms,eims;
+  first a "disable" 1,1,1,1,1,0) + AT+EXCAPUAS="<UA>" -> IMS bearer init -> APN_ADD_PROFILE_LIST (MIPC 0x0113, the
+  APN list incl. the "ims" APN, IPv6) -> the MODEM itself activates the ims PDN (aid 1, interface 101) -> +EIREG=1,...
+  +CIREGU:1. Android's SETUP_DATA_CALL(ims) comes after registration (it only binds). Airplane off: EIMSCFG again,
+  registered 8 s later. Without Wi-Fi: EIMSCFG=1,1,0,0,1,1. The modem's AT parser has +EIMSCFG
+  "(0,1,3),(0,1,3),(0,1),(0,1),(0,1),(0,1)" and +EAPNSET (k269-k271 notes: its index semantics were unclear).
+- The capture mask missed unquoted APN/operator in DataProfile lines (scratch copy only; never quote it). Mask fixed.
+- Plan k361 (needs OK, modem state): after registration AT+CIREG=2, AT+EIMSCFG=1,1,0,0,1,1 (VoLTE only), log
+  +EIREG/+CIREGU/+CGEV for the ims PDN. If no ims PDN: give the modem the ims APN (EAPNSET).
+- k361 (kernel; root = k360's; lapisims=0 turns it off): once registered and the data steps are done: AT+CIREG=2,
+  AT+EIAREG=1, AT+EIMSCFG=1,1,0,0,1,1, AT+EIMSCFG?, AT+CIREG? at +15 s and +45 s. "LAPIS IMS:" lines say +CIREGU
+  changes and any second "+CGEV: ME PDN ACT" (data_aid now keeps the first). Backup $S/lms_pre_k361.c.
+- k362 (in the source, next build): hw.cell.net type 0 while hw.cell.data is off: the status bar drops LTE/5G (bars and
+  operator stay), as an iPhone does. Backup $S/lms_pre_k362.c. Compiles; not on the phone yet.
+- k361 RESULT: CIREG=2 / EIAREG=1 / EIMSCFG=1,1,0,0,1,1 all OK, EIMSCFG? only OK, +CIREG: 2,0,0 at +15 s and +45 s,
+  no second PDN: the modem does not open the ims PDN by itself here (Android gives it the APN list first).
+- k362 (kernel; backups $S/lms_pre_k362.c, lms_pre_k362b.c): after EIMSCFG, MIPC DATA_ACT_CALL_REQ for "ims"
+  (0x0102 2, 0x010a 3, IPV4V6, data_cap4 layout); its CNF kept apart (ims_act_tx: no en1/DPMAIF changes);
+  "LAPIS IMS: k362: the ims PDN: UP/refused"; CIREG? at +15/+30/+60 s. Plus the k362 status-bar change above.
+- k362 RESULT (adb pull, user present): status bar LTE/5G follows the data switch (WORKS). The ims PDN came up (MIPC
+  CNF 0, IPv6 link-local, +EIF: 202 ifchange) but no IMS registration (+CIREG: 2,0,0); +EIF: 202 ifdown with the
+  call (CS fallback). No MIPC IMS indications reach us at all (Android gets IMS_STATE/PDN/REG/VOPS_IND).
+- Android boot radio log (adb, read-only, scratch only): IMS_SET_CONFIG type 1 "mtk_ct_volte_support"="2", type 0
+  010101010100 then 010101010101 (= EIMSCFG); APN_ADD_PROFILE_LIST 05.391 -> modem's own ims PDN 05.812 -> EIREG=1
+  06.45. The list's TLV is secret (masked in the log). libmtk-ril.so (pulled from /vendor, scratch only, not
+  committed): the AT RIL syncs the table with AT+EAPNLOCK=1, AT+EAPNSET="<apn>",1,"<user>","<pwd>",
+  AT+EAPNSET="<apn>",2,"type=...;protocol=...;roaming_protocol=...;authtype=..;carrier_enabled=1;max_conns=0;
+  max_conns_time=0;wait_time=0;bearer_bitmask=%u;inactive_timer=0", AT+EAPNLOCK=0; ims entry string is literal
+  in the lib. libmtkmipc-ril.so: RmmDcEventHandler::fillMipcApnItem(mipc_apn_profile_v2_struct4&).
+- The scratchpad was cleared by the system (capvenv, mdtools, older lms_pre_* backups gone).
+- k363 (kernel, img 7ceb1d75; backup $S/lms_pre_k363.c): CIREG=2, EIAREG=1, EIREG=1, EIMSCFG=1,1,0,0,1,1, EAPNLOCK=1,
+  EAPNSET ims 1 and 2, EAPNLOCK=0, then CIREG? x3; no forced PDN (lapisims=2 adds k362's MIPC call).
+- k363 RESULT: EAPNLOCK=1, EAPNSET ims 1/2, EAPNLOCK=0 all OK; AT+EIREG=1 CME 100; +CIREG: 2,0,0 x3; no ims PDN; calls
+  CS (data stops in calls).
+- k364 (kernel; backup $S/lms_pre_k364.c): the same config + ims APN at tt 34.5-37.6 s, BEFORE AT+EFUN=1 (40 s);
+  after registration only CIREG? x3. Idea: the modem sets the ims PDN up at attach (Android airplane: registered 8 s
+  after radio on with no new APN list).
+- k364 RESULT: all config + ims APN OK before EFUN=1, attached AcT 13 (NSA), +CIREG: 2,0,0, no ims PDN, CS calls.
+- Android MIPC (boot radio log): INTERNAL_REGISTER_CMD_REQ 0x030b (sim 0xff, TLV 0x0100 u16) for 0x8b04 0x8b06 0x8601
+  0x8603 0x8901 0x8303 0x8305 0x8903 0x8905 0x8307 0x8b02; APN_SET_PROFILE_STATUS_REQ 0x010b TLV 0x0101 u8 1; at ims
+  PDN up the modem sends INTERNAL_EIPSPI_CMD 0x8305 x2 (index 0/1, SPI range 0x100-0x0fffffff, ESP) and the RIL
+  answers INTERNAL_EIPSPI_RSP 0x8306 (index, u8 0, 0x8102 u32 SPI); IMS registered 0.6 s later.
+- k365 (kernel; backup $S/lms_pre_k365.c): register 0x8305 + profile status 1 at tt 34.1/34.3 s, EIPSPI answered
+  (pseudo-random SPI in range); mipc_send can now send a RSP (sim/txid of the CMD, no CNF wait).
+- k365 RESULT: REGISTER_CMD 0x8305 and APN_SET_PROFILE_STATUS both result 0; no ims PDN, no EIPSPI_CMD, CIREG 2,0,0.
+  We receive NO MIPC indications at all (only CNFs).
+- Android's first MIPC: INTERNAL_TEST_REQ 0x0305 (sim 0xff), INTERNAL_OPEN_REQ 0x0301 (sim 0xff: 0x0100 u32 2,
+  0x0101 "/dev/ttyCMIPC1\0", 0x0102 u8 1; CNF 0x0302: result 0, 0x0100 0, 0x0101 u32). mnld does the same with "gnss".
+- k366 (kernel; backup $S/lms_pre_k366.c): TEST + OPEN ("/dev/ttyCMIPC0", our MIPC0 port) at tt 33.5/33.8 s before
+  the IMS steps; indications said once per id (0x4axx/0x4bxx always).
+- k366 RESULT: TEST CNF (no result TLV), OPEN CNF result 0 (0x0100 0, 0x0101 u32); still no indication at all, no
+  IMS. DATA BROKE: after OPEN the ACT_CALL CNF has the address TLVs with bit 15 set (0x8104/0x810e/0x810f/0x8121):
+  our exact-type matches missed them, en1 never came up.
+- k367 (kernel; backup $S/lms_pre_k367.c): bit 15 dropped for matching (secret TLVs not printed).
+- APN_ADD_PROFILE_LIST layout RE'd (libmtkmipc-ril.so fillMipcApnItem + requestSyncApnTable, libmipc.so
+  mipc_msg_add_array/add_idx; matches the boot log message: plen 1176 = 8 + 16 + 4 x 288): TLV 0x0100 u8 count; raw
+  16-byte array header {u16 0x8101, u16 0, u32 0, u32 0, u16 first type (0x10000-count), u16 count}; then one TLV per
+  profile, 284-byte mipc_apn_profile_v2_struct4 (offsets in the k368 comment). getMipcApnType: Android IMS bit 6 ->
+  MIPC 2, default bit 0 -> 1; getProtocolType IP 1, IPV6 2, IPV4V6 3.
+- k368 (kernel; backup $S/lms_pre_k368.c): after attach (ims queue step 8) APN_ADD_PROFILE_LIST with the cid 0
+  internet APN (profile 0, default, IPV4V6) and "ims" (profile 2, ims, IPV6 / roaming IP), then CIREG? x3.
+- k368 RESULT: data OK before/after calls (k367 fix works); APN_ADD_PROFILE_LIST CNF result 0 echoing both items (the
+  modem filled +0x04 with its numeric PLMN), still +CIREG: 2,0,0, no ims PDN, no indications.
+- k369 (kernel; backup $S/lms_pre_k369.c): AT+ECFGGET volte_support / wfc_support / mtk_ct_volte_support (read-only)
+  at 32.4-33 s; IMS_SET_CONFIG type 1 mtk_ct_volte_support="2" at 34.4 s; OPEN port name "/dev/ttyCMIPC1".
+- k369 RESULT: BROKE everything: from the first AT+ECFGGET="volte_support" no AT answer at all (EFUN=1 unanswered,
+  no radio); IMS_SET_CONFIG type 1 mtk_ct_volte_support result -1. Do not send AT+ECFGGET (or: it and the
+  ttyCMIPC1 port name changed together; one of them hung the AT channel).
+- k370 (kernel, img sha in SHA256SUMS): k368's code again (lms_pre_k369.c restored; the k369 file kept as
+  $S/lms_k369_bad.c).
+- Android boot log: IMS features go over MIPC, IMS_SET_CONFIG 0x0a00 {0x0100 u32 0, 0x0102 01 01 01 01 01 01}
+  (first 1,1,1,1,1,0 then all 1s), plus IMS_GET_STATE 0x0a04 {0x0100 u8 0}; AT+EIMSRCS=0,0 is AT.
+- k371 (kernel; backup $S/lms_pre_k371.c): k370 + that IMS_SET_CONFIG type 0 all-1s at 34.4 s (before radio on).
+  One change only.
+- k371 RESULT: no VoLTE; "result -1" for IMS_SET_CONFIG was OUR parser (skipped CNF ids with odd low byte, 0x0a01):
+  the modem said 0. So k369's mtk_ct_volte_support may also have been accepted.
+- Why no indications ever: libmipc mipc_msg_register_ind_api -> INTERNAL_REGISTER_IND_REQ 0x0307 {0x0100 u16 id}
+  per indication (not in Android's log; its 0x0309 unregisters are). Android gets IMS 0x4a01/03/05/06/07 and WFC
+  0x4b02/05/07; 0x4a03 IMS_PDN_IND came 3 ms after its first IMS_SET_CONFIG.
+- k372 (kernel; backup $S/lms_pre_k372.c): registers 0x4a01 0x4a03 0x4a05 0x4a06 0x4a07 (sim 0xff) at 33.84-34.04 s;
+  CNF result parsed for any id < 0x4000.
+- k372 RESULT: INDICATIONS ARRIVE (sim byte 17): IMS_VOPS_IND 0x0100=1 (VoPS), IMS_STATE_IND 0, IMS_REG_IND not
+  registered (0x0105=10, 0x0107 report type 1/3/4), no IMS_PDN_IND; +CIREG: 2,0,0.
+- Android order: 0x0113 APN list -> 0x0101 APN_SET_IA -> ... -> 0x020d DATA_ALLOW -> IMS_PDN_IND 60 ms later.
+- k373 (kernel; backup $S/lms_pre_k373.c): "@apnlist" data step between @config and @allow (APN list right before
+  DATA_SET_DATA_ALLOW); the ims queue no longer sends it.
+- k373 RESULT: DATA BROKE: with the list before the allow, DATA_ACT_CALL refused (result 0x1416f1) both tries; no
+  IMS_PDN_IND. Fallback = k372.
+- k374 (kernel; backup $S/lms_pre_k374.c): list items get bearer bitmask +0xf4 = 0x7ffdffff (was 0).
+- k374 RESULT: **VoLTE REGISTERED** (+CIREG: 2,1,5): IMS_PDN_IND, IMS_STATE, SIP_REG_INFO and IMS_REG came right after
+  the internet data call; calls now IMS (+CLCC mode 20, was 0) with audio. Keys: indications registered (0x0307),
+  APN list (with bearers 0x7ffdffff) before DATA_SET_DATA_ALLOW. Data still stopped in calls: our own k295 hold in
+  lapis_dp_transmit ("data sends held until it ends").
+- k375 (kernel; backup $S/lms_pre_k375.c): no hold while ims_reg == 1 (circuit calls still hold).
+- k375 RESULT: **DATA WORKS IN VoLTE CALLS**, calls fine; the far side hears a slight echo of itself (VoLTE only;
+  CS calls were clean since k313; same AFE path / earpiece params / 48 kHz SPH rate).
+- k376: k375 kernel, cmdline + lapiscall_ul_db=18 (was 24 since k304) to see if the echo drops.
+- k376 RESULT: lapiscall_ul_db=18 -> NO ECHO, voice good (keep 18 for VoLTE). Data fine in call 1 and after (to
+  2 MB/s); in call 2 the modem dropped the internet PDN (+EIF: 101, ifdown; call ended 2 s later), then ims PDN
+  cycled (202 down, 301 up/down, 402 up); internet never re-made -> no data till reboot. Device felt warm (crash
+  loops of some daemons exist since before VoLTE: k368 had 47 "Terminating app"; safetyalertsd among them).
+- k377: DID NOT BUILD (strstr; files removed from the phone). k378 = the same with strnstr (kernel; backup $S/lms_pre_k377.c; cmdline keeps lapiscall_ul_db=18): +EIF <inet id> ifdown -> k314's
+  "on again" (data steps from DATA_SET_CONFIG), allowed during a VoLTE call; max 30 per boot.

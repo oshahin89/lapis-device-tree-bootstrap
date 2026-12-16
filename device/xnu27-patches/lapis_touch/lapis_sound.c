@@ -3039,6 +3039,16 @@ md_call_mode(int mode)
 	uint32_t ul = mode == 0 ? 0 : mode == 1 ? 1u << 16 : 1u << 17, dl = (mode == 3 || mode == 5) ? 0 : 1u << 4;
 	uint32_t ul1 = mode >= 4 ? 1u << 16 : ul, ul2 = mode >= 4 ? 1u << 17 : ul;
 
+	/*
+	 * k314: mode 6 = both mics in Android's call order. Android's call swaps the codec's MISO0/MISO1 against its
+	 * recording (MISO0_MUX UL1_CH2), and our mic setup is the recording's: so Android's main call mic (its
+	 * ADDA_UL_CH1) is our channel 2 (k306: the clearest alone). PCM_1_PB_CH1 <- our CH2, PB_CH2 <- our CH1.
+	 */
+	if (mode == 6) {
+		ul1 = 1u << 17;
+		ul2 = 1u << 16;
+	}
+
 	au_wr(au_afe, 0x2d40, (au_rd(au_afe, 0x2d40) & ~(3u << 16)) | ul1);
 	au_wr(au_afe, 0x2d60, (au_rd(au_afe, 0x2d60) & ~(3u << 16)) | ul2);
 	au_wr(au_afe, 0x2f10, (au_rd(au_afe, 0x2f10) & ~(1u << 4)) | dl);
@@ -3058,7 +3068,8 @@ md_call_mode(int mode)
 	printf("LAPIS CALL: k311: echo reference PCM_1_PB_CH4/5 %#x %#x\n", au_rd(au_afe, 0x2db0), au_rd(au_afe, 0x2dd0));
 	printf("LAPIS CALL: mode %d (%s): mic->modem %#x %#x, modem->speakers %#x %#x\n", mode,
 	    mode == 0 ? "no microphone" : mode == 1 ? "mic channel 1" : mode == 2 ? "mic channel 2" :
-	    mode == 3 ? "mic channel 2, speakers off" : mode == 4 ? "Android's two mic channels" : "two mic channels, speakers off",
+	    mode == 3 ? "mic channel 2, speakers off" : mode == 4 ? "two mic channels (1, 2)" : mode == 6 ?
+	    "two mics in Android's call order (2, 1)" : "two mic channels, speakers off",
 	    au_rd(au_afe, 0x2d40), au_rd(au_afe, 0x2d60), au_rd(au_afe, 0x2f10), au_rd(au_afe, 0x2f30));
 }
 

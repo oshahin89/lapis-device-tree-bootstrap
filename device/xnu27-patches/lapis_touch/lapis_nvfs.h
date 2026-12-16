@@ -56,6 +56,7 @@ struct nvfs_handle {
 	int ovl;                /* overlay index, -1 none */
 	char pattern[64];       /* find: the name pattern */
 	uint32_t find_idx;      /* find: next directory entry index */
+	int mem;                /* k341: lapis_mdota index + 1 (drives T:/S:, read only), 0 none */
 };
 
 struct nvfs_overlay {
@@ -495,6 +496,57 @@ take:
 	return old;
 }
 
+/*
+ * k341: drives T: (Android's /vendor/etc/mdota: the modem's MCF OTA configuration, mtk_default/ custom/ misc_data/)
+ * and S: (/mnt/vendor/nvcfg/mdota, empty on this phone), served read only from lapis_mdota.h (made by
+ * tools/lapis_usip/mk_mdota_header.py, build tree only). Up to k340 the modem got "drive not found" for all of its
+ * MTK_OTA / OPOTA_SBPID_N / NWOTA_SBPID_N files and ran on its built-in defaults. lapismodem_mdota=0: as before.
+ */
+#if __has_include("lapis_mdota.h")
+#include "lapis_mdota.h"
+#define NVFS_MDOTA_N    (sizeof(lapis_mdota) / sizeof(lapis_mdota[0]))
+#define NVFS_MDOTA_DN   (sizeof(lapis_mdota_dirs) / sizeof(lapis_mdota_dirs[0]))
+#else
+static const struct { const char *path; const uint8_t *data; uint32_t size; } lapis_mdota[1];
+static const char *const lapis_mdota_dirs[1];
+#define NVFS_MDOTA_N    0
+#define NVFS_MDOTA_DN   0
+#endif
+static int nvfs_mdota_on = 1;
+
+static int
+nvfs_ieq(const char *a, const char *b)
+{
+	while (*a && *b && (nvfs_lc(*a) == nvfs_lc(*b) || ((*a == '/' || *a == '\\') && (*b == '/' || *b == '\\')))) {
+		a++;
+		b++;
+	}
+	while (*a == '\\' || *a == '/') {
+		a++;
+	}
+	return *a == 0 && *b == 0;
+}
+
+/* T:/S: path: 1 + file index, -1 a directory, -2 not there; 0 not one of these drives */
+static int
+nvfs_mdota(const char *path)
+{
+	if (!nvfs_mdota_on || !(nvfs_lc(path[0]) == 't' || nvfs_lc(path[0]) == 's') || path[1] != ':') {
+		return 0;
+	}
+	for (uint32_t i = 0; i < NVFS_MDOTA_N; i++) {
+		if (nvfs_ieq(path, lapis_mdota[i].path)) {
+			return (int)i + 1;
+		}
+	}
+	for (uint32_t i = 0; i < NVFS_MDOTA_DN; i++) {
+		if (nvfs_ieq(path, lapis_mdota_dirs[i])) {
+			return -1;
+		}
+	}
+	return -2;
+}
+
 /* OPEN: a handle (>= 1) or an FS error */
 static int
 nvfs_open(const char *path, uint32_t flags)
@@ -502,7 +554,24 @@ nvfs_open(const char *path, uint32_t flags)
 	int vol = 0, isdir = 0, h, e, ov;
 	uint32_t ino = 0;
 	struct nvfs_inode in;
+	int md = nvfs_mdota(path);
 
+	if (md != 0) {
+		if (md == -2) {
+			return FS_FILE_NOT_FOUND;
+		}
+		if ((md == -1 && (flags & FS_OPEN_NO_DIR)) || (md > 0 && (flags & FS_OPEN_DIR))) {
+			return FS_ACCESS_DENIED;
+		}
+		h = nvfs_free_handle();
+		nvfs_h[h].used = 1;
+		nvfs_h[h].isdir = md == -1;
+		nvfs_h[h].vol = -1;
+		nvfs_h[h].mem = md > 0 ? md : 0;
+		nvfs_h[h].size = md > 0 ? lapis_mdota[md - 1].size : 0;
+		NVFS_SAY("LAPIS NVFS: k341: %s served (%s, %u bytes)\n", path, md > 0 ? "file" : "dir", nvfs_h[h].size);
+		return h + 1;
+	}
 	e = nvfs_resolve(path, &vol, &ino, &isdir);
 	ov = e == 0 ? nvfs_ovl_find(vol, ino, path) : (e == FS_FILE_NOT_FOUND ? nvfs_ovl_find(vol, 0, path) : -1);
 	if (e != 0 && ov < 0) {
@@ -602,7 +671,9 @@ nvfs_read(int handle, uint8_t *dst, uint32_t len)
 	if (n == 0) {
 		return 0;
 	}
-	if (h->ovl >= 0) {
+	if (h->mem > 0) {
+		memcpy(dst, lapis_mdota[h->mem - 1].data + h->pos, n);
+	} else if (h->ovl >= 0) {
 		memcpy(dst, nvfs_o[h->ovl].data + h->pos, n);
 	} else if (nvfs_fread(h->vol, h->ino, h->pos, dst, n) != 0) {
 		return FS_GENERAL_FAILURE;
@@ -652,6 +723,9 @@ nvfs_write(int handle, const uint8_t *src, uint32_t len)
 
 	if (h == NULL || h->isdir) {
 		return FS_INVALID_FILE_HANDLE;
+	}
+	if (h->mem > 0 || h->vol < 0) {
+		return FS_ACCESS_DENIED;        /* k341: T:/S: are read only */
 	}
 	end = h->pos + len;
 	if (h->ovl < 0 && h->ino && (h->ovl = nvfs_ovl_find(h->vol, h->ino, "")) >= 0) {
@@ -720,8 +794,13 @@ nvfs_attr(const char *path)
 {
 	int vol, isdir;
 	uint32_t ino;
-	int e = nvfs_resolve(path, &vol, &ino, &isdir);
+	int md = nvfs_mdota(path);
+	int e;
 
+	if (md != 0) {
+		return md == -2 ? FS_FILE_NOT_FOUND : md == -1 ? FS_ATTR_DIR : FS_ATTR_ARCHIVE;
+	}
+	e = nvfs_resolve(path, &vol, &ino, &isdir);
 	if (e != 0) {
 		return nvfs_ovl_find(vol, 0, path) >= 0 ? FS_ATTR_ARCHIVE : e;
 	}
@@ -800,6 +879,10 @@ nvfs_find_first(const char *path, uint8_t *ent, char *name, uint32_t nmax)
 	}
 	memcpy(dir, path, (size_t)(slash - path));
 	dir[slash - path] = 0;
+	e = nvfs_mdota(dir);
+	if (e != 0) {
+		return e == -1 ? FS_NO_MORE_FILES : FS_PATH_NOT_FOUND;   /* k341: T:/S: directories are not listed */
+	}
 	e = nvfs_resolve(dir, &vol, &ino, &isdir);
 	if (e != 0) {
 		return e == FS_FILE_NOT_FOUND ? FS_PATH_NOT_FOUND : e;
