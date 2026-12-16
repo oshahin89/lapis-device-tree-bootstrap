@@ -1,0 +1,20 @@
+# Stock completed scan; correlated counts only, no firmware text.
+stock_module_verified=1
+tx_ms=41 cid=0x03 command_seq=176
+done_ms=2214 event=0x0d scan_seq=3
+scan_tx_count=1 scan_done_count=1
+window=idle appended_bytes=238915
+window=idle marker=probe count=0
+window=idle marker=cmd count=549
+window=idle marker=scn count=0
+window=scan_plus_tail appended_bytes=241804
+window=scan_plus_tail marker=probe count=1
+window=scan_plus_tail marker=cmd count=360
+window=scan_plus_tail marker=scn count=1
+android_boot_unchanged=1 wlan0_up=1 logger_unchanged=1
+trace_removed=1
+
+# Existing shim primary ring captures: accepted only stable, complete hex blocks.
+shim=first_scan_addr bytes=21082 scn_probe_req=0 scif_master_0_to_1=1 txm_wmm_extension=0 nvram_total_size=0
+shim=bss0_notify bytes=18581 scn_probe_req=0 scif_master_0_to_1=1 txm_wmm_extension=0 nvram_total_size=0
+shim=sta_mode2 bytes=18581 scn_probe_req=0 scif_master_0_to_1=1 txm_wmm_extension=0 nvram_total_size=0

@@ -1,0 +1,11 @@
+# On-device address classification only; no MAC addresses exported. First BSS4 pair is at shutdown; two later pairs precede AIS activation.
+170.437109: bss: idx=0 active=0 network=0 own=0 wtbl=5 link=0 address_class=zero relative=n/a
+170.536959: bss: idx=4 active=1 network=1 own=4 wtbl=4 link=0 address_class=specific-local relative=different-from-AIS
+170.536987: bss: idx=4 active=0 network=1 own=4 wtbl=4 link=0 address_class=zero relative=different-from-AIS
+175.852901: bss: idx=4 active=1 network=1 own=4 wtbl=4 link=0 address_class=specific-local relative=different-from-AIS
+175.852909: bss: idx=4 active=0 network=1 own=4 wtbl=4 link=0 address_class=zero relative=different-from-AIS
+175.852955: bss: idx=4 active=1 network=1 own=4 wtbl=4 link=0 address_class=specific-local relative=different-from-AIS
+175.852959: bss: idx=4 active=0 network=1 own=4 wtbl=4 link=0 address_class=zero relative=different-from-AIS
+176.071445: bss: idx=0 active=1 network=0 own=0 wtbl=5 link=0 address_class=specific-global relative=n/a
+177.138792: bss: idx=0 active=0 network=0 own=0 wtbl=5 link=0 address_class=zero relative=n/a
+177.181259: bss: idx=0 active=1 network=0 own=0 wtbl=5 link=0 address_class=specific-local relative=n/a

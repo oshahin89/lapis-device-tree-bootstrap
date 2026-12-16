@@ -6,7 +6,12 @@ UFS, 6.83" panel). The kernel is built from the ios-sweet / ios-topaz patch
 series plus this repository's LAPIS patches; the phone dual-boots Android
 (default) and iOS (Volume up) from one `boot_b` image.
 
-Updated 2026-11-24.
+Updated 2026-11-29.
+
+The current phone baseline uses CPU rendering and persistent speaker playback.
+Ringtones play in iOS, and both the Settings slider and hardware volume keys
+control output. GPU and Metal experiments are paused. Microphone capture is
+still under investigation. [Current status](device/lapis_status.md)
 
 ## What works on the phone
 
@@ -20,10 +25,11 @@ Updated 2026-11-24.
 | Keys | power and volume | [keys](device/lapis_keys_bringup.md) |
 | Battery / charging | bq28z610 gauge, MT6375 charger | [battery](device/lapis_battery_bringup.md) |
 | Vibration | AW86927 haptics (key clicks) | [next session notes](device/lapis_next_session.md) |
-| Audio | speaker tone from the kernel (AFE + TFA9865 amps); no iOS audio service yet | [audio](device/lapis_audio_bringup.md) |
+| Speaker audio | iOS ringtone playback through the HAL on the CPU-rendered baseline | [audio](device/lapis_audio_bringup.md) |
+| Microphone | VUL9 DMA writes samples; v6 measured silence in both test phases | [microphone bring-up](device/lapis_mic_bringup.md) |
 | Brightness | panel backlight set over DSI from the kernel; not yet wired to iOS's slider | [next session notes](device/lapis_next_session.md) |
-| **GPU** | **Mali-G615 driven from XNU and from iOS programs; Mesa's panfrost draws on it** (see below) | [GPU plan and log](device/lapis_gpu_plan.md) |
-| Metal | in progress: Metal loads our plug-in; device creation is the current step | [Metal plan](device/lapis_metal_plan.md) |
+| **GPU** | Experimental Mali-G615 and Mesa Panfrost paths verified on the phone | [GPU plan and log](device/lapis_gpu_plan.md) |
+| Metal | `MTLCreateSystemDefaultDevice()` gives our device; buffers, blits, compute kernels and rendering (Apple's compiled shaders, textures and samplers, vertex descriptors, blending) run on the GPU; IOSurfaces and CoreAnimation next | [Metal plan](device/lapis_metal_plan.md) |
 | Wi-Fi, Bluetooth, modem, camera, sensors | not started | |
 
 ## The GPU stack
@@ -60,7 +66,7 @@ MediaTek's or Arm's is committed.
 
 | Workflow | Builds |
 |---|---|
-| `xnu-lapis.yml` | the XNU kernel: ios-sweet 0001–0079 (fetched at a pinned commit) + LAPIS patches 0080–0092 (`device/xnu-lapis/patches`) |
+| `xnu-lapis.yml` | the XNU kernel: ios-sweet 0001–0079 (fetched at a pinned commit) + the current LAPIS patch queue (`device/xnu-lapis/patches`) |
 | `lapis-gputest.yml` | `tools/lapis_gputest` (GPU test program) |
 | `lapis-mesa26.yml` | Mesa 26.3.1 panfrost for iOS + `tools/lapis_galliumtest` (two stages: the Mac's CL tools, then the iOS cross build) |
 | `lapis-metal.yml` | the LapisMetal plug-in + `tools/lapis_metal/lapis_metaltest.m` |
@@ -71,7 +77,7 @@ Then, on a Linux machine:
 ```sh
 # the kernel payload (boot-args included)
 python3 tools/ios-sweet/mkpayload.py kernel.development.sweet build/phone_ufs_debug.adt build/payload.bin \
-    --cmdline "debug=0xc serial=3 cpus=4 keepsyms=1 -noprogress sweethw=0 wdt=-1 rd=ufsroot0 ufsroot=iosroot ufslun=2 ufsrw=1 rootrw=1 launchd_unsecure_cache=1 unentitled_ios_sim_launch=1 ignition_level=1 lapisnt=1 sweetfb_noconsole=1 lapisbacklight=0"
+    --cmdline "debug=0xc serial=3 cpus=4 keepsyms=1 -noprogress sweethw=0 wdt=-1 rd=ufsroot0 ufsroot=iosroot ufslun=2 ufsrw=1 rootrw=1 launchd_unsecure_cache=1 unentitled_ios_sim_launch=1 ignition_level=1 lapisnt=1 sweetfb_noconsole=1 lapisbacklight=1 sweetfb_stayon=1"
 # one boot_b image: Android by default, iOS on Volume up (includes the GPU firmware when build/gpu/mali_csffw.bin exists)
 tools/lapis_dual_image.sh build/payload.bin build/lapis_dual.img
 ```

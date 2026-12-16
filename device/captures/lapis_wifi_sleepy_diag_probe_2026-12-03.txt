@@ -1,0 +1,61 @@
+# Sleepy notification and ownership hardware diagnostic; no firmware packet dump.
+LAPIS WIFI sleep diag event 0x07 state=00000001  phase= 00000000
+LAPIS WIFI sleep diag event LPCTL 0000000000000000
+LAPIS WIFI RX state before scan TX
+LAPIS WIFI RX state ring=00000000  next= 00000000
+LAPIS WIFI RX indices CIDX=00000007  DIDX= 00000000
+LAPIS WIFI RX descriptor word1=09300000  processed= 00000000
+LAPIS WIFI RX state ring=00000001  next= 00000000
+LAPIS WIFI RX indices CIDX=00000007  DIDX= 00000000
+LAPIS WIFI RX descriptor word1=09300000  processed= 00000000
+LAPIS WIFI RX state ring=00000002  next= 00000005
+LAPIS WIFI RX indices CIDX=00000004  DIDX= 00000005
+LAPIS WIFI RX descriptor word1=49300000  processed= 00000000
+LAPIS WIFI RX state ring=00000003  next= 00000000
+LAPIS WIFI RX indices CIDX=00000007  DIDX= 00000000
+LAPIS WIFI RX descriptor word1=09300000  processed= 00000000
+LAPIS WIFI sleep diag before CID 0x03
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI sleep diag after CID 0x03 doorbell
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI sleep diag event 0x07 state=00000001  phase= 00000001
+LAPIS WIFI sleep diag event LPCTL 0000000000000000
+LAPIS WIFI sleep diag during scan wait
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI sleep diag during scan wait
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI sleep diag during scan wait
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI sleep diag during scan wait
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI sleep diag during scan wait
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI sleep diag during scan wait
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI sleep diag during scan wait
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI sleep diag during scan wait
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI sleep diag during scan wait
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI sleep diag after scan wait
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI RX state after scan wait
+LAPIS WIFI RX state ring=00000000  next= 00000000
+LAPIS WIFI RX indices CIDX=00000007  DIDX= 00000000
+LAPIS WIFI RX descriptor word1=09300000  processed= 00000000
+LAPIS WIFI RX state ring=00000001  next= 00000000
+LAPIS WIFI RX indices CIDX=00000007  DIDX= 00000000
+LAPIS WIFI RX descriptor word1=09300000  processed= 00000000
+LAPIS WIFI RX state ring=00000002  next= 00000006
+LAPIS WIFI RX indices CIDX=00000005  DIDX= 00000006
+LAPIS WIFI RX descriptor word1=49300000  processed= 00000001
+LAPIS WIFI RX state ring=00000003  next= 00000000
+LAPIS WIFI RX indices CIDX=00000007  DIDX= 00000000
+LAPIS WIFI RX descriptor word1=09300000  processed= 00000000
+LAPIS WIFI scan SCAN_REQ_V2 TX 00000000C4E80000
+LAPIS WIFI scan SCAN_DONE not seen
+LAPIS WIFI scan SCAN_DONE=00000000  beacons= 00000000
+LAPIS WIFI postscan matched=00000000  elements= 00000000
+LAPIS WIFI sleep diag event total 0000000000000002
+LAPIS WIFI scan warm reset to Android

@@ -1,11 +1,22 @@
-# Lapis iOS-port status (updated 2026-11-19)
+# Lapis iOS-port status (updated 2026-11-29)
 
-**Latest user-reported milestone:** the iOS boot reached the lock screen
-(Run 6; see [the run log](lapis_ufs_cold_bringup_plan.md#49-run-6-reached-the-ios-lock-screen)).
-The previous recorded run showed the Apple logo and data-migration progress
-(Run 5). No image hash or detailed log for Run 6 is recorded yet.
+The phone dual-boots Android and iOS from `boot_b`. The stable iOS baseline
+reaches the home screen with CPU rendering, touch input and speaker audio.
+The Settings volume slider and both volume keys were verified with ringtones.
 
-## Working on the phone (each run flashed to `boot_b`, restored afterwards)
+## Latest phone test
+
+The v6 microphone probe completed both capture windows without cursor
+faults. VUL9 wrote 217,126 words from the analog input and 107,610 during the
+codec-tone phase. Every word was zero. The ringtone played afterward without
+dropped frames or I2C errors in the log. The stable speaker boot image was
+restored and verified over ADB.
+
+- [v6 kernel build](https://github.com/oshahin89/lapis-device-tree-bootstrap/actions/runs/46133936697) at `ca90dae`
+- [Bring-up notes](lapis_mic_bringup.md) and [v6 log excerpt](captures/lapis_mic_v6_2026-11-29.txt)
+- Stable `boot_b` SHA-256: `ce46e0b6fa94ea277a511050395935e9d6d763d49019fed7cb3f6bb0fae61ca5`
+
+## Earlier hardware milestones
 
 | Milestone | Image | Evidence |
 |---|---|---|
@@ -22,32 +33,29 @@ The previous recorded run showed the Apple logo and data-migration progress
 | NT38771 touch controller answers over bit-banged SPI3 | probe `b864fef0…` | chip ID `71 87 03` |
 | iOS XNU kernel boots on HyperOS 4 (Android 17), RAM-disk root, PID 1 + heartbeat | `7a9b66be…` | `init running as PID 1`, `still alive` repeating (2026-11-16) |
 
-Images live in `build/` or the session scratchpad (gitignored); each can be
-rebuilt from the CI kernel with the tools below. Recovery after every run:
-LK fastboot → `fastboot flash boot_b device/slot_b_readback/boot_b.img` →
-root `sha256sum /dev/block/by-name/boot_b` = `851a5435…ae4f5`.
+See [dual boot](lapis_dual_boot.md) and [Android recovery](RESTORE_ANDROID.md) for the current image workflow.
 
-## Open
+## Subsystem status
 
 | Area | State | Notes |
 |---|---|---|
-| UFS root (needed for a real iOS root) | **not implemented** | LK leaves the host disabled; register dump and Linux sequence in [lapis_ufs_bringup.md](lapis_ufs_bringup.md) |
+| UFS root | **works on iOS** | XNU mounts the read-write HFS+ `iosroot` partition. [UFS bring-up](lapis_ufs_bringup.md) |
 | Touch + display | **works on iOS** (v13 touch, v14 full-screen 1.138× scaled display, 2026-11-22) | opt-in `lapisnt=1`; SPI3 controller driver; stages the flashless firmware and polls reports through SweetHID. GitHub Actions run 44506319609 built XNU with all 85 patches; details and limits in [lapis_touch_bringup.md](lapis_touch_bringup.md) |
 | Battery + charging | **work on iOS** (v18, 2026-11-22) | bq28z610 gauge on I2C0, MT6375 charger on I2C5 (power-good, 1500 mA limits); [lapis_battery_bringup.md](lapis_battery_bringup.md) |
 | Keys (power, volume) | **work on iOS** (v15, 2026-11-22) | Power/Vol+ from MT6363 TOPSTATUS 0x1e over PMIF ch 2, Vol− from GPIO 54; [lapis_keys_bringup.md](lapis_keys_bringup.md) |
 | pstore log channel | partial | survives warm resets, lost on PSCI cold reset and on Power + Vol-down |
-| USB, audio, Wi-Fi/BT, modem, camera, sensors, GPU | not started | none of ios-sweet/topaz/ruby has GPU, Wi-Fi, modem or camera either |
+| Speaker audio | **works on iOS** | Persistent HAL playback and volume controls. [Audio bring-up](lapis_audio_bringup.md) |
+| Microphone | silent capture | VUL9 DMA confirmed. Validate the codec tone independently before locating the break in the MTKAIF path. [Microphone bring-up](lapis_mic_bringup.md) |
+| GPU and Metal | experiments paused | The stable boot uses CPU rendering. [GPU bring-up](lapis_gpu_plan.md) |
+| USB, Wi-Fi/BT, modem, camera, sensors | open | |
 | AMP scheduling (A78 as P cluster) | not started | all eight cores run as one SMP cluster |
-| iOS root (iPhone X 16.7.16) | **built** | 16 GiB HFS+ from the IPSW: launchd, dyld, SpringBoard, the 3.2 GiB dyld shared cache. `build/iosroot.img`, gitignored. Needs the UFS partition to deploy. |
-| iOS userland | reaches the lock screen (user-reported Run 6) | touch input and remaining drivers are separate work |
-
-The NT38771 firmware-download and touch-input path now has an offline prototype, pending XNU compilation and device verification. UFS host bring-up and key input remain separate unfinished work.
+| iOS userland | **reaches the home screen** | iPhone X iOS 16.7.16 userland on the UFS root. |
 
 ## Tools
 
 | Tool | Purpose |
 |---|---|
-| `tools/lapis_xnu_patch_preflight.py` | strict patch-queue check (85 patches) |
+| `tools/lapis_xnu_patch_preflight.py` | strict patch-queue check |
 | `.github/workflows/xnu-lapis.yml` | CI kernel build (macos-15, Xcode 16.0) |
 | `tools/lapis_mkadt.py` | ADT (`--no-ufs`, `--with-a78`, `--debug`, `--qemu`, `--qemu-lapis-fb`, `--qemu-smp`) |
 | `tools/ios-sweet/` | vendored MIT `mkpayload`, `mkinit`, `sweet-init.S`, `mkiosroot.sh`, `sweet-root-tweaks.py` |

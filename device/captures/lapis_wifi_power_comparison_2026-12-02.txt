@@ -1,0 +1,178 @@
+=== Android before the test ===
+# Android OS4.0.11.0.XPPMIXM, wlan0 up
+[ 2109.692014] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 2109.700835] read chip register (0x18060a08) with mask (0xffffffff) succeed, value = 0x39f87778
+[ 2109.714509] read chip register (0x18060a0c) with mask (0xffffffff) succeed, value = 0x00000005
+[ 2109.731105] read chip register (0x18060a10) with mask (0xffffffff) succeed, value = 0x3df40800
+[ 2109.858386] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[ 2109.869769] read chip register (0x18060a08) with mask (0xffffffff) succeed, value = 0x3ff8777e
+[ 2109.881115] read chip register (0x18060a0c) with mask (0xffffffff) succeed, value = 0x00000002
+[ 2109.895971] read chip register (0x18060a10) with mask (0xffffffff) succeed, value = 0xfdf5f6f0
+[ 2110.030611] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[ 2110.052204] read chip register (0x18060a08) with mask (0xffffffff) succeed, value = 0x39f87778
+[ 2110.070167] read chip register (0x18060a0c) with mask (0xffffffff) succeed, value = 0x00000005
+[ 2110.087353] read chip register (0x18060a10) with mask (0xffffffff) succeed, value = 0x3df40800
+[ 2110.230139] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 2110.249913] read chip register (0x18060a08) with mask (0xffffffff) succeed, value = 0x39f87779
+[ 2110.268965] read chip register (0x18060a0c) with mask (0xffffffff) succeed, value = 0x00000005
+[ 2110.289518] read chip register (0x18060a10) with mask (0xffffffff) succeed, value = 0xfdf5f6f0
+[ 2110.431355] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0xdeadfeed
+[ 2110.450796] read chip register (0x18060a08) with mask (0xffffffff) succeed, value = 0x39f87778
+[ 2110.470319] read chip register (0x18060a0c) with mask (0xffffffff) succeed, value = 0x00000005
+[ 2110.503770] read chip register (0x18060a10) with mask (0xffffffff) succeed, value = 0x3df40800
+[ 2110.644107] read chip register (0x18000120) with mask (0xffffffff) succeed, value = 0x00000001
+[ 2110.655837] read chip register (0x18060a08) with mask (0xffffffff) succeed, value = 0x3ff8777f
+[ 2110.665482] read chip register (0x18060a0c) with mask (0xffffffff) succeed, value = 0x00000002
+[ 2110.679352] read chip register (0x18060a10) with mask (0xffffffff) succeed, value = 0xfdf5f6f0
+
+=== Shim after reboot ===
+LAPIS WIFI CONNSYS state at LK handoff
+LAPIS WIFI CONN_PWR_CON 00000000C200000D
+LAPIS WIFI INFRA_RDY0=EFFCD132  INFRA_RDY1= FBFB01B8
+LAPIS WIFI MCU_PROTECT_RDY 00000000F000FFFE
+LAPIS WIFI power_ack=00000003  ap_reset_n= 00000001
+LAPIS WIFI isolated=00000000  bus_clk_off= 00000000
+LAPIS WIFI AP2CONN_rx_prot=00000000  tx_prot= 00000000
+LAPIS WIFI CONN2AP_rx_prot=00000001  tx_prot= 00000001
+LAPIS WIFI reading CONNSYS always-on WFSYS status
+LAPIS WIFI WF_TOP_PWR=00000052  WF_CPU_RST= 00000000
+LAPIS WIFI WF_SLP_STA=FF000000  CONN_PWR_STATES= 0209F600
+LAPIS WIFI top_on_req=00000000  wm_reset_n= 00000000
+LAPIS WIFI wf_off_hreset_n=00000000  wf_sleep_prot= 00000005
+LAPIS WIFI WF_SLP_CTL 0000000000000000
+LAPIS WIFI COEX0 baseline=00000000  COEX1 baseline= 00000000
+LAPIS WIFI COEX0 enabled=01010101  COEX1 enabled= 00000101
+LAPIS WIFI reading platform state before WFSYS power
+LAPIS WIFI SYSRAM_HW_PDN=00000003  SYSRAM_HW_SLP= 00000000
+LAPIS WIFI EXT_MEM_HW_PDN=00000001  EXT_MEM_HW_SLP= 00000000
+LAPIS WIFI WB_WF_CK=0AF40A04  WB_WF_WAKE= 00A00090
+LAPIS WIFI AFE_DIG_EN_02=00032057  AFE_DIG_EN_03= 00006600
+LAPIS WIFI AFE_DIG_TOP_01=00000000  AFE_PLL_STB_TIME= 03140521
+LAPIS WIFI AFE_DIG_EN_04=80000000  RF_SPI_STATE= 00000000
+LAPIS WIFI ADIE_CHIP_ID=2A11F5BE  RADIO_STATUS= 327380A4
+LAPIS WIFI SYSRAM_CLOCK_TYPE 0000000068164703
+LAPIS WIFI CONNSYS_HOST_CLK_CTL 0000000000000002
+LAPIS WIFI EMI_PATH_START=00000000  EMI_PATH_END= 7FFFFFFF
+LAPIS WIFI platform active reg=1800E120  value= 00000003
+LAPIS WIFI platform active reg=1804B070  value= 04000000
+LAPIS WIFI platform active reg=1804B074  value= 43FFFFFF
+LAPIS WIFI platform active reg=18000050  value= 00000000
+LAPIS WIFI platform active reg=18000054  value= 00000003
+LAPIS WIFI platform active reg=18000070  value= 00000000
+LAPIS WIFI platform active reg=18000074  value= 00000001
+LAPIS WIFI platform active reg=18003070  value= 0FFF0A04
+LAPIS WIFI platform active reg=18003074  value= 0FFF0080
+LAPIS WIFI platform active reg=1804115C  value= 00000000
+LAPIS WIFI platform active reg=18041008  value= 00004400
+LAPIS WIFI platform active reg=1804100C  value= 00068000
+LAPIS WIFI platform active reg=18053820  verified= 00000001
+LAPIS WIFI platform active reg=18053800  value= 66318B01
+LAPIS WIFI platform active reg=18053838  value= 00000000
+LAPIS WIFI platform active reg=1805383C  value= 00000001
+LAPIS WIFI platform active reg=18053834  value= 00000008
+LAPIS WIFI requesting WFSYS power with WM reset asserted
+LAPIS WIFI WF_TOP_REQUEST=00000092  readback= 00000092
+LAPIS WIFI POWER_ON_STATES=FD09F6F0  ON_SLP_STA= 00000000
+LAPIS WIFI bus_reset_released=00000001  bus_protection_clear= 00000001
+LAPIS WIFI WF_DMA_SLP_STA 0000000000003A07
+LAPIS WIFI WF_IP_VERSION 0000000002040300
+LAPIS WIFI checking LK WLAN firmware in EMI
+LAPIS WIFI firmware_crc=18685C43  expected= 18685C43
+LAPIS WIFI MCU_EMI_REMAP=00000000  WF_PERI_REMAP= 00001100
+LAPIS WIFI EMI_LOCK=00000000  EMI_MODE= 00000000
+LAPIS WIFI WF_PERI_REMAP active 0000000000001000
+LAPIS WIFI WM_TIMEOUT=90000003  DEBUG_REMAP= 810F0000
+LAPIS WIFI WM_DEBUG_CTL=04F5001C  WM_DEBUG_BUSY= 00000100
+LAPIS WIFI before WM release AHB_APB_ADDR=0A115AFE  AHB_APB_CMD= 00000000
+LAPIS WIFI before WM release AHB_APB_ID=00000000  AHB_APB_NODE= 00000000
+LAPIS WIFI before WM release CONN2AP_INFO0=00000000  CONN2AP_INFO1= 00000000
+LAPIS WIFI before WM release CONN2AP_WDATA=00000000
+LAPIS WIFI WF_MON_BEFORE 0000000000000000
+LAPIS WIFI WM before WM_RST=00000000  MON= 00000000
+LAPIS WIFI WM before ROM_INDEX=00000000  WM_PC= 00000000
+LAPIS WIFI WM before CONN2AP_rx_prot=00000001  tx_prot= 00000001
+LAPIS WIFI WM before PWR_STATES=FD09F6F0  RGU_ON_DBG= 3D98777E
+LAPIS WIFI WM before CLKGEN_ON_DBG=00000002
+LAPIS WIFI releasing WM CPU for ROM test
+LAPIS WIFI WM_RESET_N readback 0000000000000001
+LAPIS WIFI WM early WM_RST=00000001  MON= 00000000
+LAPIS WIFI WM early ROM_INDEX=00000000  WM_PC= 00800058
+LAPIS WIFI WM early CONN2AP_rx_prot=00000000  tx_prot= 00000000
+LAPIS WIFI WM early PWR_STATES=FD09F6F0  RGU_ON_DBG= 3DD8777F
+LAPIS WIFI WM early CLKGEN_ON_DBG=00000002
+LAPIS WIFI WM 200ms WM_RST=00000001  MON= 00000000
+LAPIS WIFI WM 200ms ROM_INDEX=00000000  WM_PC= 00800058
+LAPIS WIFI WM 200ms CONN2AP_rx_prot=00000000  tx_prot= 00000000
+LAPIS WIFI WM 200ms PWR_STATES=FD09F6F0  RGU_ON_DBG= 3DD8777F
+LAPIS WIFI WM 200ms CLKGEN_ON_DBG=00000002
+LAPIS WIFI WM final WM_RST=00000001  MON= 00000000
+LAPIS WIFI WM final ROM_INDEX=00000000  WM_PC= 00800058
+LAPIS WIFI WM final CONN2AP_rx_prot=00000000  tx_prot= 00000000
+LAPIS WIFI WM final PWR_STATES=FD09F6F0  RGU_ON_DBG= 3DD8777F
+LAPIS WIFI WM final CLKGEN_ON_DBG=00000002
+LAPIS WIFI WM ROM idle timed out
+LAPIS WIFI stalled AHB_APB_ADDR=0A115AFE  AHB_APB_CMD= 00000000
+LAPIS WIFI stalled AHB_APB_ID=00000000  AHB_APB_NODE= 00000000
+LAPIS WIFI stalled CONN2AP_INFO0=00A0A601  CONN2AP_INFO1= FFFFFFF8
+LAPIS WIFI stalled CONN2AP_WDATA=00000000
+LAPIS WIFI stalled WM_LP 0000000000000016
+LAPIS WIFI WM debug index=00000002  value= 00000012
+LAPIS WIFI WM debug index=00000003  value= 80000000
+LAPIS WIFI WM debug index=00000004  value= 00B10000
+LAPIS WIFI WM debug index=00000005  value= A1248800
+LAPIS WIFI WM debug index=00000006  value= 00007000
+LAPIS WIFI WM debug index=00000007  value= 01040200
+LAPIS WIFI WM debug index=00000008  value= 88904030
+LAPIS WIFI WM debug index=00000009  value= FFFFFFFC
+LAPIS WIFI WM debug index=0000000A  value= 11000A18
+LAPIS WIFI WM debug index=0000000B  value= 11111111
+LAPIS WIFI WM debug index=0000000C  value= 0011F111
+LAPIS WIFI WM debug index=0000000D  value= 01111FE0
+LAPIS WIFI WM debug index=0000000E  value= 1717C111
+LAPIS WIFI WM debug index=0000000F  value= 00017FC0
+LAPIS WIFI WM debug index=00000010  value= 01FFFFE0
+LAPIS WIFI WM debug index=00000011  value= 11117111
+LAPIS WIFI WM debug index=00000012  value= 00000002
+LAPIS WIFI WM core sel=00010001  value= 00000012
+LAPIS WIFI WM core sel=00020001  value= 80000000
+LAPIS WIFI WM core sel=00030001  value= 00B10000
+LAPIS WIFI WM core sel=00040001  value= A1248800
+LAPIS WIFI WM core sel=00050001  value= 00007000
+LAPIS WIFI WM core sel=00060001  value= 01040200
+LAPIS WIFI WM core sel=00070001  value= 88904030
+LAPIS WIFI WM core sel=00080001  value= FFFFFFFC
+LAPIS WIFI WM core sel=00090001  value= 11000A18
+LAPIS WIFI WM core sel=000A0001  value= 11111111
+LAPIS WIFI WM core sel=000B0001  value= 0011F111
+LAPIS WIFI WM core sel=000C0001  value= 01111FE0
+LAPIS WIFI WM core sel=000D0001  value= 1717C111
+LAPIS WIFI WM core sel=000E0001  value= 00017FC0
+LAPIS WIFI WM core sel=000F0001  value= 01FFFFE0
+LAPIS WIFI WM core sel=00010002  value= 11117111
+LAPIS WIFI WM core sel=00010003  value= 00000003
+LAPIS WIFI original WM timeout and debug window verified
+LAPIS WIFI WF_PERI_REMAP restored 0000000000001100
+LAPIS WIFI restoring WFSYS protection and power
+LAPIS WIFI POWER_OFF_STATES=0209F600  OFF_SLP_STA= FF000000
+LAPIS WIFI original WFSYS state verified
+LAPIS WIFI platform restored reg=1800E120  value= 00000002
+LAPIS WIFI platform restored reg=1804B070  value= 00000000
+LAPIS WIFI platform restored reg=1804B074  value= 7FFFFFFF
+LAPIS WIFI platform restored reg=18000050  value= 00000003
+LAPIS WIFI platform restored reg=18000054  value= 00000000
+LAPIS WIFI platform restored reg=18000070  value= 00000001
+LAPIS WIFI platform restored reg=18000074  value= 00000000
+LAPIS WIFI platform restored reg=18003070  value= 0AF40A04
+LAPIS WIFI platform restored reg=18003074  value= 00A00090
+LAPIS WIFI platform restored reg=1804115C  value= 80000000
+LAPIS WIFI platform restored reg=18041008  value= 00006600
+LAPIS WIFI platform restored reg=1804100C  value= 00000000
+LAPIS WIFI platform restored reg=18053820  verified= 00000001
+LAPIS WIFI platform restored reg=18053800  value= 2A11F5BE
+LAPIS WIFI platform restored reg=18053838  value= 157B9007
+LAPIS WIFI platform restored reg=1805383C  value= 68164703
+LAPIS WIFI platform restored reg=18053834  value= 327380A4
+LAPIS WIFI original CONNSYS platform controls verified
+LAPIS WIFI original CONNSYS clock state verified
+LAPIS WIFI preflight complete
+DUAL press Power = Android (log kept in pstore)

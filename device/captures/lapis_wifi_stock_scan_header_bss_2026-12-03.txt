@@ -1,0 +1,18 @@
+# Address roles classified on-device; actual bytes and network names were not exported.
+main_thread-2576    [002] d....   142.952370: bss: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=17 idx=0 active=0 network=0 own=0 wtbl=5 link=0
+main_thread-2576    [001] d....   143.081609: bss: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=17 idx=4 active=1 network=1 own=4 wtbl=4 link=0
+main_thread-2576    [001] d....   143.081663: bss: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=17 idx=4 active=0 network=1 own=4 wtbl=4 link=0
+mtk_wland_threa-981     [007] d....   148.354599: command: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=90
+main_thread-19542   [004] d....   148.359163: bss: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=17 idx=4 active=1 network=1 own=4 wtbl=4 link=0
+main_thread-19542   [004] d....   148.359170: bss: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=17 idx=4 active=0 network=1 own=4 wtbl=4 link=0
+main_thread-19542   [004] d....   148.359214: bss: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=17 idx=4 active=1 network=1 own=4 wtbl=4 link=0
+main_thread-19542   [004] d....   148.359220: bss: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=17 idx=4 active=0 network=1 own=4 wtbl=4 link=0
+main_thread-19542   [001] d....   148.642597: bss: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=17 idx=0 active=1 network=0 own=0 wtbl=5 link=0
+148.642837: mod: seq=1 flags=0x13 bssid=zero random_mac=specific
+main_thread-19542   [001] d....   148.642864: hdr: (asicConnac2xFillCmdTxd+0x8c/0x128 [wlan_drv_gen4m_6878]) cid=3 d0=0x10004e8 d1=0x10000 d2=0x0 d3=0x0 d4=0x0 d5=0x0 d6=0x0 d7=0x0 d8=0x4c8 d9=0x6501a003 d10=0x0 d11=0x0 d12=0x0 d13=0x0 d14=0x0 d15=0x0
+main_thread-19542   [005] d....   149.738772: done: (nicRxProcessEventPacket+0x74/0x344 [wlan_drv_gen4m_6878]) id=13 seq=1 stats=0x40715
+main_thread-19542   [005] d....   149.739839: bss: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=17 idx=0 active=0 network=0 own=0 wtbl=5 link=0
+main_thread-19542   [003] d....   149.852254: bss: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=17 idx=0 active=1 network=0 own=0 wtbl=5 link=0
+154.117174: mod: seq=2 flags=0x2 bssid=zero random_mac=zero
+main_thread-19542   [001] d....   154.117315: hdr: (asicConnac2xFillCmdTxd+0x8c/0x128 [wlan_drv_gen4m_6878]) cid=3 d0=0x10004e8 d1=0x10000 d2=0x0 d3=0x0 d4=0x0 d5=0x0 d6=0x0 d7=0x0 d8=0x4c8 d9=0xc401a003 d10=0x0 d11=0x0 d12=0x0 d13=0x0 d14=0x0 d15=0x0
+main_thread-19542   [000] d....   156.377896: done: (nicRxProcessEventPacket+0x74/0x344 [wlan_drv_gen4m_6878]) id=13 seq=2 stats=0x40715

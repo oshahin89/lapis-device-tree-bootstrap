@@ -1,0 +1,30 @@
+# Stock MT6878 Wi-Fi power cycle and scan, OS4.0.11.0.XPPMIXM.
+# Customer configuration key names only. BSS MAC and SSID content omitted.
+     main_thread-15663   [000] d....   240.212236: bss: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x11 len=12 bss=0 active=0 network=0 own=0 wtbl=5 link_byte=0
+     main_thread-15663   [006] d....   240.333249: bss: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x11 len=12 bss=4 active=1 network=1 own=4 wtbl=4 link_byte=0
+     main_thread-15663   [006] d....   240.333274: bss: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x11 len=12 bss=4 active=0 network=1 own=4 wtbl=4 link_byte=0
+ mtk_wland_threa-960     [006] d....   240.342149: ready: (wlanCheckWifiFunc+0x0/0x2f8 [wlan_drv_gen4m_6878]) check=0
+ mtk_wland_threa-960     [007] d....   245.599472: ready: (wlanCheckWifiFunc+0x0/0x2f8 [wlan_drv_gen4m_6878]) check=1
+ mtk_wland_threa-960     [007] d....   245.599494: cfg: ver=0 type=1 items=1 item_bytes=68 keys=EnableDbgLog
+ mtk_wland_threa-960     [007] d....   245.619135: cfg: ver=0 type=1 items=4 item_bytes=272 keys=AdapScan,IOTAP31,MddpSupport,AgingPeriod
+ mtk_wland_threa-960     [007] d....   245.619141: cfg: ver=0 type=1 items=4 item_bytes=272 keys=DisGTKCipherCheck,RegP2pMode,EdccaTh2gBw20,EdccaTh2gBw40
+ mtk_wland_threa-960     [007] d....   245.619144: cfg: ver=0 type=1 items=4 item_bytes=272 keys=EdccaTh2gBw80,EdccaTh5gBw20,EdccaTh5gBw40,EdccaTh5gBw80
+ mtk_wland_threa-960     [007] d....   245.619146: cfg: ver=0 type=1 items=4 item_bytes=272 keys=WmmParamCwMax,WmmParamCwMin,WmmParamAifsN,WmmParamTxOp
+ mtk_wland_threa-960     [007] d....   245.619149: cfg: ver=0 type=1 items=4 item_bytes=272 keys=WmmParamCfgEn,StaVHT,ApVHT,P2pGoVHT
+ mtk_wland_threa-960     [007] d....   245.619151: cfg: ver=0 type=1 items=4 item_bytes=272 keys=P2pGcVHT,Nss,DbdcMode,LdpcTx
+ mtk_wland_threa-960     [007] d....   245.619154: cfg: ver=0 type=1 items=4 item_bytes=272 keys=LdpcRx,StbcTx,StbcRx,StaHE
+ mtk_wland_threa-960     [007] d....   245.619155: cfg: ver=0 type=1 items=4 item_bytes=272 keys=ApHE,P2pGoHE,P2pGcHE,StaBw
+ mtk_wland_threa-960     [007] d....   245.619158: cfg: ver=0 type=1 items=4 item_bytes=272 keys=Sta5gBw,ApBw,Sta6gBw,Ap6gBw
+ mtk_wland_threa-960     [007] d....   245.619162: cfg: ver=0 type=1 items=4 item_bytes=272 keys=P2p6gBw,Sta2gHtSmpsCap,Sta5gHtSmpsCap,Sta6gHtSmpsCap
+     main_thread-21439   [007] d....   245.619305: cfg: ver=0 type=1 items=1 item_bytes=68 keys=PowerLevelNotify
+     main_thread-21439   [007] d....   245.620864: bss: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x11 len=12 bss=4 active=1 network=1 own=4 wtbl=4 link_byte=0
+     main_thread-21439   [007] d....   245.620878: bss: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x11 len=12 bss=4 active=0 network=1 own=4 wtbl=4 link_byte=0
+     main_thread-21439   [007] d....   245.620927: bss: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x11 len=12 bss=4 active=1 network=1 own=4 wtbl=4 link_byte=0
+     main_thread-21439   [007] d....   245.620934: bss: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x11 len=12 bss=4 active=0 network=1 own=4 wtbl=4 link_byte=0
+     main_thread-21439   [004] d....   245.788458: bss: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x11 len=12 bss=0 active=1 network=0 own=0 wtbl=5 link_byte=0
+     main_thread-21439   [004] d....   245.788508: scan: (scnSendScanReqV2+0x578/0x720 [wlan_drv_gen4m_6878]) seq=1 bss=0 type=1 ssid_type=4 ssids=1 flags=0x13 version=1 dwell=0 timeout=0 channel_type=4 channels=21 first_band=1 first_channel=1 source=1
+     main_thread-21439   [001] d....   246.873612: done: (scnEventScanDone+0x0/0x7b4 [wlan_drv_gen4m_6878]) seq=1
+     main_thread-21439   [001] d....   246.875317: bss: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x11 len=12 bss=0 active=0 network=0 own=0 wtbl=5 link_byte=0
+     main_thread-21439   [000] d....   246.935123: bss: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x11 len=12 bss=0 active=1 network=0 own=0 wtbl=5 link_byte=0
+     main_thread-21439   [001] d....   249.257177: scan: (scnSendScanReqV2+0x578/0x720 [wlan_drv_gen4m_6878]) seq=2 bss=0 type=1 ssid_type=4 ssids=1 flags=0x2 version=1 dwell=0 timeout=0 channel_type=4 channels=21 first_band=1 first_channel=1 source=1
+     main_thread-21439   [006] d....   251.393119: done: (scnEventScanDone+0x0/0x7b4 [wlan_drv_gen4m_6878]) seq=2

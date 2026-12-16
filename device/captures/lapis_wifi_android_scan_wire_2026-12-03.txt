@@ -1,0 +1,7 @@
+# Stock scan parameters and command header, OS4.0.11.0.XPPMIXM.
+# No SSID bytes or MAC addresses were recorded.
+ mtk_wland_threa-960     [007] d....   326.912173: cfg: AdapScan=0x0
+ mtk_wland_threa-960     [007] d....   326.912189: cfg: DbdcMode=0x0
+     main_thread-22204   [004] d....   329.524428: scan: (scnSendScanReqV2+0x578/0x720 [wlan_drv_gen4m_6878]) seq=1 type=1 ssid_type=4 ssids=1 probes=0 flags=0x2 ssid_len=9 channel_type=4 channels=21 ext_flags=0x0
+     main_thread-22204   [004] d....   329.524446: txh: (asicConnac2xFillCmdTxd+0x8c/0x128 [wlan_drv_gen4m_6878]) cid=0x3 dw0=0x10004e8 dw1=0x10000 dw8=0x4c8 dw9=0xb001a003 dw10=0x0
+     main_thread-22204   [003] d....   331.676228: done: (scnEventScanDone+0x0/0x7b4 [wlan_drv_gen4m_6878]) seq=1

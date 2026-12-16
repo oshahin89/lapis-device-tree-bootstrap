@@ -1,8 +1,8 @@
 #!/bin/bash
 # Build the lapis XNU boot shim (default) or the register-dump probe as a raw
 # arm64 Image (no payload).
-#   tools/lapis_shim/build.sh OUTDIR dual [PROBE]   (PROBE: tvib, tdsi: behind Volume down)
-#   tools/lapis_shim/build.sh OUTDIR [shim|dual|regdump|pstest|tchip|tufs|tnvt|tspi|tkeys|tpmic|tgauge|tchg|tvib|tdsi|tbl|tamp|taud|ttone|tcpu|tgpu|tcsf]
+#   tools/lapis_shim/build.sh OUTDIR dual [PROBE]   (e.g. twifi behind Volume Down)
+#   tools/lapis_shim/build.sh OUTDIR [shim|dual|regdump|pstest|tchip|tufs|tnvt|tspi|tkeys|tpmic|tgauge|tchg|tvib|tdsi|tbl|tamp|taud|ttone|tcpu|tgpu|tcsf|tusb]
 # Pack the shim with a SWEETXNU payload into a boot_b copy with
 #   tools/lapis_boot_pack.py STOCK OUT.img --image OUTDIR/Image --append PAYLOAD
 # and the probe with
@@ -12,10 +12,14 @@ cd "$(dirname "$0")"
 OUT=$(realpath -m "${1:?usage: build.sh OUTDIR [shim|dual|regdump|pstest|tchip|tufs|tnvt|tspi|tkeys|tpmic|tgauge|tchg|tvib|tdsi|tbl|tamp|taud|ttone|tcpu|tgpu|tcsf]}")
 WHAT=${2:-shim}
 case "$WHAT" in
-	shim)    MAIN=shim.c; EXTRA="loader.c ufsinit.c" ;;
-	dual)    MAIN=shim.c; EXTRA="loader.c ufsinit.c dual.c pstore.c"; DEFS="-DLAPIS_DUAL ${DUAL_TEST:+-DLAPIS_DUAL_TEST=$DUAL_TEST}"
+	shim)    MAIN=shim.c; EXTRA="loader.c ufsinit.c xnuwatch.c" ;;
+	dual)    MAIN=shim.c; EXTRA="loader.c ufsinit.c dual.c pstore.c xnuwatch.c"; DEFS="-DLAPIS_DUAL ${DUAL_TEST:+-DLAPIS_DUAL_TEST=$DUAL_TEST}"
 		 PROBE=${3:-}
-		 [ -n "$PROBE" ] && DEFS="$DEFS -DLAPIS_DUAL_PROBE" ;;
+		 [ -n "$PROBE" ] && DEFS="$DEFS -DLAPIS_DUAL_PROBE"
+		 if [ "$PROBE" = twifi ] && [[ " ${SHIM_DEFS:-} " == *" -DLAPIS_WIFI_USB_ENTRY_GATE "* ]]; then
+			EXTRA="$EXTRA tusb.c"
+			DEFS="$DEFS -DLAPIS_USB_ENTRY_MARKER"
+		 fi ;;
 	regdump) MAIN=regdump.c; EXTRA="pstore.c" ;;
 	tchip)   MAIN=tchip.c; EXTRA="reboot.c" ;;
 	tnvt)    MAIN=tnvt.c; EXTRA="" ;;
@@ -33,12 +37,13 @@ case "$WHAT" in
 	tcpu)    MAIN=tcpu.c; EXTRA="" ;;
 	tgpu)    MAIN=tgpu.c; EXTRA="" ;;
 	tcsf)    MAIN=tcsf.c; EXTRA="" ;;
+	tusb)    MAIN=tusb.c; EXTRA="loader.c ufsinit.c xnuwatch.c" ;;
 	tufs)    MAIN=tufs.c; EXTRA="reboot.c ufsinit.c" ;;
 	pstest)  MAIN=pstest.c; EXTRA="pstore.c reboot.c" ;;
 	*) echo "unknown target $WHAT" >&2; exit 2 ;;
 esac
 CC=aarch64-linux-gnu-gcc
-CFLAGS="${DEFS:-} -I$OUT -O2 -ffreestanding -nostdlib -fno-pic -mgeneral-regs-only -mstrict-align -fno-stack-protector -Wall -Wextra -Werror"
+CFLAGS="${DEFS:-} ${SHIM_DEFS:-} -I$OUT -O2 -fno-jump-tables -fno-tree-switch-conversion -ffreestanding -nostdlib -fno-pic -mgeneral-regs-only -mstrict-align -fno-stack-protector -Wall -Wextra -Werror"
 mkdir -p "$OUT"
 if [ "$WHAT" = tnvt ] || [ "$WHAT" = tspi ]; then
 	# the NT38771 firmware Android runs (HyperOS 4 TianMa 0x2B), as a C array

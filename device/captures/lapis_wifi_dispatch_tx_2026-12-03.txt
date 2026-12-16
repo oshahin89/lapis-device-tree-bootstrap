@@ -1,0 +1,28 @@
+# TX completion checkpoint on Lapis. Original Slot A restored and verified.
+LAPIS USB entry witness before Wi-Fi
+LAPIS USB entry configured and restored; starting Wi-Fi
+LAPIS WIFI WLAN WFDMA scan TX completion checkpoint
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after Basic Config
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after domain
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after NVRAM
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after RF policy
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after two stock features
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after BSS activation
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI CCIF log ACK before=00000001  after= 00000000
+LAPIS WIFI dispatch CID 0x03 descriptor prepared; writing doorbell
+LAPIS WIFI dispatch CID 0x03 doorbell write returned; checking TX descriptor
+LAPIS WIFI dispatch CID 0x03 TX descriptor=c4e80000; warm reset
+# Independent host USB witness
+ready
+0.000s other-usb-device
+2.916s absent-or-enumerating
+12.003s lapis-entry-seen
+23.580s absent-or-enumerating
+49.482s other-usb-device

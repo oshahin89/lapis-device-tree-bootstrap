@@ -1,0 +1,45 @@
+# Stock ordinary scan: selected register writes and firmware event metadata only.
+main_thread-2585    [001] d....   170.058667: command: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=3
+hif_thread-2586    [001] d....   170.059022: own_drv: (asicConnac2xLowPowerOwnClear+0x0/0x310 [wlan_drv_gen4m_6878])
+hif_thread-2586    [001] d....   170.059079: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c060010 value=0x2
+hif_thread-2586    [001] d....   170.066460: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x8000000
+hif_thread-2586    [001] d....   170.147679: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [001] d....   170.181626: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [001] d....   170.198076: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [001] d....   170.260086: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [003] d....   170.265005: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [003] d....   170.281918: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [003] d....   170.331041: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [001] d....   170.396160: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [002] d....   170.455211: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [003] d....   170.557134: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [003] d....   170.567038: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [000] d....   170.676985: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [000] d....   170.810934: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [001] d....   170.864343: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [001] d....   170.922580: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [001] d....   171.126549: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [002] d....   171.136942: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [002] d....   171.193022: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [002] d....   171.274019: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [001] d....   171.304515: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [001] d....   171.341597: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [001] d....   171.347192: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [001] d....   171.563012: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [001] d....   171.581084: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [002] d....   171.674973: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [002] d....   171.691757: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [003] d....   171.911022: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [003] d....   171.990975: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [003] d....   172.023265: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [004] d....   172.130516: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x8000000
+hif_thread-2586    [002] d....   172.133949: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [002] d....   172.250242: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [001] d....   172.362640: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [001] d....   172.470274: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+main_thread-2585    [001] d....   172.470567: raw: (nicRxProcessEventPacket+0x74/0x344 [wlan_drv_gen4m_6878]) id=13 scanseq=5
+hif_thread-2586    [003] d....   172.480385: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [001] d....   172.502696: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [002] d....   172.506512: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c024200 value=0x4
+hif_thread-2586    [002] d....   172.507115: own_fw: (asicConnac2xLowPowerOwnSet+0x0/0xd4 [wlan_drv_gen4m_6878])
+hif_thread-2586    [002] d....   172.507131: wr: (kalDevRegWrite+0x0/0x2dc [wlan_drv_gen4m_6878]) reg=0x7c060010 value=0x1

@@ -1,0 +1,72 @@
+--- a/twifi.c	2026-12-06 13:40:22.612214992 +0200
++++ b/twifi.c	2026-12-06 15:01:58.758162582 +0200
+@@ -505,6 +505,46 @@
+ }
+ #endif
+ 
++#ifdef LAPIS_WIFI_ADIE_SLEEP_TOP_PROBE
++/*
++ * Stock connsys_wt_slp_top_power_saving_ctrl_adie6631_mt6878_gen, which connsys_a_die_cfg_mt6878 runs after PART2
++ * and the semaphore release: the WT_SLP controller's MT6631 sleep/wake command table at 0x18003004-0x18003068.
++ * Values are the stock writes; working Android (Wi-Fi on) reads the same (+0x04 = 0xee07, the low five bits are the
++ * stock field). Applied once the physical MT6631 ID matched; logs the incoming value of every word.
++ */
++static int adie_apply_sleep_top(void)
++{
++	static const struct { uint32_t off, mask, value; } steps[] = {
++		{ 0x04, 0x1f, 0x7 }, { 0x10, ~0u, 0xa0c0 }, { 0x14, ~0u, 0xaa10 }, { 0x18, ~0u, 0xaa04 },
++		{ 0x1c, ~0u, 0xaa08 }, { 0x20, ~0u, 0xa080 }, { 0x24, ~0u, 0xa084 }, { 0x28, ~0u, 0xaa10 },
++		{ 0x30, ~0u, 0x38200001 }, { 0x34, ~0u, 0xffffffff }, { 0x38, ~0u, 0 }, { 0x3c, ~0u, 0 },
++		{ 0x40, ~0u, 0 }, { 0x44, ~0u, 0 }, { 0x48, ~0u, 0xffffffff }, { 0x50, ~0u, 0x20200001 },
++		{ 0x54, ~0u, 0 }, { 0x58, ~0u, 0 }, { 0x5c, ~0u, 0 }, { 0x60, ~0u, 0 }, { 0x64, ~0u, 0 },
++		{ 0x68, ~0u, 0xffffffff },
++	};
++	int ok = 1, changed = 0;
++	for (unsigned i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
++		uintptr_t address = 0x18003000UL + steps[i].off;
++		uint32_t before = read_status(address);
++		uint32_t want = (before & ~steps[i].mask) | steps[i].value;
++		if (before != want) {
++			*(volatile uint32_t *)address = want;
++			__asm__ volatile("dsb sy" ::: "memory");
++			changed++;
++		}
++		uint32_t after = read_status(address);
++		con_hex2("LAPIS WIFI ADIE SLEEP-TOP", "reg=", (uint32_t)address,
++		    before == want ? " stock_at_handoff=" : " set_from=", before);
++		if (after != want) {
++			con_hex2("LAPIS WIFI ADIE SLEEP-TOP", "readback_mismatch=", after, " want=", want);
++			ok = 0;
++		}
++	}
++	con_hex2("LAPIS WIFI ADIE SLEEP-TOP", "words_changed=", changed, " verified=", ok);
++	return ok;
++}
++#endif
++
+ static uint32_t read_adie_id(void)
+ {
+ 	uint32_t rst = read_status(ADIE_RSTB_REG), ck = read_status(0x18003120UL);
+@@ -570,6 +610,12 @@
+ 	if (id == 0x66318b01u)
+ 		con_str("LAPIS WIFI ADIE PART2", "completed");
+ #endif
++#ifdef LAPIS_WIFI_ADIE_SLEEP_TOP_PROBE
++	if (id == 0x66318b01u && !adie_apply_sleep_top()) {
++		con_str("LAPIS WIFI ADIE SLEEP-TOP", "setup incomplete; returning to Android");
++		dual_reboot();
++	}
++#endif
+ 	con_hex2("LAPIS WIFI ADIE", "rstb_after=", read_status(ADIE_RSTB_REG), " spi_sta=", read_status(RF_SPI_BASE));
+ 	con_hex2("LAPIS WIFI ADIE", "chip_id(top spi 0x24)=", id, (id >> 16) == 0x6631u ? " MT6631_OK=" : " NOT_6631=", idle0);
+ 	return id;
+@@ -4722,6 +4768,9 @@
+ #elif defined(LAPIS_WIFI_BEFORE_SCAN_RESET_PROBE)
+ 	con_str("LAPIS WIFI", "WLAN WFDMA pre-scan reset checkpoint");
+ #elif defined(LAPIS_WIFI_SCAN_DISPATCH_WM_EXCEPTION_PROBE)
++#ifdef LAPIS_WIFI_ADIE_SLEEP_TOP_PROBE
++	con_str("LAPIS WIFI", "WLAN WFDMA scan with stock MT6631 sleep-top table");
++#endif
+ #if defined(LAPIS_WIFI_SCAN_DISPATCH_POST_CAP_PROBE) && defined(LAPIS_WIFI_SCAN_DISPATCH_PC_IDLE_PROBE)
+ 	con_str("LAPIS WIFI", "WLAN WFDMA idle control with delayed capability query");
+ #elif defined(LAPIS_WIFI_SCAN_DISPATCH_POST_CAP_PROBE)

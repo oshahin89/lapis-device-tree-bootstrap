@@ -1,0 +1,70 @@
+# Fresh-calibration RX2 and primary firmware log cursors, idle control.
+# The pending field is a modulo cursor difference, not verified occupancy.
+Original boot_a restored and verified
+LAPIS WIFI WLAN WFDMA idle control with delayed capability query
+LAPIS WIFI PHY result=00000000  ring= 00000002
+LAPIS WIFI PHY result=00000081  ring= 00000002
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI early RX2 target_ms=0000 elapsed_ms=0000 before DIDX
+LAPIS WIFI early RX2 DIDX=00000000 before INT_STA
+LAPIS WIFI early RX2 INT_STA=00000000 before DDONE
+LAPIS WIFI early RX2 DDONE_mask=00000080
+LAPIS WIFI progress before RX2 count/CIDX/DIDX
+LAPIS WIFI progress count=00000008 cidx=00000006 didx=00000000 model_credit=06
+LAPIS WIFI progress before primary log metadata
+LAPIS WIFI progress primary producer=00006940 consumer=0000694b pending=0001fff5
+LAPIS WIFI dispatch idle control; CID 0x03 not submitted
+LAPIS WIFI dispatch BSS 0 resume TX descriptor=c0840000
+LAPIS WIFI early RX2 target_ms=0019 elapsed_ms=0019 before DIDX
+LAPIS WIFI early RX2 DIDX=00000006 before INT_STA
+LAPIS WIFI early RX2 INT_STA=08000004 before DDONE
+LAPIS WIFI early RX2 DDONE_mask=000000bf
+LAPIS WIFI progress before RX2 count/CIDX/DIDX
+LAPIS WIFI progress count=00000008 cidx=00000006 didx=00000006 model_credit=00
+LAPIS WIFI progress before primary log metadata
+LAPIS WIFI progress primary producer=00006940 consumer=0000694b pending=0001fff5
+LAPIS WIFI early RX2 target_ms=0064 elapsed_ms=0064 before DIDX
+LAPIS WIFI early RX2 DIDX=00000006 before INT_STA
+LAPIS WIFI early RX2 INT_STA=08000004 before DDONE
+LAPIS WIFI early RX2 DDONE_mask=000000bf
+LAPIS WIFI progress before RX2 count/CIDX/DIDX
+LAPIS WIFI progress count=00000008 cidx=00000006 didx=00000006 model_credit=00
+LAPIS WIFI progress before primary log metadata
+LAPIS WIFI progress primary producer=00006940 consumer=0000694b pending=0001fff5
+LAPIS WIFI early RX2 target_ms=015e elapsed_ms=015e before DIDX
+LAPIS WIFI early RX2 DIDX=00000006 before INT_STA
+LAPIS WIFI early RX2 INT_STA=08000004 before DDONE
+LAPIS WIFI early RX2 DDONE_mask=000000bf
+LAPIS WIFI progress before RX2 count/CIDX/DIDX
+LAPIS WIFI progress count=00000008 cidx=00000006 didx=00000006 model_credit=00
+LAPIS WIFI progress before primary log metadata
+LAPIS WIFI progress primary producer=00006940 consumer=0000694b pending=0001fff5
+LAPIS WIFI early RX2 target_ms=03e8 elapsed_ms=03e8 before DIDX
+LAPIS WIFI early RX2 DIDX=00000006 before INT_STA
+LAPIS WIFI early RX2 INT_STA=08000004 before DDONE
+LAPIS WIFI early RX2 DDONE_mask=000000bf
+LAPIS WIFI progress before RX2 count/CIDX/DIDX
+LAPIS WIFI progress count=00000008 cidx=00000006 didx=00000006 model_credit=00
+LAPIS WIFI progress before primary log metadata
+LAPIS WIFI progress primary producer=00006940 consumer=0000694b pending=0001fff5
+LAPIS WIFI dispatch RX occupied at submit=0000000000800000
+LAPIS WIFI dispatch RX newly completed=00000000003f0000
+LAPIS WIFI dispatch RX ring=02 slot=00 length=0028 event=07 sequence=01 sleepy=01
+LAPIS WIFI dispatch RX ring=02 slot=01 length=0028 event=07 sequence=01 sleepy=01
+LAPIS WIFI dispatch RX ring=02 slot=02 length=0044 event=27 sequence=01
+LAPIS WIFI dispatch RX ring=02 slot=03 length=0134 event=27 sequence=01
+LAPIS WIFI dispatch RX ring=02 slot=04 length=0133 event=27 sequence=01
+LAPIS WIFI dispatch RX ring=02 slot=05 length=0053 event=27 sequence=01
+LAPIS WIFI postscan CID=0000008A  sequence= 0000003C
+LAPIS WIFI postscan TX=C0400000  DIDX= 00000003
+LAPIS WIFI postscan matched=00000001  elements= 00000019
+LAPIS WIFI postscan event=00003CEC  len= 00000248
+LAPIS WIFI postscan late SCAN_DONE seen=00000000  scan result= 00000000
+ANDROID_BOOT_COMPLETED=1
+Wifi is enabled

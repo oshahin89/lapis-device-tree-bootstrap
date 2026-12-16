@@ -1,0 +1,23 @@
+# Android OS4.0.11.0.XPPMIXM, WLAN WFDMA, wlan0 down
+[  765.451519] read chip register (0x18024208) with mask (0xffffffff) succeed, value = 0x00000000
+[  765.461148] read chip register (0x180600f0) with mask (0xffffffff) succeed, value = 0x00000003
+[  765.473169] read chip register (0x18060010) with mask (0xffffffff) succeed, value = 0x00000004
+[  765.483196] read chip register (0x180243f0) with mask (0xffffffff) succeed, value = 0x00000000
+[  765.495114] read chip register (0x180243f4) with mask (0xffffffff) succeed, value = 0x00000000
+[  765.506899] read chip register (0x180243f8) with mask (0xffffffff) succeed, value = 0x00000000
+[  765.519029] read chip register (0x180243fc) with mask (0xffffffff) succeed, value = 0x00000000
+[  765.530835] read chip register (0x1802463c) with mask (0xffffffff) succeed, value = 0x00000000
+[  765.543051] read chip register (0x18024400) with mask (0xffffffff) succeed, value = 0x00000000
+[  765.560495] read chip register (0x18024404) with mask (0xffffffff) succeed, value = 0x00000000
+[  765.570492] read chip register (0x18024408) with mask (0xffffffff) succeed, value = 0x00000000
+[  765.581782] read chip register (0x1802440c) with mask (0xffffffff) succeed, value = 0x00000000
+[  765.595752] read chip register (0x18024640) with mask (0xffffffff) succeed, value = 0x00000000
+[  765.608322] read chip register (0x18024520) with mask (0xffffffff) succeed, value = 0x00000000
+[  765.621269] read chip register (0x18024524) with mask (0xffffffff) succeed, value = 0x00000000
+[  765.631797] read chip register (0x18024528) with mask (0xffffffff) succeed, value = 0x00000000
+[  765.647588] read chip register (0x1802452c) with mask (0xffffffff) succeed, value = 0x00000000
+[  765.663087] read chip register (0x18024688) with mask (0xffffffff) succeed, value = 0x00000000
+[  765.674691] read chip register (0x180600f0) with mask (0xffffffff) succeed, value = 0x00000003
+[  765.694935] read chip register (0x18024208) with mask (0xffffffff) succeed, value = 0x00000000
+# Ready reads with 0x3: 2
+# Snapshot GLO_CFG reads with both DMA engines enabled: 0

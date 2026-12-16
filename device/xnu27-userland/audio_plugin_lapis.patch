@@ -1,0 +1,45 @@
+--- reference/hakios-xnu-kernel/components/audio/audio_plugin.c
++++ /tmp/claude-1000/audio_plugin_lapis.c
+@@ -257,7 +257,7 @@
+  */
+ #define MANUFACTURER            CFSTR("HakiOS")
+ /* how often a device says where its clock is, in frames: also the largest I/O buffer the HAL will use */
+-#define TIMESTAMP_PERIOD        16384
++#define TIMESTAMP_PERIOD        2048    /* lapis k300: 16384 left the HAL at its 24 MHz guess (half speed) for the first ~0.7 s of every sound */
+ 
+ static AudioServerPlugInHostRef host;
+ /*
+@@ -590,6 +590,14 @@
+ 		case kAudioDevicePropertyRelatedDevices:
+ 			WORD(d->object);
+ 			break;
++		case 'cstb':    /* lapis: kAudioDevicePropertyClockIsStable: the system's own clock, as stable as it gets */
++			WORD(1);
++			break;
++		case 'clok':    /* lapis: kAudioDevicePropertyClockAlgorithm: 'raww', our time stamps as they are -- left
++		                 * to its own filter, seeded at 500 ticks a frame (24 MHz), the HAL wandered at 285..500 and
++		                 * ran at 0.69 of real time on lapis's 13 MHz (device/lapis_ios27_plan.md, k37) */
++			WORD('raww');
++			break;
+ 		case kAudioDevicePropertyClockDomain:
+ 		case kAudioDevicePropertyLatency:
+ 		case kAudioDevicePropertySafetyOffset:
+@@ -1206,6 +1214,18 @@
+ 	} else if (operation == kAudioServerPlugInIOOperationWriteMix && stream == OBJECT_ACTUATOR_OUTPUT) {
+ 		actuator_write(buffer, frames);
+ 	} else if (operation == kAudioServerPlugInIOOperationWriteMix && stream == d->output) {
++		{	/* lapis (device/xnu27-userland/audio_plugin_lapis.py): the HAL's own view of the clock, every 200 cycles */
++			static uint64_t lapis_cycles;
++			if (lapis_cycles++ % 200 == 0) {
++				say("hakios: audio: lapis: cycle %llu: %u frames, buffer %u, ticks/frame master %.3f device %.3f ours %.3f, "
++				    "output sample %.0f host %llu, current sample %.0f host %llu, now %llu\n",
++				    (unsigned long long)cycle->mIOCycleCounter, (unsigned)frames, (unsigned)cycle->mNominalIOBufferFrameSize,
++				    cycle->mMasterHostTicksPerFrame, cycle->mDeviceHostTicksPerFrame, ticks_per_frame,
++				    cycle->mOutputTime.mSampleTime, (unsigned long long)cycle->mOutputTime.mHostTime,
++				    cycle->mCurrentTime.mSampleTime, (unsigned long long)cycle->mCurrentTime.mHostTime,
++				    (unsigned long long)mach_absolute_time());
++			}
++		}
+ 		/* the kernel takes it all or leaves it: this thread must not wait */
+ 		if (sink < 0 || write(sink, buffer, (size_t)frames * HAKIOS_AUDIO_FRAME) < 0) {
+ 			refused += frames;

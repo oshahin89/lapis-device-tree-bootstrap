@@ -1,0 +1,292 @@
+diff -ruN a/bsd/miscfs/ramfs/ramfs.c b/bsd/miscfs/ramfs/ramfs.c
+--- a/bsd/miscfs/ramfs/ramfs.c	2026-12-09 16:27:00.744018703 +0200
++++ b/bsd/miscfs/ramfs/ramfs.c	2026-12-09 16:27:00.747659272 +0200
+@@ -279,6 +279,16 @@
+ 	return ((r->max_address - r->min_address) / PAGE_SIZE) * quarters / 4;
+ }
+ 
++static _Atomic uint64_t ramfs_private_pages;
++
++static uint64_t
++ramfs_private_cap(unsigned quarters)
++{
++	struct mach_vm_range *r = kmem_range(KMEM_RANGE_ID_DATA_PRIVATE);
++
++	return ((r->max_address - r->min_address) / PAGE_SIZE) * quarters / 4;
++}
++
+ static void *
+ ramfs_page_alloc(bool wait)
+ {
+@@ -287,13 +297,22 @@
+ 	kern_return_t kr = KERN_NO_SPACE;
+ 	static _Atomic uint32_t private, refusals;
+ 
+-	if (os_atomic_load(&ramfs_shared_pages, relaxed) < ramfs_shared_cap(2)) {
++	/*
++	 * lapis k207: the private range first, up to half of it. With the GPU on (metal=1) the window server's
++	 * full-screen buffers (LapisGPU's, kIOMemoryKernelUserShared) and the IOSurfaces come from the shared range,
++	 * and 1.4 GB of single file pages scattered over it left no room for 3-35 MB ones while memory was free
++	 * (k205/k206: "no buffer of 27525120 bytes" with 100 MB free, the screen frozen).
++	 */
++	if (os_atomic_load(&ramfs_private_pages, relaxed) < ramfs_private_cap(2)) {
++		kr = kmem_alloc(kernel_map, &addr, PAGE_SIZE, flags | KMA_DATA, VM_KERN_MEMORY_FILE);
++	}
++	if (kr == KERN_NO_SPACE && os_atomic_load(&ramfs_shared_pages, relaxed) < ramfs_shared_cap(2)) {
+ 		kr = kmem_alloc(kernel_map, &addr, PAGE_SIZE, flags | KMA_DATA_SHARED, VM_KERN_MEMORY_FILE);
+ 	}
+ 	if (kr == KERN_NO_SPACE) {
+ 		if (os_atomic_inc(&private, relaxed) == 1) {
+-			printf("ramfs: files have half of the kernel's shared data range: pages go to the private "
+-			    "data range\n");
++			printf("ramfs: files have half of the kernel's private data range and half of the shared one: "
++			    "pages go to the private one again\n");
+ 			ramfs_say_ranges();
+ 		}
+ 		kr = kmem_alloc(kernel_map, &addr, PAGE_SIZE, flags | KMA_DATA, VM_KERN_MEMORY_FILE);
+@@ -312,6 +331,8 @@
+ 	}
+ 	if (ramfs_in_shared(addr)) {
+ 		os_atomic_inc(&ramfs_shared_pages, relaxed);
++	} else {
++		os_atomic_inc(&ramfs_private_pages, relaxed);
+ 	}
+ 	return (void *)addr;
+ }
+@@ -321,6 +342,8 @@
+ {
+ 	if (ramfs_in_shared((vm_offset_t)page)) {
+ 		os_atomic_dec(&ramfs_shared_pages, relaxed);
++	} else {
++		os_atomic_dec(&ramfs_private_pages, relaxed);
+ 	}
+ 	kmem_free(kernel_map, (vm_offset_t)page, PAGE_SIZE);
+ }
+@@ -2214,6 +2237,109 @@
+ /* Mount operations                                                         */
+ 
+ /* mount(2) with no arguments: an empty filesystem appears. */
++/*
++ * lapis k206: where a ramfs's memory is -- the biggest directories (to a depth of 8) and files by pages actually held,
++ * printed with the memory line (/private/var kept by var_store grew from 434 MB at k98 to 1.7 GB by k205, and with the
++ * GPU's textures the machine ran out). The walk holds the mount's lock (try-lock: skipped if busy) and allocates nothing;
++ * it prints after letting go.
++ */
++#define RAMFS_BIG_N     24
++#define RAMFS_BIG_PATH  112
++struct ramfs_big {
++	uint64_t pages;
++	char     path[RAMFS_BIG_PATH];
++};
++static struct ramfs_mount *ramfs_mounts[8];
++static struct ramfs_big ramfs_big_dirs[RAMFS_BIG_N], ramfs_big_files[RAMFS_BIG_N];
++static char ramfs_big_path[512];
++static uint64_t ramfs_big_nodes;
++
++static void
++ramfs_big_note(struct ramfs_big *list, uint64_t pages, const char *path)
++{
++	int at = RAMFS_BIG_N;
++
++	while (at > 0 && list[at - 1].pages < pages) {
++		at--;
++	}
++	if (at >= RAMFS_BIG_N) {
++		return;
++	}
++	memmove(&list[at + 1], &list[at], (RAMFS_BIG_N - 1 - at) * sizeof(list[0]));
++	list[at].pages = pages;
++	strlcpy(list[at].path, path, RAMFS_BIG_PATH);
++}
++
++static uint64_t
++ramfs_big_walk(struct ramfs_node *node, size_t plen, int depth)
++{
++	struct ramfs_dirent *de;
++	uint64_t sum = 0;
++
++	ramfs_big_nodes++;
++	if (node->rn_type == VREG) {
++		ramfs_big_note(ramfs_big_files, node->rn_nalloc, ramfs_big_path);
++		return node->rn_nalloc;
++	}
++	if (node->rn_type != VDIR || depth > 40) {
++		return 0;
++	}
++	TAILQ_FOREACH(de, &node->rn_entries, rd_link) {
++		size_t n = plen;
++
++		if (de->rd_node == NULL || de->rd_node == node || de->rd_node == node->rn_parent) {
++			continue;
++		}
++		if (n + 1 + de->rd_namelen < sizeof(ramfs_big_path)) {
++			ramfs_big_path[n++] = '/';
++			memcpy(&ramfs_big_path[n], de->rd_name, de->rd_namelen);
++			n += de->rd_namelen;
++			ramfs_big_path[n] = '\0';
++		}
++		sum += ramfs_big_walk(de->rd_node, n, depth + 1);
++		ramfs_big_path[plen] = '\0';
++	}
++	if (depth <= 8) {
++		ramfs_big_note(ramfs_big_dirs, sum, plen ? ramfs_big_path : "/");
++	}
++	return sum;
++}
++
++void ramfs_report_big(void);
++void
++ramfs_report_big(void)
++{
++	for (unsigned m = 0; m < sizeof(ramfs_mounts) / sizeof(ramfs_mounts[0]); m++) {
++		struct ramfs_mount *rm = ramfs_mounts[m];
++		uint64_t total;
++		char on[64];
++
++		if (rm == NULL) {
++			continue;
++		}
++		strlcpy(on, vfs_statfs(rm->rm_mp)->f_mntonname, sizeof(on));
++		if (!lck_mtx_try_lock(&rm->rm_lock)) {
++			printf("ramfs: %s busy: no report this time\n", on);
++			continue;
++		}
++		bzero(ramfs_big_dirs, sizeof(ramfs_big_dirs));
++		bzero(ramfs_big_files, sizeof(ramfs_big_files));
++		ramfs_big_nodes = 0;
++		ramfs_big_path[0] = '\0';
++		total = ramfs_big_walk(rm->rm_root, 0, 0);
++		lck_mtx_unlock(&rm->rm_lock);
++		printf("ramfs: %s: %llu MB in files, %llu nodes; the biggest directories (MB):\n", on,
++		    (unsigned long long)((total * PAGE_SIZE) >> 20), (unsigned long long)ramfs_big_nodes);
++		for (int i = 0; i < RAMFS_BIG_N && ramfs_big_dirs[i].pages != 0; i++) {
++			printf("ramfs:   %6llu  %s\n", (unsigned long long)((ramfs_big_dirs[i].pages * PAGE_SIZE) >> 20), ramfs_big_dirs[i].path);
++		}
++		printf("ramfs: %s: the biggest files (MB):\n", on);
++		for (int i = 0; i < RAMFS_BIG_N && ramfs_big_files[i].pages != 0; i++) {
++			printf("ramfs:   %6llu  %s\n", (unsigned long long)((ramfs_big_files[i].pages * PAGE_SIZE) >> 20), ramfs_big_files[i].path);
++		}
++	}
++}
++
+ static int
+ ramfs_mount(mount_t mp, __unused vnode_t devvp, __unused user_addr_t data, __unused vfs_context_t ctx)
+ {
+@@ -2244,6 +2370,12 @@
+ 	rm->rm_nodes = 1;
+ 
+ 	vfs_setfsprivate(mp, rm);
++	for (unsigned m = 0; m < sizeof(ramfs_mounts) / sizeof(ramfs_mounts[0]); m++) {
++		if (ramfs_mounts[m] == NULL) {
++			ramfs_mounts[m] = rm;
++			break;
++		}
++	}
+ 	vfs_setlocklocal(mp);
+ 	/* ACLs and owner UUIDs: VFS keeps them in an extended attribute of the file */
+ 	vfs_setextendedsecurity(mp);
+@@ -2291,6 +2423,11 @@
+ 	if (error) {
+ 		return error;
+ 	}
++	for (unsigned m = 0; m < sizeof(ramfs_mounts) / sizeof(ramfs_mounts[0]); m++) {
++		if (ramfs_mounts[m] == rm) {
++			ramfs_mounts[m] = NULL;
++		}
++	}
+ 	lck_mtx_lock(&rm->rm_lock);
+ 	ramfs_free_tree(rm->rm_root);
+ 	ramfs_node_free(rm->rm_root);
+diff -ruN a/iokit/Kernel/MiniIOSurface.cpp b/iokit/Kernel/MiniIOSurface.cpp
+--- a/iokit/Kernel/MiniIOSurface.cpp	2026-12-09 16:27:00.746527675 +0200
++++ b/iokit/Kernel/MiniIOSurface.cpp	2026-12-09 16:27:00.749681748 +0200
+@@ -1628,6 +1628,34 @@
+ 	return ret;
+ }
+ 
++/*
++ * lapis k204: the camera's preview (1654x1240, 1656x1242: 1000-2100 wide) -- who looks those surfaces up, by ID or by
++ * port, and which lookups by ID find nothing; videocodecd (the photographs' encoder) left out.
++ */
++static void
++lapis_preview_lookup(const char * how, uint32_t sid, const MiniIOSurface * surf, bool ok)
++{
++	static unsigned said, missed;
++	char procname[32] = "?";
++
++	proc_selfname(procname, sizeof(procname));
++	if (strcmp(procname, "videocodecd") == 0) {
++		return;
++	}
++	if (!ok) {
++		if ((strcmp(procname, "backboardd") == 0 || strcmp(procname, "Camera") == 0) && missed++ < 40) {
++			traceLine("MiniIOSurface: lapis: %s[%d] %s surface %u: none\n", procname, proc_selfpid(), how, sid);
++		}
++		return;
++	}
++	if (surf == NULL || surf->info.width < 1000 || surf->info.width > 2100 || said++ >= 80) {
++		return;
++	}
++	traceLine("MiniIOSurface: lapis: %s[%d] %s surface %u (%ux%u '%c%c%c%c')\n", procname, proc_selfpid(), how, sid,
++	    surf->info.width, surf->info.height, (char)(surf->info.pixelFormat >> 24), (char)(surf->info.pixelFormat >> 16),
++	    (char)(surf->info.pixelFormat >> 8), (char)surf->info.pixelFormat);
++}
++
+ IOReturn
+ IOSurfaceRootUserClient::methodLookup(IOExternalMethodArguments * args)
+ {
+@@ -1650,6 +1678,7 @@
+ 	if (ref != NULL) {
+ 		ret = returnSurface(ref, false, args);
+ 	}
++	lapis_preview_lookup("looked up by ID", sid, sid < MINISURF_TABLE_SIZE ? gSurfaceTable[sid] : NULL, ref != NULL);
+ 	IOLockUnlock(gSurfaceLock);
+ 	return ret;
+ }
+@@ -1693,6 +1722,7 @@
+ 			    right->surface->sid, right->surface->info.width, right->surface->info.height, args->scalarInput[0], found);
+ 		}
+ 	}
++	lapis_preview_lookup("got from a port", right->surface->sid, right->surface, true);
+ 	IOLockLock(gSurfaceLock);
+ 	ref = findRef(right->surface->sid, false);
+ 	known = ref != NULL;
+diff -ruN a/osfmk/arm64/loader_return.c b/osfmk/arm64/loader_return.c
+--- a/osfmk/arm64/loader_return.c	2026-12-09 16:27:00.745352929 +0200
++++ b/osfmk/arm64/loader_return.c	2026-12-09 16:27:00.748680022 +0200
+@@ -873,13 +873,20 @@
+ 	}
+ }
+ 
++extern void ramfs_report_big(void);     /* lapis k206: the ramfs's biggest directories and files */
++
+ static void
+ memory_report(void)
+ {
+ 	char line[256];
++	static unsigned reports;
+ 
+ 	hakios_memory_line(line, sizeof(line));
+ 	printf("%s", line);
++	reports++;
++	if (reports == 1 || reports == 3 || reports == 6) {
++		ramfs_report_big();
++	}
+ 	memory_volatile_surfaces("");
+ 	hakios_adreno_minute();                /* (and how warm the GPU is, if it is in use) */
+ }
+@@ -904,6 +911,14 @@
+ 	hakios_memory_line(line, sizeof(line));
+ 	printf("memory short: %s", line);
+ 	memory_volatile_surfaces(" (memory short)");
++	{
++		static bool big_said;
++
++		if (!big_said) {
++			big_said = true;
++			ramfs_report_big();
++		}
++	}
+ }
+ 
+ /* Every HV_WDT_PET_SECONDS: feed the watchdog if there is one, and show any watching loader a sign of life. */

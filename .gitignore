@@ -29,3 +29,7 @@ payload_properties.txt
 # HyperOS 4 restore binaries (keep only the README with hashes).
 device/hyperos4_readback/*.img
 device/hyperos4_readback/*.bin
+device/os4011_readback/*.img
+
+# Lapis Wi-Fi device data (NVRAM with the radio address, PHY and power tables from its Android): never commit.
+device/xnu27-patches/lapis_wifi_private/

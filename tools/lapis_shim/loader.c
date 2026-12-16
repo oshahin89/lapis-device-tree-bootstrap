@@ -18,6 +18,7 @@
 #include <stdint.h>
 #include "console.h"
 #include "loader.h"
+#include "xnuwatch.h"
 
 #define BOOT_LINE_LENGTH	608
 
@@ -103,41 +104,63 @@ static int in_safe_ram(uint64_t lo, uint64_t hi)
 
 typedef void (*xnu_entry_t)(uint64_t boot_args_pa);
 
-const char *loader_boot(void)
+static const char *payload_validate(uintptr_t base, uint64_t size, uint64_t *hi_out)
 {
 	uintptr_t img = (uintptr_t)_head;
-	uintptr_t base = ((uintptr_t)_end + 0xfff) & ~0xfffUL;
 	uint64_t image_size = *(volatile uint64_t *)(img + 16);
-	con_hex2("IMAGE", "at=", img, "size=", (uint32_t)image_size);
-	con_hex("PAYLOAD", base);
-
 	const struct payload *p = (const struct payload *)base;
-	if (image_size <= base - img || !magic_ok(p->magic))
+
+	if (!size || size < sizeof(*p) || !magic_ok(p->magic))
 		return "no SWEETXNU payload behind the shim";
 	if (p->version != 1 || (p->adt_off & 7))
 		return "bad payload header";
+	if (p->nsegs > (size - sizeof(*p)) / sizeof(struct payload_seg))
+		return "segment table beyond the payload";
 
 	uint64_t delta = p->phys_base - p->virt_base;	/* pa = va + delta */
-	con_hex("PHYSBASE", p->phys_base);
-	con_hex("MEMSIZE", p->mem_size);
-	con_hex("ENTRY", p->entry_va);
-
 	if (!in_safe_ram(p->phys_base, p->phys_base + p->mem_size))
 		return "kernel RAM outside the measured free bank";
 	if (img + image_size > p->phys_base)
 		return "shim image overlaps kernel RAM";
+	if (p->adt_off > size || p->adt_size > size - p->adt_off)
+		return "ADT beyond the payload";
 
 	uint64_t hi = 0;
 	for (uint32_t i = 0; i < p->nsegs; i++) {
 		const struct payload_seg *s = &p->segs[i];
-		uint64_t end = s->vmaddr + delta + s->vmsize;
-		if (!in_safe_ram(s->vmaddr + delta, end))
+		uint64_t start = s->vmaddr + delta;
+		uint64_t end = start + s->vmsize;
+		if (!in_safe_ram(start, end))
 			return "segment outside kernel RAM";
-		if (s->file_off + s->file_size > image_size - (base - img))
+		if (s->file_off > size || s->file_size > size - s->file_off)
 			return "segment beyond the payload";
 		if (end > hi)
 			hi = end;
 	}
+	*hi_out = hi;
+	return 0;
+}
+
+const char *loader_check_at(uintptr_t base, uint64_t size)
+{
+	uint64_t hi;
+	return payload_validate(base, size, &hi);
+}
+
+const char *loader_boot_at(uintptr_t base, uint64_t size)
+{
+	uint64_t hi;
+	const char *why = payload_validate(base, size, &hi);
+	if (why)
+		return why;
+
+	const struct payload *p = (const struct payload *)base;
+	uint64_t delta = p->phys_base - p->virt_base;	/* pa = va + delta */
+	con_hex("PAYLOAD", base);
+	con_hex("PAYLOAD SIZE", size);
+	con_hex("PHYSBASE", p->phys_base);
+	con_hex("MEMSIZE", p->mem_size);
+	con_hex("ENTRY", p->entry_va);
 
 	for (uint32_t i = 0; i < p->nsegs; i++) {
 		const struct payload_seg *s = &p->segs[i];
@@ -148,6 +171,9 @@ const char *loader_boot(void)
 			zero64(dst + done, s->vmsize - done);
 	}
 	con_hex2("SEGS", "n=", p->nsegs, "endlo=", (uint32_t)hi);
+
+	/* a hakios xnu-12377 kernel: our return stub in its slot, and cpu1 watching its log */
+	xw_prepare(p->phys_base, hi, delta);
 
 	/* ADT, then boot_args, behind the kernel; everything below topOfKernelData is ours. */
 	uintptr_t adt_pa = p->kernel_end + delta;
@@ -175,7 +201,18 @@ const char *loader_boot(void)
 	 * (AppleM2ScalerCSCDriver) and never present.
 	 */
 	ba->Video.v_baseAddr = FB_BASE + (uint64_t)VIDEO_OFF_Y * FB_STRIDE;
-	ba->Video.v_display = 1;
+	/*
+	 * v_display is iBoot's "graphics mode": the kernel keeps its text off the
+	 * screen. A verbose boot (-v) wants the text, as the hakios loader does
+	 * (arch/arm64/boot/src/run.c); the iOS 16 payloads never pass -v.
+	 */
+	int verbose = 0;
+	for (int i = 0; i + 1 < BOOT_LINE_LENGTH && p->cmdline[i]; i++)
+		if (p->cmdline[i] == '-' && p->cmdline[i + 1] == 'v' &&
+		    (i == 0 || p->cmdline[i - 1] == ' ') &&
+		    (p->cmdline[i + 2] == ' ' || p->cmdline[i + 2] == 0))
+			verbose = 1;
+	ba->Video.v_display = verbose ? 0 : 1;
 	ba->Video.v_rowBytes = FB_STRIDE;
 	ba->Video.v_width = VIDEO_W;
 	ba->Video.v_height = VIDEO_H;
@@ -188,6 +225,7 @@ const char *loader_boot(void)
 	con_hex("BOOTARGS", ba_pa);
 	con_hex("TOP", top);
 
+	xw_watch();
 	uintptr_t entry_pa = p->entry_va + delta;
 	con_hex("JUMP", entry_pa);
 	con_str("XNU", "jumping (fbcon clears screen)");
@@ -196,4 +234,16 @@ const char *loader_boot(void)
 	__asm__ volatile("dsb sy; ic iallu; dsb sy; isb" ::: "memory");
 	((xnu_entry_t)entry_pa)(ba_pa);
 	return "xnu returned";
+}
+
+/* Boot the payload the packer appended to this Image (the usual path). */
+const char *loader_boot(void)
+{
+	uintptr_t img = (uintptr_t)_head;
+	uintptr_t base = ((uintptr_t)_end + 0xfff) & ~0xfffUL;
+	uint64_t image_size = *(volatile uint64_t *)(img + 16);
+	con_hex2("IMAGE", "at=", img, "size=", (uint32_t)image_size);
+	if (image_size <= base - img)
+		return "no SWEETXNU payload behind the shim";
+	return loader_boot_at(base, image_size - (base - img));
 }

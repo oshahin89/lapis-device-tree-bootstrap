@@ -1,0 +1,26 @@
+# Stock Android OS4.0.11.0.XPPMIXM, matching driver hash 3332b5b3964c5dbadff30d112f34002678d88c634b95e559a6b63bab8418f5a2.
+# Two captures matched all 23 full 1500-byte packets. Raw calibration bytes omitted.
+frame source_offset used_bytes bytes_different_from_WiFi_file
+0 0 262 0
+1 262 113 1
+2 375 157 6
+3 532 157 0
+4 689 228 14
+5 917 228 0
+6 1145 228 0
+7 1373 228 0
+8 1601 296 9
+9 1897 296 0
+10 2193 296 0
+11 2489 296 0
+12 2785 405 0
+13 3190 405 0
+14 3595 405 0
+15 4000 405 0
+16 4405 53 0
+17 4458 67 0
+18 4525 91 0
+19 4616 67 0
+20 4683 33 0
+21 4716 67 0
+22 4783 80 0

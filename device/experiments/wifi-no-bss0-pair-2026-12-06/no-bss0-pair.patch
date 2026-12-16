@@ -1,0 +1,59 @@
+--- a/tools/lapis_shim/twifi.c
++++ b/tools/lapis_shim/twifi.c
+@@ -120,0 +121,7 @@
++#if defined(LAPIS_WIFI_NO_BSS0_PAIR_PROBE) && \
++    (!defined(LAPIS_WIFI_RX2_FW_PROGRESS) || !defined(LAPIS_WIFI_SCAN_DISPATCH_POST_CAP_PROBE) || \
++    !defined(LAPIS_WIFI_CAP_CHECKPOINT_PROBE) || !defined(LAPIS_WIFI_STOCK_BSS0_NOTIFY_PROBE) || \
++    defined(LAPIS_WIFI_SCAN_DISPATCH_PC_IDLE_PROBE) || defined(LAPIS_WIFI_SCAN_DISPATCH_NO_RESUME_PROBE))
++#error "The no-BSS0-pair comparison requires the measured fresh-PHY passive scan baseline"
++#endif
++
+@@ -1698,0 +1706,3 @@
++#ifdef LAPIS_WIFI_NO_BSS0_PAIR_PROBE
++#define WFDMA_BSS0_NOTIFY_SLOT 0u
++#else
+@@ -1699,0 +1710 @@
++#endif
+@@ -2494,0 +2506,6 @@
++#ifdef LAPIS_WIFI_NO_BSS0_PAIR_PROBE
++	if (command == 0x58) {
++		ps_puts("LAPIS WIFI dispatch unexpected CID 0x58 blocked; warm reset\n");
++		dual_reboot();
++	}
++#endif
+@@ -2539 +2556,5 @@
+-#if defined(LAPIS_WIFI_WM_LIVENESS_IDLE_CONTROL) || defined(LAPIS_WIFI_SCAN_DISPATCH_PC_IDLE_PROBE)
++#if defined(LAPIS_WIFI_NO_BSS0_PAIR_PROBE)
++	/* One physical slot was removed before AIS activation, not on wire. */
++	const unsigned seq = command_index + 1u + (command_index >= WFDMA_BSS_ON_TX);
++	cmd[9] = (seq << 24) | 0x0001a000u | command;
++#elif defined(LAPIS_WIFI_WM_LIVENESS_IDLE_CONTROL) || defined(LAPIS_WIFI_SCAN_DISPATCH_PC_IDLE_PROBE)
+@@ -2708 +2729,9 @@
+-#ifdef LAPIS_WIFI_SCAN_DISPATCH_NO_RESUME_PROBE
++#if defined(LAPIS_WIFI_NO_BSS0_PAIR_PROBE)
++	(void)command_index;
++	uint64_t frequency;
++	__asm__ volatile("mrs %0, cntfrq_el0" : "=r"(frequency));
++	while (ticks() - scan_start < frequency * 29u / 1000u)
++		;
++	ps_puts("LAPIS WIFI dispatch BSS 0 resume omitted (29 ms observation gate)\n");
++	return 1;
++#elif defined(LAPIS_WIFI_SCAN_DISPATCH_NO_RESUME_PROBE)
+@@ -3301 +3330,6 @@
+-#if defined(LAPIS_WIFI_WM_LIVENESS_IDLE_CONTROL) || defined(LAPIS_WIFI_SCAN_DISPATCH_PC_IDLE_PROBE)
++#if defined(LAPIS_WIFI_NO_BSS0_PAIR_PROBE)
++	const unsigned index = WFDMA_SCAN_TX + 1u;
++	const unsigned slot = index % WFDMA_TEST_COUNT;
++	const unsigned seq = index + 3u; /* Both 0x58 slots removed, sequence preserved. */
++	_Static_assert(WFDMA_SCAN_TX + 4u < 256u, "post-scan capability sequence fits");
++#elif defined(LAPIS_WIFI_WM_LIVENESS_IDLE_CONTROL) || defined(LAPIS_WIFI_SCAN_DISPATCH_PC_IDLE_PROBE)
+@@ -3364 +3398,3 @@
+-#ifdef LAPIS_WIFI_IDLE_CAP_CONTROL
++#if defined(LAPIS_WIFI_NO_BSS0_PAIR_PROBE)
++	const unsigned seq = index + 1u + (index >= WFDMA_BSS_ON_TX);
++#elif defined(LAPIS_WIFI_IDLE_CAP_CONTROL)
+@@ -3584 +3620,3 @@
+-#ifdef LAPIS_WIFI_STOCK_BSS0_NOTIFY_PROBE
++#if defined(LAPIS_WIFI_NO_BSS0_PAIR_PROBE)
++	con_str("LAPIS WIFI stock BSS0 notify", "Suspend omitted before activation");
++#elif defined(LAPIS_WIFI_STOCK_BSS0_NOTIFY_PROBE)

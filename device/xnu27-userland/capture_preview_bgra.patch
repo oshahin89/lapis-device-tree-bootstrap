@@ -1,0 +1,50 @@
+--- /home/oshahin/lapis-device-tree-bootstrap/reference/hakios-xnu-kernel/components/camera/src/camera_device.c	2026-11-29 11:13:23.166129351 +0200
++++ camera_device.c	2026-12-09 14:34:53.877200009 +0200
+@@ -344,12 +344,18 @@
+ #define PF_420V         0x34323076      /* '420v' */
+ #define PF_BGRA         0x42475241      /* 'BGRA' */
+ 
++/*
++ * lapis k200: the moving pictures' scalers offer BGRA only (LAPIS_PREVIEW_BGRA): the lapis's screen is drawn by the CPU
++ * (no Metal), and the preview's 420f buffers reached the Camera app but showed black; BGRA is what the rest of the
++ * screen is. The still image keeps 420f.
++ */
+ static CFDictionaryRef
+-output_info(int width, int height)
++output_info_pf(int width, int height, bool bgra_only)
+ {
+ 	CFMutableDictionaryRef o = (CFMutableDictionaryRef)new_dict();
+ 	CFNumberRef pf[3] = { number_i(PF_420F), number_i(PF_420V), number_i(PF_BGRA) };
+-	CFArrayRef pfs = CFArrayCreate(NULL, (const void **)pf, 3, &kCFTypeArrayCallBacks);
++	CFArrayRef pfs = bgra_only ? CFArrayCreate(NULL, (const void **)&pf[2], 1, &kCFTypeArrayCallBacks) :
++	    CFArrayCreate(NULL, (const void **)pf, 3, &kCFTypeArrayCallBacks);
+ 
+ 	for (int i = 0; i < 3; i++) {
+ 		CFRelease(pf[i]);
+@@ -365,6 +371,12 @@
+ }
+ 
+ static CFDictionaryRef
++output_info(int width, int height)
++{
++	return output_info_pf(width, height, false);
++}
++
++static CFDictionaryRef
+ format(const struct fmt *spec, bool binned, double fov)
+ {
+ 	CFMutableDictionaryRef f = (CFMutableDictionaryRef)new_dict(), outputs = (CFMutableDictionaryRef)new_dict();
+@@ -418,8 +430,13 @@
+ 		put(f, "FrontEndScalerOutputHeight", number_i(spec->fes_height));
+ 	}
+ 
++#ifdef LAPIS_PREVIEW_BGRA
++	put(outputs, "PrimaryScaler", output_info_pf(scaler_width, scaler_height, true));
++	put(outputs, "SecondaryScaler", output_info_pf(scaler_width, scaler_height, true));
++#else
+ 	put(outputs, "PrimaryScaler", output_info(scaler_width, scaler_height));
+ 	put(outputs, "SecondaryScaler", output_info(scaler_width, scaler_height));
++#endif
+ 	put(outputs, "StillImage", output_info(crop_width, crop_height));
+ 	put(f, "SupportedOutputs", outputs);
+ 	return f;

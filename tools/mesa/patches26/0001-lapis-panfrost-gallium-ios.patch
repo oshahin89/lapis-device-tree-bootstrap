@@ -63,6 +63,19 @@ diff -ruN a/meson.build b/meson.build
  subdir('include')
  subdir('bin')
  subdir('src')
+diff -ruN a/src/compiler/meson.build b/src/compiler/meson.build
+--- a/src/compiler/meson.build
++++ b/src/compiler/meson.build
+@@ -65,6 +65,9 @@
+ 
+ subdir('spirv')
+ 
++# lapis: Apple's AIR (Metal shader bitcode) to NIR, from hakios (tools/mesa/air)
++subdir('air')
++
+ if with_clc
+   subdir('clc')
+ endif
 diff -ruN a/src/gallium/drivers/panfrost/pan_bo.c b/src/gallium/drivers/panfrost/pan_bo.c
 --- a/src/gallium/drivers/panfrost/pan_bo.c
 +++ b/src/gallium/drivers/panfrost/pan_bo.c
@@ -95,7 +108,7 @@ diff -ruN a/src/gallium/meson.build b/src/gallium/meson.build
 diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis/lapis_target.c
 --- a/src/gallium/targets/lapis/lapis_target.c
 +++ b/src/gallium/targets/lapis/lapis_target.c
-@@ -0,0 +1,297 @@
+@@ -0,0 +1,2821 @@
 +/*
 + * Copyright 2026 the lapis port authors
 + * SPDX-License-Identifier: MIT
@@ -110,6 +123,7 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 + * program's line into the kernel's log).
 + */
 +#include <stdarg.h>
++#include <sys/stat.h>
 +#include <stdio.h>
 +#include <string.h>
 +#include <time.h>
@@ -117,6 +131,7 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +
 +#include "cso_cache/cso_context.h"
 +#include "compiler/shader_enums.h"
++#include "compiler/glsl_types.h"
 +#include "pipe/p_context.h"
 +#include "pipe/p_shader_tokens.h"
 +#include "pipe/p_defines.h"
@@ -379,9 +394,28 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +      done += clear_and_read(screen, ctx, rt, (i & 1) ? 1.0f : 0.0f, 0.25f, 0.75f, NULL, &ns);
 +      total += ns;
 +   }
++   {
++      /* iOS 27 k45L: the green after the loop read clear 98's colour. Before it, the loop's last clear as it is
++       * (nothing new submitted); after it, again 100 ms later and after a whole cache sync: a stale CPU copy, or
++       * GPU writes still landing after the fence said done */
++      extern void lapis_drm_set_trace(int n);
++      uint32_t q[3] = { 0, 0, 0 };
++      lapis_drm_set_trace(6);    /* k47: every submission from here on, and whether it completed */
++      say(log, "gallium: trace on: the read after the loop, then the green");
++      finish_and_read(screen, ctx, rt, q);
++      say(log, "gallium: after the 100 clears, nothing new: %08x (want ffbf40ff, clear 99's)", q[0]);
++   }
 +   clear_and_read(screen, ctx, rt, 0.0f, 1.0f, 0.0f, px, &ns);
 +   say(log, "gallium: 100 clears: %u fenced, %lld us each; then green: %08x (want ff00ff00)",
 +       done, (long long)(total / 100000), px[1]);
++   {
++      extern void lapis_drm_sync_all(void);
++      uint32_t q[3] = { 0, 0, 0 };
++      os_time_sleep(100000);
++      lapis_drm_sync_all();
++      finish_and_read(screen, ctx, rt, q);
++      say(log, "gallium: green again, 100 ms later after a whole cache sync: %08x", q[0]);
++   }
 +
 +   triangle_test(log, screen, ctx, rt, &fb);
 +
@@ -392,6 +426,2509 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +   screen->destroy(screen);
 +   say(log, "gallium: done");
 +   return 0;
++}
++
++/*
++ * lapis_gpu_*: the GPU for the LapisMetal plug-in (tools/lapis_metal), a C
++ * interface it reaches with dlopen/dlsym (tools/lapis_metal/lapis_gpu_api.h
++ * declares the same): one screen and context per process behind a lock,
++ * buffers mapped persistently into the process (panfrost's BOs over
++ * LapisGPU; lapis-drm keeps the CPU caches right around each submission),
++ * copies and fills recorded on the context, a flush that hands back a
++ * fence, and waits on it.
++ */
++#include <pthread.h>
++#include <dlfcn.h>
++#include <mach/mach.h>
++#include <mach/thread_act.h>
++#include <mach/arm/thread_status.h>
++
++struct lapis_gpu {
++   struct pipe_screen *screen;
++   struct pipe_context *ctx;
++   pthread_mutex_t lock;
++};
++
++/*
++ * The one lock, with who holds it: a wait for it or a hold of it over a second is said, with the holder's name (G4:
++ * one pipeline's panfrost state took 128 s, nothing of it compiling -- something held the lock).
++ */
++static const char *volatile lapis_lock_holder;
++static int64_t lapis_lock_taken;
++static volatile mach_port_t lapis_lock_thread;   /* the holder's Mach thread, for the watchdog's stack */
++static volatile pthread_t lapis_lock_pthread;
++
++static void
++lapis_lock(struct lapis_gpu *gpu, const char *who)
++{
++   int64_t t0 = os_time_get_nano();
++   const char *held_by = lapis_lock_holder;
++   pthread_mutex_lock(&gpu->lock);
++   int64_t now = os_time_get_nano();
++   if (now - t0 > 1000000000ll)
++      lapis_drm_log("gpu lock: %s waited %lld ms (%s had it)", who, (long long)((now - t0) / 1000000),
++                    held_by ? held_by : "?");
++   lapis_lock_holder = who;
++   lapis_lock_taken = now;
++   lapis_lock_pthread = pthread_self();
++   lapis_lock_thread = pthread_mach_thread_np(pthread_self());
++}
++
++static void
++lapis_unlock(struct lapis_gpu *gpu)
++{
++   int64_t held = os_time_get_nano() - lapis_lock_taken;
++   const char *who = lapis_lock_holder;
++   lapis_lock_holder = NULL;
++   lapis_lock_thread = MACH_PORT_NULL;
++   pthread_mutex_unlock(&gpu->lock);
++   if (held > 1000000000ll)
++      lapis_drm_log("gpu lock: %s held it %lld ms", who ? who : "?", (long long)(held / 1000000));
++}
++
++struct lapis_gpu_buf {
++   struct pipe_resource *res;
++   struct pipe_transfer *xfer;
++   void *map;
++   uint64_t size;
++};
++
++PUBLIC struct lapis_gpu *lapis_gpu_open(void);
++PUBLIC struct lapis_gpu_buf *lapis_gpu_buf_new(struct lapis_gpu *gpu, uint64_t size);
++PUBLIC void *lapis_gpu_buf_map(struct lapis_gpu_buf *buf);
++PUBLIC void lapis_gpu_buf_free(struct lapis_gpu *gpu, struct lapis_gpu_buf *buf);
++PUBLIC void lapis_gpu_copy(struct lapis_gpu *gpu, struct lapis_gpu_buf *dst, uint64_t dst_offset,
++                           struct lapis_gpu_buf *src, uint64_t src_offset, uint64_t size);
++PUBLIC void lapis_gpu_fill(struct lapis_gpu *gpu, struct lapis_gpu_buf *buf, uint64_t offset, uint64_t size,
++                           uint8_t value);
++PUBLIC void *lapis_gpu_flush(struct lapis_gpu *gpu);
++PUBLIC int lapis_gpu_fence_wait(struct lapis_gpu *gpu, void *fence, uint64_t timeout_ns);
++PUBLIC void lapis_gpu_fence_free(struct lapis_gpu *gpu, void *fence);
++
++/*
++ * The lock's watchdog: a hold over 10 s is looked into -- the holder suspended a moment, its frame chain walked and said
++ * as image + offset (dladdr), at 10, 40 and 80 s of the same hold (G4: one draw held the lock 130 s on every boot, no
++ * syncobj wait in it). The offsets are read against the unstripped library at home.
++ */
++static void
++lapis_lock_stack(int64_t held_ms)
++{
++   mach_port_t th = lapis_lock_thread;
++   pthread_t pt = lapis_lock_pthread;
++   if (th == MACH_PORT_NULL)
++      return;
++   if (thread_suspend(th) != KERN_SUCCESS)
++      return;
++   arm_thread_state64_t st;
++   mach_msg_type_number_t n = ARM_THREAD_STATE64_COUNT;
++   uint64_t frames[24];
++   unsigned nf = 0;
++   if (thread_get_state(th, ARM_THREAD_STATE64, (thread_state_t)&st, &n) == KERN_SUCCESS) {
++      uintptr_t top = (uintptr_t)pthread_get_stackaddr_np(pt);
++      uintptr_t bottom = top - pthread_get_stacksize_np(pt);
++      frames[nf++] = arm_thread_state64_get_pc(st) & 0x0000ffffffffffffull;
++      frames[nf++] = arm_thread_state64_get_lr(st) & 0x0000ffffffffffffull;
++      uintptr_t fp = (uintptr_t)arm_thread_state64_get_fp(st);
++      while (nf < 24 && fp >= bottom && fp + 16 <= top && !(fp & 7)) {
++         const uintptr_t *f = (const uintptr_t *)fp;
++         uintptr_t next = f[0], ret = f[1] & 0x0000ffffffffffffull;
++         if (ret)
++            frames[nf++] = ret;
++         if (next <= fp)
++            break;
++         fp = next;
++      }
++   }
++   thread_resume(th);
++   lapis_drm_log("gpu lock: %s has held it %lld ms; its stack (%u frames):", lapis_lock_holder ? lapis_lock_holder : "?",
++                 (long long)held_ms, nf);
++   for (unsigned i = 0; i < nf; i++) {
++      Dl_info di;
++      if (dladdr((const void *)(uintptr_t)frames[i], &di) && di.dli_fbase) {
++         const char *base = di.dli_fname ? strrchr(di.dli_fname, '/') : NULL;
++         lapis_drm_log("gpu lock:  %u %s+%#llx %s", i, base ? base + 1 : "?",
++                       (unsigned long long)(frames[i] - (uintptr_t)di.dli_fbase), di.dli_sname ? di.dli_sname : "");
++      } else {
++         lapis_drm_log("gpu lock:  %u %#llx", i, (unsigned long long)frames[i]);
++      }
++   }
++}
++
++static void *
++lapis_lock_watchdog(void *arg)
++{
++   (void)arg;
++   int64_t seen_taken = 0;
++   unsigned said = 0;
++   for (;;) {
++      os_time_sleep(2000000);
++      int64_t taken = lapis_lock_taken;
++      if (lapis_lock_holder == NULL)
++         continue;
++      int64_t held_ms = (os_time_get_nano() - taken) / 1000000;
++      if (taken != seen_taken) {
++         seen_taken = taken;
++         said = 0;
++      }
++      static const int64_t at[] = { 10000, 40000, 80000 };
++      if (said < 3 && held_ms >= at[said]) {
++         said++;
++         lapis_lock_stack(held_ms);
++      }
++   }
++   return NULL;
++}
++
++PUBLIC struct lapis_gpu *
++lapis_gpu_open(void)
++{
++   static struct lapis_gpu *gpu;
++   static pthread_mutex_t once = PTHREAD_MUTEX_INITIALIZER;
++
++   pthread_mutex_lock(&once);
++   if (!gpu) {
++      /* Mesa's GLSL type cache, as gallium's own frontends set it up: NIR
++       * passes ask it for types (nir_lower_scratch_to_var for a shader with
++       * a local array crashed in linear_zalloc_child without it, m7x) */
++      glsl_type_singleton_init_or_ref();
++      /* panfrost's compiled shaders kept across runs and boots (G4: a pipeline cost the window server ~1.2 s, 870 ms of
++       * it panfrost's own compile); /var/tmp is everybody's to write */
++      /* (k208: under /private/var/mobile/Library, which var_store keeps: /var/tmp is swept each boot) */
++      mkdir("/private/var/mobile/Library/LapisShaders", 0777);
++      setenv("MESA_SHADER_CACHE_DIR", "/private/var/mobile/Library/LapisShaders/mesa", 0);
++      struct pipe_screen *screen = lapis_gallium_screen();
++      struct pipe_context *ctx = screen ? screen->context_create(screen, NULL, 0) : NULL;
++      if (ctx) {
++         gpu = calloc(1, sizeof(*gpu));
++         gpu->screen = screen;
++         gpu->ctx = ctx;
++         pthread_mutex_init(&gpu->lock, NULL);
++         pthread_t wd;
++         if (pthread_create(&wd, NULL, lapis_lock_watchdog, NULL) == 0)
++            pthread_detach(wd);
++      } else if (screen) {
++         screen->destroy(screen);
++      }
++   }
++   pthread_mutex_unlock(&once);
++   return gpu;
++}
++
++PUBLIC struct lapis_gpu_buf *
++lapis_gpu_buf_new(struct lapis_gpu *gpu, uint64_t size)
++{
++   struct pipe_resource templ = {
++      .target = PIPE_BUFFER,
++      .format = PIPE_FORMAT_R8_UNORM,
++      .width0 = (unsigned)(size ? size : 1),
++      .height0 = 1,
++      .depth0 = 1,
++      .array_size = 1,
++      .bind = PIPE_BIND_VERTEX_BUFFER | PIPE_BIND_INDEX_BUFFER | PIPE_BIND_CONSTANT_BUFFER |
++              PIPE_BIND_SHADER_BUFFER,
++      .usage = PIPE_USAGE_DEFAULT,
++      .flags = PIPE_RESOURCE_FLAG_MAP_PERSISTENT | PIPE_RESOURCE_FLAG_MAP_COHERENT,
++   };
++   if (!gpu || size == 0 || size > (1ull << 31))
++      return NULL;
++   struct lapis_gpu_buf *buf = calloc(1, sizeof(*buf));
++   lapis_lock(gpu, __func__);
++   buf->res = gpu->screen->resource_create(gpu->screen, &templ);
++   if (buf->res) {
++      buf->map = pipe_buffer_map(gpu->ctx, buf->res,
++                                 PIPE_MAP_READ | PIPE_MAP_WRITE | PIPE_MAP_PERSISTENT | PIPE_MAP_COHERENT |
++                                 PIPE_MAP_UNSYNCHRONIZED, &buf->xfer);
++   }
++   lapis_unlock(gpu);
++   if (!buf->res || !buf->map) {
++      lapis_gpu_buf_free(gpu, buf);
++      return NULL;
++   }
++   buf->size = size;
++   memset(buf->map, 0, size);
++   return buf;
++}
++
++PUBLIC void *
++lapis_gpu_buf_map(struct lapis_gpu_buf *buf)
++{
++   return buf ? buf->map : NULL;
++}
++
++PUBLIC void
++lapis_gpu_buf_free(struct lapis_gpu *gpu, struct lapis_gpu_buf *buf)
++{
++   if (!buf)
++      return;
++   lapis_lock(gpu, __func__);
++   if (buf->xfer)
++      pipe_buffer_unmap(gpu->ctx, buf->xfer);
++   pipe_resource_reference(&buf->res, NULL);
++   lapis_unlock(gpu);
++   free(buf);
++}
++
++PUBLIC void
++lapis_gpu_copy(struct lapis_gpu *gpu, struct lapis_gpu_buf *dst, uint64_t dst_offset,
++               struct lapis_gpu_buf *src, uint64_t src_offset, uint64_t size)
++{
++   struct pipe_box box;
++   u_box_1d((int)src_offset, (int)size, &box);
++   lapis_lock(gpu, __func__);
++   gpu->ctx->resource_copy_region(gpu->ctx, dst->res, 0, (unsigned)dst_offset, 0, 0, src->res, 0, &box);
++   lapis_unlock(gpu);
++}
++
++PUBLIC void
++lapis_gpu_fill(struct lapis_gpu *gpu, struct lapis_gpu_buf *buf, uint64_t offset, uint64_t size, uint8_t value)
++{
++   lapis_lock(gpu, __func__);
++   if ((offset & 3) == 0 && (size & 3) == 0) {
++      uint32_t v = value * 0x01010101u;
++      gpu->ctx->clear_buffer(gpu->ctx, buf->res, (unsigned)offset, (unsigned)size, &v, 4);
++   } else {
++      gpu->ctx->clear_buffer(gpu->ctx, buf->res, (unsigned)offset, (unsigned)size, &value, 1);
++   }
++   lapis_unlock(gpu);
++}
++
++PUBLIC void *
++lapis_gpu_flush(struct lapis_gpu *gpu)
++{
++   struct pipe_fence_handle *fence = NULL;
++   lapis_lock(gpu, __func__);
++   gpu->ctx->flush(gpu->ctx, &fence, 0);
++   lapis_unlock(gpu);
++   return fence;
++}
++
++PUBLIC int
++lapis_gpu_fence_wait(struct lapis_gpu *gpu, void *fence, uint64_t timeout_ns)
++{
++   if (!fence)
++      return 0;
++   return gpu->screen->fence_finish(gpu->screen, NULL, (struct pipe_fence_handle *)fence, timeout_ns) ? 0 : -1;
++}
++
++PUBLIC void
++lapis_gpu_fence_free(struct lapis_gpu *gpu, void *fence)
++{
++   struct pipe_fence_handle *f = fence;
++   if (f)
++      gpu->screen->fence_reference(gpu->screen, &f, NULL);
++}
++
++/*
++ * Compute for LapisMetal: a Metal function (AIR bitcode, from a .metallib)
++ * through hakios's AIR -> NIR front end (src/compiler/air) into a panfrost
++ * compute state; its bindings as nir_air.h makes them: a `device` buffer is
++ * the SSBO at Metal's buffer index, a `constant` buffer the UBO at that
++ * index. A dispatch binds the caller's buffers by Metal index and launches
++ * the grid on the context; it is submitted with the next lapis_gpu_flush.
++ */
++#include "compiler/nir/nir.h"
++#include "compiler/air/nir_air.h"
++#include "util/ralloc.h"
++#include "compiler/nir/nir_builder.h"
++#include "util/half_float.h"
++#include "util/u_sampler.h"
++#include "util/u_gen_mipmap.h"
++
++#define LAPIS_GPU_MAX_RES 64
++
++/* a function constant LapisMetal was given (MTLFunctionConstantValues): by
++ * index, or by name when index is -1; its value as the bits of its type */
++struct lapis_gpu_constant {
++   int32_t index;
++   const char *name;
++   uint64_t bits;
++};
++
++/* the module's declared constants, with the ones given filled in, into OPTS */
++static void
++fill_constants(void *mem, const void *bc, size_t size, const struct lapis_gpu_constant *given, unsigned num_given,
++               struct air_to_nir_options *opts)
++{
++   struct air_constant_value *decl = NULL;
++   unsigned n = air_module_function_constants(mem, bc, size, &decl);
++   for (unsigned i = 0; i < n; i++) {
++      for (unsigned k = 0; k < num_given; k++) {
++         bool match = given[k].index >= 0 ? (unsigned)given[k].index == decl[i].index
++                                           : (given[k].name && decl[i].name && !strcmp(given[k].name, decl[i].name));
++         if (match) {
++            decl[i].bits = given[k].bits;
++            decl[i].supplied = true;
++         }
++      }
++   }
++   opts->constants = decl;
++   opts->num_constants = n;
++}
++
++/*
++ * The NIR air_to_nir made of an uber shader's fragment function (lapis_gpu_fs_probe), kept for its specialisations:
++ * g4y spent 0.4 to 0.6 s of each one's 0.4 to 1 s translating the same 45 000-instruction AIR again ("AIR 559ms"),
++ * on the window server's render thread. A few at most (CoreAnimation has two), never freed: their info points into
++ * their own ralloc context.
++ */
++#define LAPIS_FS_CACHE 8
++static struct {
++   uint64_t key;
++   size_t size;
++   nir_shader *nir;
++   struct air_shader_info info;
++} lapis_fs_cache[LAPIS_FS_CACHE];
++static unsigned lapis_fs_cached;
++static pthread_mutex_t lapis_fs_cache_lock = PTHREAD_MUTEX_INITIALIZER;
++
++static uint64_t
++fs_key(const void *bc, size_t size, const struct lapis_gpu_constant *consts, unsigned num_consts)
++{
++   uint64_t h = 0xcbf29ce484222325ull;
++   const uint8_t *b = bc;
++   for (size_t i = 0; i < size; i++)
++      h = (h ^ b[i]) * 0x100000001b3ull;
++   for (unsigned i = 0; i < num_consts; i++) {
++      h = (h ^ (uint32_t)consts[i].index) * 0x100000001b3ull;
++      h = (h ^ consts[i].bits) * 0x100000001b3ull;
++      for (const char *c = consts[i].name; c && *c; c++)
++         h = (h ^ (uint8_t)*c) * 0x100000001b3ull;
++   }
++   return h;
++}
++
++/* a copy, in MEM, of the cached translation of KEY; NULL when there is none */
++static nir_shader *
++fs_cache_get(void *mem, uint64_t key, size_t size, struct air_shader_info *info)
++{
++   nir_shader *nir = NULL;
++   pthread_mutex_lock(&lapis_fs_cache_lock);
++   for (unsigned i = 0; i < lapis_fs_cached; i++)
++      if (lapis_fs_cache[i].key == key && lapis_fs_cache[i].size == size) {
++         nir = nir_shader_clone(mem, lapis_fs_cache[i].nir);
++         *info = lapis_fs_cache[i].info;
++         break;
++      }
++   pthread_mutex_unlock(&lapis_fs_cache_lock);
++   return nir;
++}
++
++/* keep NIR (and INFO, both in a context then the cache's): true when kept */
++static bool
++fs_cache_put(uint64_t key, size_t size, nir_shader *nir, const struct air_shader_info *info)
++{
++   bool kept = false;
++   pthread_mutex_lock(&lapis_fs_cache_lock);
++   bool have = false;
++   for (unsigned i = 0; i < lapis_fs_cached; i++)
++      have |= lapis_fs_cache[i].key == key && lapis_fs_cache[i].size == size;
++   if (!have && lapis_fs_cached < LAPIS_FS_CACHE) {
++      lapis_fs_cache[lapis_fs_cached].key = key;
++      lapis_fs_cache[lapis_fs_cached].size = size;
++      lapis_fs_cache[lapis_fs_cached].nir = nir;
++      lapis_fs_cache[lapis_fs_cached].info = *info;
++      lapis_fs_cached++;
++      kept = true;
++   }
++   pthread_mutex_unlock(&lapis_fs_cache_lock);
++   return kept;
++}
++
++/*
++ * Metal's constant buffer n is gallium's constant buffer n + 1: panfrost's
++ * fragment shaders read slot 0 as zero (sweetlog_m5b: `constant float4 &t
++ * [[buffer(0)]]` gave 0 in a fragment shader, [[buffer(1)]] and a device
++ * buffer at 0 were right), so slot 0 is left alone in every stage.
++ */
++#define LAPIS_UBO_SHIFT 1
++
++static bool
++shift_ubo(nir_builder *b, nir_intrinsic_instr *in, void *data)
++{
++   (void)data;
++   if (in->intrinsic != nir_intrinsic_load_ubo)
++      return false;
++   b->cursor = nir_before_instr(&in->instr);
++   nir_src_rewrite(&in->src[0], nir_iadd_imm(b, in->src[0].ssa, LAPIS_UBO_SHIFT));
++   return true;
++}
++
++/*
++ * What gallium's own frontends do before a driver sees NIR and air_to_nir
++ * leaves to the runtime: system values read through derefs of `system`
++ * variables (Metal's [[position]] in a fragment shader) become intrinsics.
++ * panfrost's compiler crashed on the deref (sweetlog_m5c: SIGSEGV in
++ * bi_alu_src_index compiling lapis_fs_pos).
++ */
++/* a graphics stage's load_local_invocation_index (AIR's thread_index_in_simdgroup there) is the lane in the warp */
++static bool
++lii_to_lane(nir_builder *b, nir_intrinsic_instr *intr, void *data)
++{
++   (void)data;
++   if (intr->intrinsic != nir_intrinsic_load_local_invocation_index)
++      return false;
++   b->cursor = nir_before_instr(&intr->instr);
++   nir_def_replace(&intr->def, nir_load_subgroup_invocation(b));
++   return true;
++}
++
++static void
++shift_ubos(nir_shader *nir)
++{
++   NIR_PASS(_, nir, nir_lower_system_values);
++   /* panfrost's compiler has no case for load_local_invocation_index ("Unhandled intrinsic", an abort: G4's window
++    * server died on it): a kernel's from its local invocation id, a graphics stage's the lane */
++   if (nir->info.stage == MESA_SHADER_COMPUTE) {
++      nir_lower_compute_system_values_options o = { .lower_local_invocation_index = true };
++      NIR_PASS(_, nir, nir_lower_compute_system_values, &o);
++   } else {
++      NIR_PASS(_, nir, nir_shader_intrinsics_pass, lii_to_lane, nir_metadata_control_flow, NULL);
++   }
++   if (nir_shader_intrinsics_pass(nir, shift_ubo, nir_metadata_control_flow, NULL))
++      nir->info.num_ubos += LAPIS_UBO_SHIFT;
++}
++
++struct lapis_gpu_compute {
++   void *cso;
++   unsigned num_res;
++   struct { int kind; unsigned index; bool write; } res[LAPIS_GPU_MAX_RES];
++   unsigned shared;
++};
++
++PUBLIC int lapis_gpu_metallib_names(const void *data, size_t size, char *out, size_t out_size);
++PUBLIC int lapis_gpu_metallib_function(const void *data, size_t size, const char *name,
++                                       const void **bitcode, size_t *bitcode_size);
++PUBLIC struct lapis_gpu_compute *lapis_gpu_compute_new(struct lapis_gpu *gpu, const void *bitcode, size_t size,
++                                                       const char *entry, char *error, size_t error_size);
++PUBLIC unsigned lapis_gpu_compute_resources(struct lapis_gpu_compute *c, int *kinds, unsigned *indexes, unsigned max);
++PUBLIC void lapis_gpu_compute_free(struct lapis_gpu *gpu, struct lapis_gpu_compute *c);
++PUBLIC int lapis_gpu_dispatch(struct lapis_gpu *gpu, struct lapis_gpu_compute *c, struct lapis_gpu_buf *const *bufs,
++                              const uint64_t *offsets, unsigned num_bufs, const uint32_t grid[3],
++                              const uint32_t block[3]);
++
++/* the functions of a .metallib, NUL-separated into OUT; how many, or -1 */
++PUBLIC int
++lapis_gpu_metallib_names(const void *data, size_t size, char *out, size_t out_size)
++{
++   void *mem = ralloc_context(NULL);
++   struct air_metallib lib;
++   const char *error = NULL;
++   int n = -1;
++   if (air_metallib_parse(mem, data, size, &lib, &error)) {
++      size_t at = 0;
++      n = 0;
++      for (unsigned i = 0; i < lib.num_functions; i++) {
++         size_t len = strlen(lib.functions[i].name) + 1;
++         if (at + len > out_size)
++            break;
++         memcpy(out + at, lib.functions[i].name, len);
++         at += len;
++         n++;
++      }
++   }
++   ralloc_free(mem);
++   return n;
++}
++
++/* a function's bitcode inside the .metallib's own memory; 0, or -1 */
++PUBLIC int
++lapis_gpu_metallib_function(const void *data, size_t size, const char *name, const void **bitcode,
++                            size_t *bitcode_size)
++{
++   void *mem = ralloc_context(NULL);
++   struct air_metallib lib;
++   const char *error = NULL;
++   int r = -1;
++   if (air_metallib_parse(mem, data, size, &lib, &error)) {
++      for (unsigned i = 0; i < lib.num_functions; i++) {
++         if (strcmp(lib.functions[i].name, name) == 0) {
++            *bitcode = lib.functions[i].bitcode;
++            *bitcode_size = lib.functions[i].bitcode_size;
++            r = 0;
++            break;
++         }
++      }
++   }
++   ralloc_free(mem);
++   return r;
++}
++
++PUBLIC struct lapis_gpu_compute *lapis_gpu_compute_new2(struct lapis_gpu *gpu, const void *bitcode, size_t size,
++                                                        const char *entry, const struct lapis_gpu_constant *consts,
++                                                        unsigned num_consts, char *error, size_t error_size);
++
++PUBLIC struct lapis_gpu_compute *
++lapis_gpu_compute_new(struct lapis_gpu *gpu, const void *bitcode, size_t size, const char *entry, char *error,
++                      size_t error_size)
++{
++   return lapis_gpu_compute_new2(gpu, bitcode, size, entry, NULL, 0, error, error_size);
++}
++
++PUBLIC struct lapis_gpu_compute *
++lapis_gpu_compute_new2(struct lapis_gpu *gpu, const void *bitcode, size_t size, const char *entry,
++                       const struct lapis_gpu_constant *consts, unsigned num_consts, char *error, size_t error_size)
++{
++   void *mem = ralloc_context(NULL);
++   struct air_shader_info info;
++   struct air_to_nir_options opts;
++   const char *why = NULL;
++   memset(&info, 0, sizeof(info));
++   memset(&opts, 0, sizeof(opts));
++   fill_constants(mem, bitcode, size, consts, num_consts, &opts);
++   nir_shader *nir = air_to_nir(mem, bitcode, size, entry, &opts,
++                                gpu->screen->nir_options[MESA_SHADER_COMPUTE], &info, &why);
++   if (!nir) {
++      snprintf(error, error_size, "%s", why ? why : "air_to_nir failed");
++      ralloc_free(mem);
++      return NULL;
++   }
++   if (nir->info.stage != MESA_SHADER_COMPUTE) {
++      snprintf(error, error_size, "not a kernel (stage %d)", (int)nir->info.stage);
++      ralloc_free(mem);
++      return NULL;
++   }
++   shift_ubos(nir);
++   struct lapis_gpu_compute *c = calloc(1, sizeof(*c));
++   for (unsigned i = 0; i < info.num_resources && c->num_res < LAPIS_GPU_MAX_RES; i++) {
++      c->res[c->num_res].kind = info.resources[i].kind;
++      c->res[c->num_res].index = info.resources[i].index;
++      c->res[c->num_res].write = info.resources[i].write || info.resources[i].ir_write;
++      c->num_res++;
++   }
++   c->shared = info.threadgroup_bytes;
++   ralloc_steal(NULL, nir);
++   ralloc_free(mem);
++   struct pipe_compute_state cs = {
++      .ir_type = PIPE_SHADER_IR_NIR,
++      .prog = nir,
++      .static_shared_mem = c->shared,
++   };
++   lapis_lock(gpu, __func__);
++   c->cso = gpu->ctx->create_compute_state(gpu->ctx, &cs);
++   lapis_unlock(gpu);
++   if (!c->cso) {
++      snprintf(error, error_size, "panfrost refused the shader");
++      free(c);
++      return NULL;
++   }
++   return c;
++}
++
++PUBLIC unsigned
++lapis_gpu_compute_resources(struct lapis_gpu_compute *c, int *kinds, unsigned *indexes, unsigned max)
++{
++   unsigned n = c->num_res < max ? c->num_res : max;
++   for (unsigned i = 0; i < n; i++) {
++      kinds[i] = c->res[i].kind;
++      indexes[i] = c->res[i].index;
++   }
++   return c->num_res;
++}
++
++PUBLIC void
++lapis_gpu_compute_free(struct lapis_gpu *gpu, struct lapis_gpu_compute *c)
++{
++   if (!c)
++      return;
++   lapis_lock(gpu, __func__);
++   gpu->ctx->delete_compute_state(gpu->ctx, c->cso);
++   lapis_unlock(gpu);
++   free(c);
++}
++
++/* 0, or -1 when a buffer the kernel uses is missing (nothing is launched) */
++PUBLIC int
++lapis_gpu_dispatch(struct lapis_gpu *gpu, struct lapis_gpu_compute *c, struct lapis_gpu_buf *const *bufs,
++                   const uint64_t *offsets, unsigned num_bufs, const uint32_t grid[3], const uint32_t block[3])
++{
++   struct pipe_shader_buffer ssbo[32];
++   unsigned num_ssbo = 0, writable = 0;
++   memset(ssbo, 0, sizeof(ssbo));
++   lapis_lock(gpu, __func__);
++   for (unsigned i = 0; i < c->num_res; i++) {
++      unsigned idx = c->res[i].index;
++      if (c->res[i].kind != AIR_RESOURCE_DEVICE_BUFFER && c->res[i].kind != AIR_RESOURCE_CONSTANT_BUFFER)
++         continue;
++      if (idx >= num_bufs || !bufs[idx] || idx >= 32) {
++         lapis_unlock(gpu);
++         return -1;
++      }
++      uint64_t off = offsets ? offsets[idx] : 0;
++      if (c->res[i].kind == AIR_RESOURCE_DEVICE_BUFFER) {
++         ssbo[idx].buffer = bufs[idx]->res;
++         ssbo[idx].buffer_offset = (unsigned)off;
++         ssbo[idx].buffer_size = (unsigned)(bufs[idx]->size - off);
++         if (c->res[i].write)
++            writable |= 1u << idx;
++         if (idx + 1 > num_ssbo)
++            num_ssbo = idx + 1;
++      } else {
++         struct pipe_constant_buffer cb = {
++            .buffer = bufs[idx]->res,
++            .buffer_offset = (unsigned)off,
++            .buffer_size = (unsigned)(bufs[idx]->size - off),
++         };
++         gpu->ctx->set_constant_buffer(gpu->ctx, MESA_SHADER_COMPUTE, idx + LAPIS_UBO_SHIFT, &cb);
++      }
++   }
++   if (num_ssbo)
++      gpu->ctx->set_shader_buffers(gpu->ctx, MESA_SHADER_COMPUTE, 0, num_ssbo, ssbo, writable);
++   gpu->ctx->bind_compute_state(gpu->ctx, c->cso);
++   struct pipe_grid_info g;
++   memset(&g, 0, sizeof(g));
++   g.work_dim = 3;
++   for (unsigned k = 0; k < 3; k++) {
++      g.block[k] = block[k] ? block[k] : 1;
++      g.grid[k] = grid[k] ? grid[k] : 1;
++      g.last_block[k] = 0;
++   }
++   gpu->ctx->launch_grid(gpu->ctx, &g);
++   lapis_unlock(gpu);
++   return 0;
++}
++
++/*
++ * Rendering for LapisMetal (device/lapis_metal_plan.md, milestone 5):
++ * textures are 2D pipe_resources in a Metal pixel format, a render pipeline
++ * is a vertex and a fragment function made into panfrost shader states the
++ * same way as a kernel, a pass sets the framebuffer to one colour texture
++ * (cleared or kept), and draws bind each stage's buffers by Metal index.
++ * Metal's conventions are set here once: clip-space z in [0, 1]
++ * (clip_halfz) and y up in normalized device coordinates with the texture's
++ * first row at the top (a viewport with a negative y scale).
++ */
++struct lapis_gpu_tex {
++   struct pipe_resource *res;
++   struct pipe_sampler_view *view;   /* made the first time a shader reads it */
++   unsigned width, height, bpp;
++   unsigned mtl_format;              /* Metal's number (552/553: XR, written encoded) */
++};
++
++/* XR10 in a 16-bit container: 384 + 510 x, ten bits shifted up six */
++#define LAPIS_XR_A (510.0 * 64.0 / 65535.0)
++#define LAPIS_XR_B (384.0 * 64.0 / 65535.0)
++static inline bool
++mtl_format_is_xr(unsigned f)
++{
++   (void)f;
++   return false;   /* (Apple's packing is no longer written: the XR formats are half floats, see mtl_format) */
++}
++
++#define LAPIS_GPU_MAX_SAMPLERS 16
++#define LAPIS_GPU_MAX_TEXTURES 31
++
++struct lapis_gpu_stage {
++   char *nir_text;   /* the NIR air_to_nir made, as text (lapis_gpu_render_nir) */
++   void *cso;
++   unsigned num_res;
++   struct { int kind; unsigned index; bool write; bool null_texture; } res[LAPIS_GPU_MAX_RES];
++   void *inline_sampler[LAPIS_GPU_MAX_SAMPLERS];   /* the shader's constexpr samplers, by slot */
++   unsigned color_writes;   /* a fragment stage's [[color(n)]] outputs, one bit each */
++   unsigned nir_instrs;     /* its NIR instructions as panfrost got them (lapis_gpu_render_describe) */
++   char entry[40];
++};
++
++/* what LapisMetal says of a pipeline beside its functions (Metal's enums) */
++struct lapis_gpu_render_desc {
++   unsigned blend_enabled, rgb_op, alpha_op, src_rgb, dst_rgb, src_alpha, dst_alpha, write_mask;
++   struct { unsigned format, offset, buffer; } attribs[31];     /* by [[attribute(n)]]; format 0: none */
++   struct { unsigned stride, step_function, step_rate; } layouts[31];   /* by buffer index */
++   const struct lapis_gpu_constant *vs_consts, *fs_consts;   /* each function's constants */
++   unsigned num_vs_consts, num_fs_consts;
++   /* every colour attachment's blending and write mask (MTLRenderPipelineColorAttachmentDescriptor 0..7); used in
++    * place of the fields above when num_rt is not 0 (hakios_metal.h on the Mali, G4: CoreAnimation draws with up to
++    * three attachments) */
++   struct { unsigned blend_enabled, rgb_op, alpha_op, src_rgb, dst_rgb, src_alpha, dst_alpha, write_mask; } rt[8];
++   unsigned num_rt;
++   unsigned rt_format[8];   /* each attachment's MTLPixelFormat (0: not said): an XR one is written encoded */
++};
++
++struct lapis_gpu_render {
++   struct lapis_gpu_stage vs, fs;
++   struct pipe_blend_state blend;
++   struct cso_velems_state velems;
++   unsigned num_vb;
++   unsigned vb_buffer[PIPE_MAX_ATTRIBS];   /* vertex buffer slot -> Metal buffer index */
++};
++
++/* a draw's bindings, by Metal index (LapisMetal fills it) */
++struct lapis_gpu_draw_args {
++   struct lapis_gpu_buf *vbufs[31], *fbufs[31];
++   uint64_t voffs[31], foffs[31];
++   struct lapis_gpu_tex *vtex[31], *ftex[31];
++   void *vsamp[16], *fsamp[16];
++   unsigned mtl_prim, start, count, instances, base_instance;
++   struct lapis_gpu_buf *ibuf;   /* NULL: not indexed */
++   uint64_t ioff;
++   unsigned index_size;          /* 2 or 4 */
++   int base_vertex;
++};
++
++/* a sampler (Metal's enums) */
++struct lapis_gpu_sampler_desc {
++   unsigned min_filter, mag_filter, mip_filter, s, t, r, normalized, border, compare, max_aniso;
++   float lod_min, lod_max;
++};
++
++PUBLIC struct lapis_gpu_tex *lapis_gpu_tex_new(struct lapis_gpu *gpu, unsigned width, unsigned height,
++                                               unsigned mtl_format);
++PUBLIC void lapis_gpu_tex_free(struct lapis_gpu *gpu, struct lapis_gpu_tex *tex);
++PUBLIC int lapis_gpu_tex_read(struct lapis_gpu *gpu, struct lapis_gpu_tex *tex, unsigned x, unsigned y,
++                              unsigned w, unsigned h, void *dst, size_t dst_stride);
++PUBLIC int lapis_gpu_tex_write(struct lapis_gpu *gpu, struct lapis_gpu_tex *tex, unsigned x, unsigned y,
++                               unsigned w, unsigned h, const void *src, size_t src_stride);
++PUBLIC struct lapis_gpu_render *lapis_gpu_render_new(struct lapis_gpu *gpu, const void *vs, size_t vs_size,
++                                                     const char *vs_entry, const void *fs, size_t fs_size,
++                                                     const char *fs_entry, char *error, size_t error_size);
++PUBLIC void lapis_gpu_render_free(struct lapis_gpu *gpu, struct lapis_gpu_render *r);
++PUBLIC size_t lapis_gpu_render_nir(struct lapis_gpu_render *r, int fragment, char *out, size_t size);
++PUBLIC int lapis_gpu_pass_begin(struct lapis_gpu *gpu, struct lapis_gpu_tex *target, int clear, const double rgba[4]);
++PUBLIC int lapis_gpu_draw(struct lapis_gpu *gpu, struct lapis_gpu_render *r, struct lapis_gpu_buf *const *vbufs,
++                          const uint64_t *voffsets, struct lapis_gpu_buf *const *fbufs, const uint64_t *foffsets,
++                          unsigned num_bufs, unsigned mtl_prim, unsigned start, unsigned count, unsigned instances);
++
++static enum pipe_format
++mtl_format(unsigned f, unsigned *bpp)
++{
++   *bpp = 4;
++   switch (f) {
++   case 1: *bpp = 1; return PIPE_FORMAT_A8_UNORM;           /* A8Unorm */
++   case 10: *bpp = 1; return PIPE_FORMAT_R8_UNORM;          /* MTLPixelFormatR8Unorm */
++   case 12: *bpp = 1; return PIPE_FORMAT_R8_SNORM;
++   case 13: *bpp = 1; return PIPE_FORMAT_R8_UINT;
++   case 14: *bpp = 1; return PIPE_FORMAT_R8_SINT;
++   case 20: *bpp = 2; return PIPE_FORMAT_R16_UNORM;
++   case 22: *bpp = 2; return PIPE_FORMAT_R16_SNORM;
++   case 23: *bpp = 2; return PIPE_FORMAT_R16_UINT;
++   case 24: *bpp = 2; return PIPE_FORMAT_R16_SINT;
++   case 25: *bpp = 2; return PIPE_FORMAT_R16_FLOAT;
++   case 30: *bpp = 2; return PIPE_FORMAT_R8G8_UNORM;
++   case 32: *bpp = 2; return PIPE_FORMAT_R8G8_SNORM;
++   case 33: *bpp = 2; return PIPE_FORMAT_R8G8_UINT;
++   case 34: *bpp = 2; return PIPE_FORMAT_R8G8_SINT;
++   case 53: return PIPE_FORMAT_R32_UINT;
++   case 54: return PIPE_FORMAT_R32_SINT;
++   case 60: return PIPE_FORMAT_R16G16_UNORM;
++   case 62: return PIPE_FORMAT_R16G16_SNORM;
++   case 63: return PIPE_FORMAT_R16G16_UINT;
++   case 64: return PIPE_FORMAT_R16G16_SINT;
++   case 65: return PIPE_FORMAT_R16G16_FLOAT;
++   case 72: return PIPE_FORMAT_R8G8B8A8_SNORM;
++   case 73: return PIPE_FORMAT_R8G8B8A8_UINT;
++   case 74: return PIPE_FORMAT_R8G8B8A8_SINT;
++   case 90: return PIPE_FORMAT_R10G10B10A2_UNORM;
++   case 91: return PIPE_FORMAT_R10G10B10A2_UINT;
++   case 92: return PIPE_FORMAT_R11G11B10_FLOAT;
++   case 93: return PIPE_FORMAT_R9G9B9E5_FLOAT;
++   case 94: return PIPE_FORMAT_B10G10R10A2_UNORM;
++   case 103: *bpp = 8; return PIPE_FORMAT_R32G32_UINT;
++   case 104: *bpp = 8; return PIPE_FORMAT_R32G32_SINT;
++   case 105: *bpp = 8; return PIPE_FORMAT_R32G32_FLOAT;
++   case 110: *bpp = 8; return PIPE_FORMAT_R16G16B16A16_UNORM;
++   case 112: *bpp = 8; return PIPE_FORMAT_R16G16B16A16_SNORM;
++   case 113: *bpp = 8; return PIPE_FORMAT_R16G16B16A16_UINT;
++   case 114: *bpp = 8; return PIPE_FORMAT_R16G16B16A16_SINT;
++   case 123: *bpp = 16; return PIPE_FORMAT_R32G32B32A32_UINT;
++   case 124: *bpp = 16; return PIPE_FORMAT_R32G32B32A32_SINT;
++   case 40: *bpp = 2; return PIPE_FORMAT_B5G6R5_UNORM;      /* B5G6R5Unorm */
++   case 43: *bpp = 2; return PIPE_FORMAT_B5G5R5A1_UNORM;    /* BGR5A1Unorm (CoreAnimation, after the XR formats) */
++   case 55: return PIPE_FORMAT_R32_FLOAT;                   /* R32Float */
++   case 70: return PIPE_FORMAT_R8G8B8A8_UNORM;              /* RGBA8Unorm */
++   case 71: return PIPE_FORMAT_R8G8B8A8_SRGB;               /* RGBA8Unorm_sRGB */
++   case 80: return PIPE_FORMAT_B8G8R8A8_UNORM;              /* BGRA8Unorm */
++   case 81: return PIPE_FORMAT_B8G8R8A8_SRGB;               /* BGRA8Unorm_sRGB */
++   case 115: *bpp = 8; return PIPE_FORMAT_R16G16B16A16_FLOAT;  /* RGBA16Float */
++   case 125: *bpp = 16; return PIPE_FORMAT_R32G32B32A32_FLOAT; /* RGBA32Float */
++   /* the extended-range (XR) wide-colour formats CoreAnimation uses (550,
++    * 552 BGRA10_XR, 553 its sRGB, 554 BGR10_XR, 555 its sRGB): stored as
++    * half floats, which hold their range exactly for rendering and sampling;
++    * CPU copies of them are not in Apple's packing */
++   /* BGRA10_XR (552/553) as 16-bit unorm, R G B A, holding plain 0..1 colours (the extended range above 1 is lost): the
++    * window server's screen surfaces are in it and the display, which converts them, reads that (apply.py 17). Not
++    * Apple's ten-bit packing (g4e..g4k: every effect reading the screen back shifted the colours) and not half floats
++    * (g4l: the first frame never finished -- blending into an FP16 attachment beside two others) */
++   case 552: case 553:
++      *bpp = 8; return PIPE_FORMAT_R16G16B16A16_UNORM;
++   case 550: case 554: case 555:
++      *bpp = 8; return PIPE_FORMAT_R16G16B16A16_FLOAT;
++   /* ASTC 4x4 (LDR 204, its sRGB 186): 16 bytes a 4x4 block -- bpp here is the block's (G4: the wallpaper) */
++   case 204: *bpp = 16; return PIPE_FORMAT_ASTC_4x4;
++   case 186: *bpp = 16; return PIPE_FORMAT_ASTC_4x4_SRGB;
++   default: return PIPE_FORMAT_NONE;
++   }
++}
++
++PUBLIC struct lapis_gpu_tex *lapis_gpu_tex_new2(struct lapis_gpu *gpu, unsigned width, unsigned height,
++                                                unsigned format, unsigned levels);
++
++PUBLIC struct lapis_gpu_tex *
++lapis_gpu_tex_new(struct lapis_gpu *gpu, unsigned width, unsigned height, unsigned format)
++{
++   return lapis_gpu_tex_new2(gpu, width, height, format, 1);
++}
++
++PUBLIC struct lapis_gpu_tex *lapis_gpu_tex_new3(struct lapis_gpu *gpu, unsigned width, unsigned height,
++                                                unsigned format, unsigned levels, unsigned mtl_type);
++
++PUBLIC struct lapis_gpu_tex *
++lapis_gpu_tex_new2(struct lapis_gpu *gpu, unsigned width, unsigned height, unsigned format, unsigned levels)
++{
++   return lapis_gpu_tex_new3(gpu, width, height, format, levels, 2);
++}
++
++/* MTLTextureType 0 (1D) or 2 (2D) */
++PUBLIC struct lapis_gpu_tex *
++lapis_gpu_tex_new3(struct lapis_gpu *gpu, unsigned width, unsigned height, unsigned format, unsigned levels,
++                   unsigned mtl_type)
++{
++   unsigned bpp;
++   enum pipe_format pf = mtl_format(format, &bpp);
++   if (!gpu || pf == PIPE_FORMAT_NONE || !width || !height || width > 16384 || height > 16384)
++      return NULL;
++   enum pipe_texture_target target = mtl_type == 0 ? PIPE_TEXTURE_1D : PIPE_TEXTURE_2D;
++   if (mtl_type == 0)
++      height = 1;
++   /* a render target only where panfrost can render to the format */
++   unsigned bind = PIPE_BIND_SAMPLER_VIEW | PIPE_BIND_LINEAR;
++   if (gpu->screen->is_format_supported(gpu->screen, pf, target, 0, 0, PIPE_BIND_RENDER_TARGET))
++      bind |= PIPE_BIND_RENDER_TARGET;
++   struct pipe_resource templ = {
++      .target = target,
++      .format = pf,
++      .width0 = width,
++      .height0 = (uint16_t)height,
++      .depth0 = 1,
++      .array_size = 1,
++      .last_level = (uint8_t)(levels > 1 ? levels - 1 : 0),
++      .bind = bind,
++      .usage = PIPE_USAGE_DEFAULT,
++   };
++   struct lapis_gpu_tex *t = calloc(1, sizeof(*t));
++   lapis_lock(gpu, __func__);
++   t->res = gpu->screen->resource_create(gpu->screen, &templ);
++   lapis_unlock(gpu);
++   if (!t->res) {
++      free(t);
++      return NULL;
++   }
++   t->width = width;
++   t->height = height;
++   t->bpp = bpp;
++   t->mtl_format = format;
++   return t;
++}
++
++PUBLIC void
++lapis_gpu_tex_free(struct lapis_gpu *gpu, struct lapis_gpu_tex *tex)
++{
++   if (!tex)
++      return;
++   lapis_lock(gpu, __func__);
++   pipe_sampler_view_reference(&tex->view, NULL);
++   pipe_resource_reference(&tex->res, NULL);
++   lapis_unlock(gpu);
++   free(tex);
++}
++
++/*
++ * IOSurface SURFACE_ID's pixels as a 2D texture, the GPU drawing into and sampling the surface's own memory (step 3 of
++ * hakios_metal.h on the Mali): LapisGPU makes a buffer of the surface (0x7c), lapis-drm hands it to panfrost as a prime
++ * fd, and panfrost imports it as a linear image at the surface's offset and row bytes. WIDTH and HEIGHT 0: the
++ * surface's. INFO gets LapisGPU's description (struct lapis_surface: id, handle, size (2 words), offset, row bytes,
++ * width, height, FourCC, planes). NULL with the reason in ERROR.
++ */
++#include "frontend/winsys_handle.h"
++#include "drm-uapi/drm_fourcc.h"
++#include <fcntl.h>
++#include <unistd.h>
++extern int lapis_drm_surface(uint32_t surface_id, uint32_t out[10], int *fd);
++PUBLIC struct lapis_gpu_tex *lapis_gpu_tex_from_surface(struct lapis_gpu *gpu, uint32_t surface_id, unsigned format,
++                                                        unsigned width, unsigned height, uint32_t info[10],
++                                                        char *error, size_t error_size);
++
++PUBLIC struct lapis_gpu_tex *
++lapis_gpu_tex_from_surface(struct lapis_gpu *gpu, uint32_t surface_id, unsigned format, unsigned width,
++                           unsigned height, uint32_t info[10], char *error, size_t error_size)
++{
++   unsigned bpp;
++   enum pipe_format pf = mtl_format(format, &bpp);
++   if (!gpu || pf == PIPE_FORMAT_NONE) {
++      snprintf(error, error_size, "pixel format %u is not served over an IOSurface", format);
++      return NULL;
++   }
++   uint32_t r[10];
++   int fd = -1;
++   int e = lapis_drm_surface(surface_id, r, &fd);
++   if (e) {
++      snprintf(error, error_size, "IOSurface %u: LapisGPU gave no buffer for it: %s", surface_id,
++               e == ENOENT || e == EINVAL ? "no such surface" : e == ENOSYS ? "a surface around a program's own memory" :
++               strerror(e));
++      return NULL;
++   }
++   if (info)
++      memcpy(info, r, sizeof(r));
++   unsigned sw = r[6], sh = r[7], pitch = r[5], offset = r[4];
++   if (!width)
++      width = sw;
++   if (!height)
++      height = sh;
++   if (!width || !height || width > sw || height > sh || (uint64_t)width * bpp > pitch ||
++       (uint64_t)offset + (uint64_t)pitch * (height - 1) + (uint64_t)width * bpp > ((uint64_t)r[3] << 32 | r[2])) {
++      snprintf(error, error_size, "IOSurface %u (%ux%u, %u a row): a %ux%u texture of %u-byte pixels does not fit", surface_id,
++               sw, sh, pitch, width, height, bpp);
++      close(fd);
++      return NULL;
++   }
++   unsigned bind = PIPE_BIND_SAMPLER_VIEW;
++   if (gpu->screen->is_format_supported(gpu->screen, pf, PIPE_TEXTURE_2D, 0, 0, PIPE_BIND_RENDER_TARGET))
++      bind |= PIPE_BIND_RENDER_TARGET;
++   struct pipe_resource templ = {
++      .target = PIPE_TEXTURE_2D,
++      .format = pf,
++      .width0 = width,
++      .height0 = (uint16_t)height,
++      .depth0 = 1,
++      .array_size = 1,
++      .bind = bind,
++      .usage = PIPE_USAGE_DEFAULT,
++   };
++   struct winsys_handle wh;
++   memset(&wh, 0, sizeof(wh));
++   wh.type = WINSYS_HANDLE_TYPE_FD;
++   wh.handle = (unsigned)fd;
++   wh.stride = pitch;
++   wh.offset = offset;
++   wh.modifier = DRM_FORMAT_MOD_LINEAR;
++   wh.format = pf;
++   lapis_lock(gpu, __func__);
++   struct pipe_resource *res = gpu->screen->resource_from_handle(gpu->screen, &templ, &wh, PIPE_HANDLE_USAGE_FRAMEBUFFER_WRITE);
++   lapis_unlock(gpu);
++   close(fd);
++   if (!res) {
++      snprintf(error, error_size, "IOSurface %u: panfrost refused it as a %ux%u linear image, %u a row at offset %u",
++               surface_id, width, height, pitch, offset);
++      return NULL;
++   }
++   struct lapis_gpu_tex *t = calloc(1, sizeof(*t));
++   t->res = res;
++   t->width = width;
++   t->height = height;
++   t->bpp = bpp;
++   t->mtl_format = format;
++   return t;
++}
++
++/*
++ * A texture of MTLTextureType TYPE: 2D (2), 2D array (3, DEPTH layers), cube (5, six faces), 3D (7, DEPTH slices), with
++ * LEVELS levels; the others as lapis_gpu_tex_new3 makes them (G4: CoreAnimation's colour lookup tables are 3D).
++ */
++PUBLIC struct lapis_gpu_tex *lapis_gpu_tex_new4(struct lapis_gpu *gpu, unsigned width, unsigned height, unsigned depth,
++                                                unsigned format, unsigned levels, unsigned mtl_type);
++/* rows of slices Z .. Z + D - 1 of LEVEL from SRC (STRIDE bytes a row, IMAGE_STRIDE a slice); for a compressed format a
++ * row is a row of blocks */
++PUBLIC int lapis_gpu_tex_write3(struct lapis_gpu *gpu, struct lapis_gpu_tex *tex, unsigned level, unsigned x, unsigned y,
++                                unsigned z, unsigned w, unsigned h, unsigned d, const void *src, size_t stride,
++                                size_t image_stride);
++
++PUBLIC struct lapis_gpu_tex *
++lapis_gpu_tex_new4(struct lapis_gpu *gpu, unsigned width, unsigned height, unsigned depth, unsigned format,
++                   unsigned levels, unsigned mtl_type)
++{
++   if (mtl_type != 3 && mtl_type != 5 && mtl_type != 7)
++      return lapis_gpu_tex_new3(gpu, width, height, format, levels, mtl_type);
++   unsigned bpp;
++   enum pipe_format pf = mtl_format(format, &bpp);
++   if (!gpu || pf == PIPE_FORMAT_NONE || !width || !height || !depth || width > 16384 || height > 16384 || depth > 2048)
++      return NULL;
++   struct pipe_resource templ = {
++      .target = mtl_type == 7 ? PIPE_TEXTURE_3D : mtl_type == 5 ? PIPE_TEXTURE_CUBE : PIPE_TEXTURE_2D_ARRAY,
++      .format = pf,
++      .width0 = width,
++      .height0 = (uint16_t)height,
++      .depth0 = (uint16_t)(mtl_type == 7 ? depth : 1),
++      .array_size = (uint16_t)(mtl_type == 7 ? 1 : mtl_type == 5 ? 6 : depth),
++      .last_level = (uint8_t)(levels > 1 ? levels - 1 : 0),
++      .bind = PIPE_BIND_SAMPLER_VIEW,
++      .usage = PIPE_USAGE_DEFAULT,
++   };
++   struct lapis_gpu_tex *t = calloc(1, sizeof(*t));
++   lapis_lock(gpu, __func__);
++   t->res = gpu->screen->resource_create(gpu->screen, &templ);
++   lapis_unlock(gpu);
++   if (!t->res) {
++      free(t);
++      return NULL;
++   }
++   t->width = width;
++   t->height = height;
++   t->bpp = bpp;
++   t->mtl_format = format;
++   return t;
++}
++
++PUBLIC int
++lapis_gpu_tex_write3(struct lapis_gpu *gpu, struct lapis_gpu_tex *tex, unsigned level, unsigned x, unsigned y, unsigned z,
++                     unsigned w, unsigned h, unsigned d, const void *src, size_t stride, size_t image_stride)
++{
++   if (!tex || !w || !h || !d || level > tex->res->last_level)
++      return -1;
++   struct pipe_box box;
++   u_box_3d((int)x, (int)y, (int)z, (int)w, (int)h, (int)d, &box);
++   lapis_lock(gpu, __func__);
++   gpu->ctx->texture_subdata(gpu->ctx, tex->res, level, PIPE_MAP_WRITE, &box, src, (unsigned)stride,
++                             (uintptr_t)image_stride);
++   lapis_unlock(gpu);
++   return 0;
++}
++
++/* the levels below level 0 made from it (blitCommandEncoder generateMipmapsForTexture:) */
++PUBLIC void lapis_gpu_gen_mipmaps(struct lapis_gpu *gpu, struct lapis_gpu_tex *tex);
++PUBLIC int lapis_gpu_tex_copy(struct lapis_gpu *gpu, struct lapis_gpu_tex *dst, unsigned dst_level, unsigned dx,
++                              unsigned dy, struct lapis_gpu_tex *src, unsigned src_level, unsigned sx, unsigned sy,
++                              unsigned w, unsigned h);
++
++PUBLIC void
++lapis_gpu_gen_mipmaps(struct lapis_gpu *gpu, struct lapis_gpu_tex *tex)
++{
++   if (!tex || !tex->res->last_level)
++      return;
++   lapis_lock(gpu, __func__);
++   util_gen_mipmap(gpu->ctx, tex->res, tex->res->format, 0, tex->res->last_level, 0, 0, PIPE_TEX_FILTER_LINEAR);
++   lapis_unlock(gpu);
++}
++
++/* a region of one texture's level into another's (the same format family) */
++PUBLIC int
++lapis_gpu_tex_copy(struct lapis_gpu *gpu, struct lapis_gpu_tex *dst, unsigned dst_level, unsigned dx, unsigned dy,
++                   struct lapis_gpu_tex *src, unsigned src_level, unsigned sx, unsigned sy, unsigned w, unsigned h)
++{
++   if (!dst || !src || dst_level > dst->res->last_level || src_level > src->res->last_level)
++      return -1;
++   struct pipe_box box;
++   u_box_2d((int)sx, (int)sy, (int)w, (int)h, &box);
++   lapis_lock(gpu, __func__);
++   gpu->ctx->resource_copy_region(gpu->ctx, dst->res, dst_level, dx, dy, 0, src->res, src_level, &box);
++   lapis_unlock(gpu);
++   return 0;
++}
++
++/* the CPU's copy of a region; waits for the GPU work that writes it */
++PUBLIC int
++lapis_gpu_tex_read(struct lapis_gpu *gpu, struct lapis_gpu_tex *tex, unsigned x, unsigned y, unsigned w,
++                   unsigned h, void *dst, size_t dst_stride)
++{
++   if (!tex || !w || !h || x + w > tex->width || y + h > tex->height)
++      return -1;
++   struct pipe_transfer *xfer = NULL;
++   lapis_lock(gpu, __func__);
++   const uint8_t *map = pipe_texture_map(gpu->ctx, tex->res, 0, 0, PIPE_MAP_READ, x, y, w, h, &xfer);
++   if (map) {
++      for (unsigned r = 0; r < h; r++)
++         memcpy((uint8_t *)dst + r * dst_stride, map + r * xfer->stride, (size_t)w * tex->bpp);
++      pipe_texture_unmap(gpu->ctx, xfer);
++   }
++   lapis_unlock(gpu);
++   return map ? 0 : -1;
++}
++
++PUBLIC int
++lapis_gpu_tex_write(struct lapis_gpu *gpu, struct lapis_gpu_tex *tex, unsigned x, unsigned y, unsigned w,
++                    unsigned h, const void *src, size_t src_stride)
++{
++   if (!tex || !w || !h || x + w > tex->width || y + h > tex->height)
++      return -1;
++   struct pipe_box box;
++   u_box_2d((int)x, (int)y, (int)w, (int)h, &box);
++   lapis_lock(gpu, __func__);
++   gpu->ctx->texture_subdata(gpu->ctx, tex->res, 0, PIPE_MAP_WRITE, &box, src, (unsigned)src_stride, 0);
++   lapis_unlock(gpu);
++   return 0;
++}
++
++/*
++ * A shader's own constexpr sampler, as Gallium wants it: after air_run.c's
++ * sampler_from_air in hakios's front end (MIT, Darwin on redwood
++ * contributors), comparison left out. Metal's clamp_to_zero is a wrap mode
++ * reading transparent black: CLAMP_TO_BORDER with a zero border.
++ */
++static struct pipe_sampler_state
++sampler_from_air(const struct air_sampler_state *a)
++{
++   static const unsigned wrap[] = {
++      [AIR_SAMPLER_CLAMP_TO_ZERO] = PIPE_TEX_WRAP_CLAMP_TO_BORDER,
++      [AIR_SAMPLER_CLAMP_TO_EDGE] = PIPE_TEX_WRAP_CLAMP_TO_EDGE,
++      [AIR_SAMPLER_REPEAT] = PIPE_TEX_WRAP_REPEAT,
++      [AIR_SAMPLER_MIRRORED_REPEAT] = PIPE_TEX_WRAP_MIRROR_REPEAT,
++      [AIR_SAMPLER_CLAMP_TO_BORDER] = PIPE_TEX_WRAP_CLAMP_TO_BORDER,
++   };
++   static const unsigned filt[] = {
++      [AIR_SAMPLER_NEAREST] = PIPE_TEX_FILTER_NEAREST,
++      [AIR_SAMPLER_LINEAR] = PIPE_TEX_FILTER_LINEAR,
++      [AIR_SAMPLER_BICUBIC] = PIPE_TEX_FILTER_LINEAR,
++   };
++   static const unsigned mip[] = {
++      [AIR_SAMPLER_MIP_NONE] = PIPE_TEX_MIPFILTER_NONE,
++      [AIR_SAMPLER_MIP_NEAREST] = PIPE_TEX_MIPFILTER_NEAREST,
++      [AIR_SAMPLER_MIP_LINEAR] = PIPE_TEX_MIPFILTER_LINEAR,
++   };
++   struct pipe_sampler_state st = {
++      .wrap_s = wrap[a->address[0] % ARRAY_SIZE(wrap)],
++      .wrap_t = wrap[a->address[1] % ARRAY_SIZE(wrap)],
++      .wrap_r = wrap[a->address[2] % ARRAY_SIZE(wrap)],
++      .mag_img_filter = filt[a->mag_filter % ARRAY_SIZE(filt)],
++      .min_img_filter = filt[a->min_filter % ARRAY_SIZE(filt)],
++      .min_mip_filter = mip[a->mip_filter % ARRAY_SIZE(mip)],
++      .unnormalized_coords = a->pixel_coord,
++      .max_anisotropy = a->max_anisotropy > 1 ? a->max_anisotropy : 0,
++      .min_lod = _mesa_half_to_float(a->lod_min),
++      .max_lod = _mesa_half_to_float(a->lod_max),
++   };
++   if (a->address[0] == AIR_SAMPLER_CLAMP_TO_BORDER || a->address[1] == AIR_SAMPLER_CLAMP_TO_BORDER ||
++       a->address[2] == AIR_SAMPLER_CLAMP_TO_BORDER) {
++      float v = a->border_color == 2 ? 1.0f : 0.0f;
++      st.border_color.f[0] = st.border_color.f[1] = st.border_color.f[2] = v;
++      st.border_color.f[3] = a->border_color == 0 ? 0.0f : 1.0f;
++   }
++   return st;
++}
++
++/* MTLSamplerDescriptor's state */
++PUBLIC void *lapis_gpu_sampler_new(struct lapis_gpu *gpu, const struct lapis_gpu_sampler_desc *d);
++PUBLIC void lapis_gpu_sampler_free(struct lapis_gpu *gpu, void *sampler);
++
++PUBLIC void *
++lapis_gpu_sampler_new(struct lapis_gpu *gpu, const struct lapis_gpu_sampler_desc *d)
++{
++   /* MTLSamplerAddressMode: clamp to edge, mirror clamp to edge, repeat,
++    * mirror repeat, clamp to zero, clamp to border colour */
++   static const unsigned wrap[] = {
++      PIPE_TEX_WRAP_CLAMP_TO_EDGE, PIPE_TEX_WRAP_MIRROR_CLAMP_TO_EDGE, PIPE_TEX_WRAP_REPEAT,
++      PIPE_TEX_WRAP_MIRROR_REPEAT, PIPE_TEX_WRAP_CLAMP_TO_BORDER, PIPE_TEX_WRAP_CLAMP_TO_BORDER,
++   };
++   static const unsigned func[] = {   /* MTLCompareFunction, in PIPE_FUNC_x's order */
++      PIPE_FUNC_NEVER, PIPE_FUNC_LESS, PIPE_FUNC_EQUAL, PIPE_FUNC_LEQUAL, PIPE_FUNC_GREATER,
++      PIPE_FUNC_NOTEQUAL, PIPE_FUNC_GEQUAL, PIPE_FUNC_ALWAYS,
++   };
++   struct pipe_sampler_state st = {
++      .wrap_s = wrap[d->s % 6],
++      .wrap_t = wrap[d->t % 6],
++      .wrap_r = wrap[d->r % 6],
++      .min_img_filter = d->min_filter ? PIPE_TEX_FILTER_LINEAR : PIPE_TEX_FILTER_NEAREST,
++      .mag_img_filter = d->mag_filter ? PIPE_TEX_FILTER_LINEAR : PIPE_TEX_FILTER_NEAREST,
++      .min_mip_filter = d->mip_filter == 2 ? PIPE_TEX_MIPFILTER_LINEAR :
++                        d->mip_filter == 1 ? PIPE_TEX_MIPFILTER_NEAREST : PIPE_TEX_MIPFILTER_NONE,
++      .unnormalized_coords = !d->normalized,
++      .max_anisotropy = d->max_aniso > 1 ? d->max_aniso : 0,
++      .min_lod = d->lod_min,
++      .max_lod = d->lod_max,
++   };
++   if (d->compare) {
++      st.compare_mode = PIPE_TEX_COMPARE_R_TO_TEXTURE;
++      st.compare_func = func[d->compare % 8];
++   }
++   if (d->s == 4 || d->t == 4 || d->r == 4) {
++      /* clamp to zero: the zero border */
++   } else {
++      float v = d->border == 2 ? 1.0f : 0.0f;
++      st.border_color.f[0] = st.border_color.f[1] = st.border_color.f[2] = v;
++      st.border_color.f[3] = d->border == 0 ? 0.0f : 1.0f;
++   }
++   lapis_lock(gpu, __func__);
++   void *cso = gpu->ctx->create_sampler_state(gpu->ctx, &st);
++   lapis_unlock(gpu);
++   return cso;
++}
++
++PUBLIC void
++lapis_gpu_sampler_free(struct lapis_gpu *gpu, void *sampler)
++{
++   if (!sampler)
++      return;
++   lapis_lock(gpu, __func__);
++   gpu->ctx->delete_sampler_state(gpu->ctx, sampler);
++   lapis_unlock(gpu);
++}
++
++/* MTLVertexFormat -> pipe_format; NONE for one not done */
++static enum pipe_format
++mtl_vertex_format(unsigned f)
++{
++   switch (f) {
++   case 3: return PIPE_FORMAT_R8G8B8A8_UINT;           /* UChar4 */
++   case 6: return PIPE_FORMAT_R8G8B8A8_SINT;           /* Char4 */
++   case 7: return PIPE_FORMAT_R8G8_UNORM;              /* UChar2Normalized */
++   case 9: return PIPE_FORMAT_R8G8B8A8_UNORM;          /* UChar4Normalized */
++   case 12: return PIPE_FORMAT_R8G8B8A8_SNORM;         /* Char4Normalized */
++   case 13: return PIPE_FORMAT_R16G16_UINT;            /* UShort2 */
++   case 15: return PIPE_FORMAT_R16G16B16A16_UINT;      /* UShort4 */
++   case 16: return PIPE_FORMAT_R16G16_SINT;            /* Short2 */
++   case 18: return PIPE_FORMAT_R16G16B16A16_SINT;      /* Short4 */
++   case 19: return PIPE_FORMAT_R16G16_UNORM;           /* UShort2Normalized */
++   case 21: return PIPE_FORMAT_R16G16B16A16_UNORM;     /* UShort4Normalized */
++   case 22: return PIPE_FORMAT_R16G16_SNORM;           /* Short2Normalized */
++   case 24: return PIPE_FORMAT_R16G16B16A16_SNORM;     /* Short4Normalized */
++   case 25: return PIPE_FORMAT_R16G16_FLOAT;           /* Half2 */
++   case 27: return PIPE_FORMAT_R16G16B16A16_FLOAT;     /* Half4 */
++   case 28: return PIPE_FORMAT_R32_FLOAT;              /* Float */
++   case 29: return PIPE_FORMAT_R32G32_FLOAT;           /* Float2 */
++   case 30: return PIPE_FORMAT_R32G32B32_FLOAT;        /* Float3 */
++   case 31: return PIPE_FORMAT_R32G32B32A32_FLOAT;     /* Float4 */
++   case 32: return PIPE_FORMAT_R32_SINT;               /* Int */
++   case 33: return PIPE_FORMAT_R32G32_SINT;            /* Int2 */
++   case 34: return PIPE_FORMAT_R32G32B32_SINT;         /* Int3 */
++   case 35: return PIPE_FORMAT_R32G32B32A32_SINT;      /* Int4 */
++   case 36: return PIPE_FORMAT_R32_UINT;               /* UInt */
++   case 37: return PIPE_FORMAT_R32G32_UINT;            /* UInt2 */
++   case 38: return PIPE_FORMAT_R32G32B32_UINT;         /* UInt3 */
++   case 39: return PIPE_FORMAT_R32G32B32A32_UINT;      /* UInt4 */
++   case 42: return PIPE_FORMAT_B8G8R8A8_UNORM;         /* UChar4Normalized_BGRA */
++   case 53: return PIPE_FORMAT_R16_FLOAT;              /* Half */
++   default: return PIPE_FORMAT_NONE;
++   }
++}
++
++#define LAPIS_ZERO_VB 31u                /* the vertex buffer slot of zeros (no Metal index) */
++static struct lapis_gpu_buf *zero_vb;
++
++/* The AIR reflection lists buffers touched in all specialized code paths. Filter
++ * constant buffers whose loads vanish after Metal's function constants are
++ * folded; those slots need not be bound for this pipeline variant. */
++static bool
++nir_uses_ubo(nir_shader *nir, unsigned metal_index)
++{
++   nir_foreach_function_impl(impl, nir) {
++      nir_foreach_block(block, impl) {
++         nir_foreach_instr(instr, block) {
++            if (instr->type != nir_instr_type_intrinsic)
++               continue;
++            nir_intrinsic_instr *in = nir_instr_as_intrinsic(instr);
++            if (in->intrinsic != nir_intrinsic_load_ubo)
++               continue;
++            if (!nir_src_is_const(in->src[0]) ||
++                nir_src_as_uint(in->src[0]) == metal_index + LAPIS_UBO_SHIFT)
++               return true;
++         }
++      }
++   }
++   return false;
++}
++
++/* AIR can list device buffers used only in inactive function-constant paths.
++ * Keep only bindings that survived specialization and NIR dead-code cleanup. */
++static bool
++nir_uses_ssbo(nir_shader *nir, unsigned metal_index)
++{
++   nir_foreach_function_impl(impl, nir) {
++      nir_foreach_block(block, impl) {
++         nir_foreach_instr(instr, block) {
++            if (instr->type != nir_instr_type_intrinsic)
++               continue;
++            nir_intrinsic_instr *in = nir_instr_as_intrinsic(instr);
++            unsigned index_src;
++            switch (in->intrinsic) {
++            case nir_intrinsic_load_ssbo: index_src = 0; break;
++            case nir_intrinsic_store_ssbo: index_src = 1; break;
++            case nir_intrinsic_ssbo_atomic:
++            case nir_intrinsic_ssbo_atomic_swap: index_src = 0; break;
++            default: continue;
++            }
++            if (!nir_src_is_const(in->src[index_src]) ||
++                nir_src_as_uint(in->src[index_src]) == metal_index)
++               return true;
++         }
++      }
++   }
++   return false;
++}
++
++/* AIR reflection may include textures used only in inactive function-constant
++ * paths. A texture with no surviving NIR fetch does not need a Metal binding. */
++static bool
++nir_uses_texture(nir_shader *nir, unsigned metal_index)
++{
++   nir_foreach_function_impl(impl, nir) {
++      nir_foreach_block(block, impl) {
++         nir_foreach_instr(instr, block) {
++            if (instr->type != nir_instr_type_tex)
++               continue;
++            if (nir_instr_as_tex(instr)->texture_index == metal_index)
++               return true;
++         }
++      }
++   }
++   return false;
++}
++
++/*
++ * A fragment function's colour output into an XR attachment, encoded as the attachment stores it: B and R swapped
++ * (Apple's memory order is B, G, R, A) and y = A x + B. Blended over what is there, that stays right: with
++ * straight alpha (or none) the shader writes A x + B, with premultiplied alpha (source factor One: CoreAnimation's)
++ * A x + B alpha -- in both, the blend's result is the encoding of the blend of the colours.
++ */
++struct xr_encode_state {
++   unsigned xr, premultiplied;   /* one bit per attachment */
++};
++
++static bool
++xr_encode_instr(nir_builder *b, nir_intrinsic_instr *intr, void *data)
++{
++   const struct xr_encode_state *st = data;
++   if (intr->intrinsic != nir_intrinsic_store_deref)
++      return false;
++   nir_variable *var = nir_deref_instr_get_variable(nir_src_as_deref(intr->src[0]));
++   if (!var || var->data.mode != nir_var_shader_out)
++      return false;
++   int rt = var->data.location - FRAG_RESULT_DATA0;
++   if (rt < 0 || rt >= 8 || !(st->xr & (1u << rt)))
++      return false;
++   nir_def *v = intr->src[1].ssa;
++   if (v->num_components != 4 || (v->bit_size != 32 && v->bit_size != 16))
++      return false;
++   b->cursor = nir_before_instr(&intr->instr);
++   nir_def *sw = nir_vec4(b, nir_channel(b, v, 2), nir_channel(b, v, 1), nir_channel(b, v, 0), nir_channel(b, v, 3));
++   nir_def *bias = (st->premultiplied & (1u << rt)) ? nir_fmul_imm(b, nir_channel(b, v, 3), LAPIS_XR_B)
++                                                    : nir_imm_floatN_t(b, LAPIS_XR_B, v->bit_size);
++   nir_def *enc = nir_fadd(b, nir_fmul_imm(b, sw, LAPIS_XR_A), nir_vec4(b, bias, bias, bias, bias));
++   nir_src_rewrite(&intr->src[1], enc);
++   return true;
++}
++
++/*
++ * A constant buffer whose bytes are known when the pipeline is made (hakios_metal_program_specialize[_part]): Metal's
++ * [[buffer(BINDING)]], LEN bytes, those MASK marks (NULL: all) taken as their values. CoreAnimation's fragment
++ * functions are one uber-shader each that branches on such a buffer; without it every pipeline was the whole of it,
++ * 31 314 NIR instructions, 5 662 blocks, 180 loops, and seconds to minutes of panfrost's register allocation (G4).
++ */
++struct lapis_known {
++   unsigned binding;
++   const uint8_t *bytes, *mask;
++   size_t len;
++};
++
++/* a load of the known buffer at a constant offset, every byte of it known: the bytes as a constant */
++static bool
++fold_known_ubo(nir_builder *b, nir_intrinsic_instr *intr, void *data)
++{
++   const struct lapis_known *k = data;
++   if (intr->intrinsic != nir_intrinsic_load_ubo || !nir_src_is_const(intr->src[0]) ||
++       nir_src_as_uint(intr->src[0]) != k->binding || !nir_src_is_const(intr->src[1]))
++      return false;
++   unsigned bits = intr->def.bit_size, comps = intr->def.num_components, n = comps * bits / 8;
++   uint64_t off = nir_src_as_uint(intr->src[1]);
++   if (bits < 8 || off > k->len || n > k->len - off)
++      return false;
++   for (unsigned i = 0; k->mask && i < n; i++)
++      if (!k->mask[off + i])
++         return false;
++   nir_const_value v[NIR_MAX_VEC_COMPONENTS];
++   memset(v, 0, sizeof(v));
++   for (unsigned c = 0; c < comps; c++) {
++      uint64_t x = 0;
++      memcpy(&x, k->bytes + off + c * (bits / 8), bits / 8);
++      v[c] = nir_const_value_for_raw_uint(x, bits);
++   }
++   b->cursor = nir_before_instr(&intr->instr);
++   nir_def_replace(&intr->def, nir_build_imm(b, comps, bits, v));
++   return true;
++}
++
++/* the bytes of [[buffer(BINDING)]] (LEN of them) that a value decides a branch with: marked in MASK */
++static void
++mark_control(nir_def *def, unsigned binding, size_t len, uint8_t *mask, BITSET_WORD *seen, unsigned depth)
++{
++   if (depth > 64 || BITSET_TEST(seen, def->index))
++      return;
++   BITSET_SET(seen, def->index);
++   nir_instr *in = nir_def_instr(def);
++   if (in->type == nir_instr_type_alu) {
++      nir_alu_instr *alu = nir_instr_as_alu(in);
++      for (unsigned i = 0; i < nir_op_infos[alu->op].num_inputs; i++)
++         mark_control(alu->src[i].src.ssa, binding, len, mask, seen, depth + 1);
++   } else if (in->type == nir_instr_type_phi) {
++      nir_foreach_phi_src(src, nir_instr_as_phi(in))
++         mark_control(src->src.ssa, binding, len, mask, seen, depth + 1);
++   } else if (in->type == nir_instr_type_intrinsic) {
++      nir_intrinsic_instr *intr = nir_instr_as_intrinsic(in);
++      if (intr->intrinsic == nir_intrinsic_load_ubo && nir_src_is_const(intr->src[0]) &&
++          nir_src_as_uint(intr->src[0]) == binding && nir_src_is_const(intr->src[1])) {
++         uint64_t off = nir_src_as_uint(intr->src[1]);
++         unsigned n = intr->def.num_components * intr->def.bit_size / 8;
++         for (uint64_t i = off; i < off + n && i < len; i++)
++            mask[i] = 1;
++      }
++   }
++}
++
++/* one stage of a pipeline: AIR -> NIR -> a panfrost shader state */
++/*
++ * k208: a stage's finished NIR kept on disk across boots. A CoreAnimation specialisation cost the window server
++ * 0.1-2.8 s (AIR, the fold, the optimisation) every boot, and its draws were left out of the frames meanwhile: icons
++ * flickered for the first minutes. Each stage's NIR after the optimisation, with what the rest of stage_new reads of
++ * air_to_nir's info (resources, vertex attributes, the entry point), goes to a file named by a BLAKE3 hash of everything
++ * that made it; the next time (this boot or a later one: var_store keeps /private/var) it is read back instead.
++ */
++#include "compiler/nir/nir_serialize.h"
++#include "util/blob.h"
++#include "util/mesa-blake3.h"
++
++#define LAPIS_SPEC_DIR    "/private/var/mobile/Library/LapisShaders"
++#define LAPIS_SPEC_MAGIC  0x4c535043u   /* 'LSPC' */
++#define LAPIS_SPEC_VER    1u
++
++static unsigned lapis_spec_hits, lapis_spec_misses, lapis_spec_saved;
++
++static void
++spec_key(blake3_hash sha, mesa_shader_stage want, const void *bc, size_t size,
++         const struct lapis_gpu_render_desc *consts_desc, const struct lapis_known *known)
++{
++   struct mesa_blake3 c;
++   uint32_t v = LAPIS_SPEC_VER, st = (uint32_t)want;
++   _mesa_blake3_init(&c);
++   _mesa_blake3_update(&c, "lapis-spec", 10);
++   _mesa_blake3_update(&c, &v, sizeof(v));
++   _mesa_blake3_update(&c, &st, sizeof(st));
++   _mesa_blake3_update(&c, bc, size);
++   if (consts_desc) {
++      const struct lapis_gpu_constant *k = want == MESA_SHADER_VERTEX ? consts_desc->vs_consts : consts_desc->fs_consts;
++      unsigned n = want == MESA_SHADER_VERTEX ? consts_desc->num_vs_consts : consts_desc->num_fs_consts;
++      for (unsigned i = 0; i < n; i++) {
++         _mesa_blake3_update(&c, &k[i].index, sizeof(k[i].index));
++         _mesa_blake3_update(&c, &k[i].bits, sizeof(k[i].bits));
++         if (k[i].name)
++            _mesa_blake3_update(&c, k[i].name, strlen(k[i].name) + 1);
++      }
++      if (want == MESA_SHADER_FRAGMENT) {
++         uint32_t n_rt = consts_desc->num_rt;
++         _mesa_blake3_update(&c, &n_rt, sizeof(n_rt));
++         for (unsigned i = 0; i < n_rt && i < 8; i++) {
++            uint32_t f[3] = { consts_desc->rt_format[i], consts_desc->rt[i].blend_enabled, consts_desc->rt[i].src_rgb };
++            _mesa_blake3_update(&c, f, sizeof(f));
++         }
++      }
++   }
++   if (known && known->bytes && known->len) {
++      uint32_t b = known->binding, l = (uint32_t)known->len;
++      _mesa_blake3_update(&c, &b, sizeof(b));
++      _mesa_blake3_update(&c, &l, sizeof(l));
++      for (size_t i = 0; i < known->len; i++) {
++         uint8_t m = known->mask ? known->mask[i] : 1, byte = m ? known->bytes[i] : 0;
++         _mesa_blake3_update(&c, &m, 1);
++         _mesa_blake3_update(&c, &byte, 1);
++      }
++   }
++   _mesa_blake3_final(&c, sha);
++}
++
++static void
++spec_path(char *path, size_t len, const blake3_hash sha)
++{
++   char hex[BLAKE3_HEX_LEN];
++   _mesa_blake3_format(hex, sha);
++   snprintf(path, len, LAPIS_SPEC_DIR "/%s.nir", hex);
++}
++
++static nir_shader *
++spec_load(void *mem, struct lapis_gpu *gpu, mesa_shader_stage want, const blake3_hash sha, struct air_shader_info *info)
++{
++   char path[160];
++   spec_path(path, sizeof(path), sha);
++   int fd = open(path, O_RDONLY);
++   if (fd < 0)
++      return NULL;
++   struct stat sb;
++   nir_shader *nir = NULL;
++   uint8_t *data = NULL;
++   if (fstat(fd, &sb) == 0 && sb.st_size > 16 && sb.st_size < (64 << 20) && (data = malloc(sb.st_size)) &&
++       read(fd, data, sb.st_size) == sb.st_size) {
++      struct blob_reader r;
++      blob_reader_init(&r, data, sb.st_size);
++      uint32_t magic = blob_read_uint32(&r), ver = blob_read_uint32(&r);
++      char *entry = blob_read_string(&r);
++      uint32_t nres = blob_read_uint32(&r), nva = blob_read_uint32(&r);
++      if (magic == LAPIS_SPEC_MAGIC && ver == LAPIS_SPEC_VER && !r.overrun && nres < 1024 && nva < 64) {
++         struct air_resource *res = nres ? ralloc_array(mem, struct air_resource, nres) : NULL;
++         struct air_vertex_attribute *va = nva ? ralloc_array(mem, struct air_vertex_attribute, nva) : NULL;
++         if (nres)
++            blob_copy_bytes(&r, res, nres * sizeof(*res));
++         if (nva)
++            blob_copy_bytes(&r, va, nva * sizeof(*va));
++         if (!r.overrun) {
++            nir = nir_deserialize(mem, gpu->screen->nir_options[want], &r);
++            if (nir && (r.overrun || nir->info.stage != want))
++               nir = NULL;
++         }
++         if (nir) {
++            memset(info, 0, sizeof(*info));
++            info->stage = want;
++            info->entry_point = ralloc_strdup(mem, entry);
++            info->num_resources = nres;
++            info->resources = res;
++            info->num_vertex_attributes = nva;
++            info->vertex_attributes = va;
++         }
++      }
++   }
++   free(data);
++   close(fd);
++   return nir;
++}
++
++static void
++spec_save(nir_shader *nir, const blake3_hash sha, const char *entry, const struct air_shader_info *info)
++{
++   static int dir_made;
++   static unsigned seq;
++   if (!dir_made) {
++      mkdir(LAPIS_SPEC_DIR, 0777);
++      dir_made = 1;
++   }
++   struct blob b;
++   blob_init(&b);
++   blob_write_uint32(&b, LAPIS_SPEC_MAGIC);
++   blob_write_uint32(&b, LAPIS_SPEC_VER);
++   blob_write_string(&b, entry ? entry : "function");
++   blob_write_uint32(&b, info->num_resources);
++   blob_write_uint32(&b, info->num_vertex_attributes);
++   for (unsigned i = 0; i < info->num_resources; i++) {
++      struct air_resource ar = info->resources[i];
++      ar.name = ar.type_name = NULL;
++      blob_write_bytes(&b, &ar, sizeof(ar));
++   }
++   for (unsigned i = 0; i < info->num_vertex_attributes; i++) {
++      struct air_vertex_attribute va = info->vertex_attributes[i];
++      va.name = va.type_name = va.function_constant = NULL;
++      blob_write_bytes(&b, &va, sizeof(va));
++   }
++   nir_serialize(&b, nir, true);
++   if (!b.out_of_memory) {
++      char path[160], tmp[200];
++      spec_path(path, sizeof(path), sha);
++      snprintf(tmp, sizeof(tmp), "%s.%d.%u", path, getpid(), __atomic_fetch_add(&seq, 1, __ATOMIC_RELAXED));
++      int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
++      if (fd >= 0) {
++         bool ok = write(fd, b.data, b.size) == (ssize_t)b.size;
++         close(fd);
++         if (ok && rename(tmp, path) == 0)
++            __atomic_fetch_add(&lapis_spec_saved, 1, __ATOMIC_RELAXED);
++         else
++            unlink(tmp);
++      }
++   }
++   blob_finish(&b);
++}
++
++static bool
++stage_new(struct lapis_gpu *gpu, struct lapis_gpu_stage *st, mesa_shader_stage want, const void *bc,
++          size_t size, const char *entry, struct lapis_gpu_render *r, const struct lapis_gpu_render_desc *desc,
++          const struct lapis_gpu_render_desc *consts_desc, const struct lapis_known *known, char *error,
++          size_t error_size)
++{
++   void *mem = ralloc_context(NULL);
++   struct air_shader_info info;
++   struct air_to_nir_options opts;
++   const char *why = NULL;
++   memset(&info, 0, sizeof(info));
++   memset(&opts, 0, sizeof(opts));
++   if (consts_desc)
++      fill_constants(mem, bc, size, want == MESA_SHADER_VERTEX ? consts_desc->vs_consts : consts_desc->fs_consts,
++                     want == MESA_SHADER_VERTEX ? consts_desc->num_vs_consts : consts_desc->num_fs_consts, &opts);
++   int64_t profile_start = os_time_get_nano();
++   nir_shader *nir = NULL;
++   /* k208: from disk, for the programs hakios_metal.h makes (no entry name: bitcode alone) */
++   bool spec_on = !entry && consts_desc && getenv("LAPIS_SPEC_NOCACHE") == NULL, from_disk = false;
++   blake3_hash spec_sha;
++   if (spec_on) {
++      spec_key(spec_sha, want, bc, size, consts_desc, known);
++      nir = spec_load(mem, gpu, want, spec_sha, &info);
++      from_disk = nir != NULL;
++      unsigned h = from_disk ? __atomic_add_fetch(&lapis_spec_hits, 1, __ATOMIC_RELAXED) : lapis_spec_hits;
++      unsigned m = from_disk ? lapis_spec_misses : __atomic_add_fetch(&lapis_spec_misses, 1, __ATOMIC_RELAXED);
++      if ((h + m) <= 4 || (h + m) % 50 == 0)
++         lapis_drm_log("shader cache: %u read from disk, %u made (%u saved)", h, m, lapis_spec_saved);
++   }
++   if (!nir && want == MESA_SHADER_FRAGMENT && known && !entry && consts_desc)
++      nir = fs_cache_get(mem, fs_key(bc, size, consts_desc->fs_consts, consts_desc->num_fs_consts), size, &info);
++   if (!nir)
++      nir = air_to_nir(mem, bc, size, entry, &opts, gpu->screen->nir_options[want], &info, &why);
++   int64_t profile_air = os_time_get_nano();
++   /* no name given (hakios_metal.h's programs come from bitcode alone): the module's own entry point's */
++   char entry_name[128];
++   if (!entry) {
++      snprintf(entry_name, sizeof(entry_name), "%s", info.entry_point ? info.entry_point : "function");
++      entry = entry_name;
++   }
++   if (!nir || nir->info.stage != want) {
++      snprintf(error, error_size, "%s: %s", entry,
++               !nir ? (why ? why : "air_to_nir failed") : "not the stage the pipeline wants it for");
++      ralloc_free(mem);
++      return false;
++   }
++   if (want == MESA_SHADER_FRAGMENT) {
++      /* from the output variables: info.outputs_written is not gathered yet here (g4j: every pipeline said it wrote
++       * nothing, every attachment's write mask was 0, every draw of the window server left only the clear) */
++      st->color_writes = 0;
++      nir_foreach_shader_out_variable(var, nir) {
++         if (var->data.location == FRAG_RESULT_COLOR)
++            st->color_writes = 0xff;
++         else if (var->data.location >= FRAG_RESULT_DATA0 && var->data.location < FRAG_RESULT_DATA0 + 8)
++            st->color_writes |= 1u << (var->data.location - FRAG_RESULT_DATA0);
++      }
++      struct xr_encode_state xs = { 0, 0 };
++      for (unsigned i = 0; consts_desc && consts_desc->num_rt && i < 8; i++) {
++         if (!mtl_format_is_xr(consts_desc->rt_format[i]))
++            continue;
++         xs.xr |= 1u << i;
++         if (consts_desc->rt[i].blend_enabled && consts_desc->rt[i].src_rgb == 1)   /* MTLBlendFactorOne */
++            xs.premultiplied |= 1u << i;
++      }
++      if (xs.xr && !from_disk)
++         NIR_PASS(_, nir, nir_shader_intrinsics_pass, xr_encode_instr, nir_metadata_control_flow, &xs);
++   }
++   bool progress;
++   unsigned rounds = 0;
++   if (from_disk)
++      goto optimised;
++   if (known && known->bytes && known->len) {
++      NIR_PASS(_, nir, nir_opt_copy_prop);
++      NIR_PASS(_, nir, nir_opt_constant_folding);
++      NIR_PASS(_, nir, nir_shader_intrinsics_pass, fold_known_ubo, nir_metadata_control_flow, (void *)known);
++      /* the branches the known bytes decide go first, so the costly passes below see the small shader (g4za: the
++       * optimisation loop took 80-190 ms of each specialisation, nir_opt_algebraic over all 45 000 instructions) */
++      bool cut;
++      unsigned cuts = 0;
++      do {
++         cut = false;
++         NIR_PASS(cut, nir, nir_opt_constant_folding);
++         NIR_PASS(cut, nir, nir_opt_dead_cf);
++         NIR_PASS(cut, nir, nir_opt_dce);
++      } while (cut && ++cuts < 8);
++   }
++   shift_ubos(nir);
++   do {
++      progress = false;
++      NIR_PASS(progress, nir, nir_opt_copy_prop);
++      NIR_PASS(progress, nir, nir_opt_constant_folding);
++      NIR_PASS(progress, nir, nir_opt_algebraic);
++      NIR_PASS(progress, nir, nir_opt_dce);
++      NIR_PASS(progress, nir, nir_opt_dead_cf);
++      NIR_PASS(progress, nir, nir_opt_if, nir_opt_if_optimize_phi_true_false);
++   } while (progress && ++rounds < 16);
++   if (spec_on)
++      spec_save(nir, spec_sha, info.entry_point, &info);
++optimised:;
++   int64_t profile_opt = os_time_get_nano();
++   for (unsigned i = 0; i < info.num_resources && st->num_res < LAPIS_GPU_MAX_RES; i++) {
++      if (info.resources[i].kind == AIR_RESOURCE_CONSTANT_BUFFER &&
++          !nir_uses_ubo(nir, info.resources[i].index))
++         continue;
++      if (info.resources[i].kind == AIR_RESOURCE_DEVICE_BUFFER &&
++          !nir_uses_ssbo(nir, info.resources[i].index))
++         continue;
++      if (info.resources[i].kind == AIR_RESOURCE_TEXTURE &&
++          !info.resources[i].null_texture &&
++          !nir_uses_texture(nir, info.resources[i].index))
++         continue;
++      st->res[st->num_res].kind = info.resources[i].kind;
++      st->res[st->num_res].index = info.resources[i].index;
++      st->res[st->num_res].write = info.resources[i].write || info.resources[i].ir_write;
++      st->res[st->num_res].null_texture = info.resources[i].null_texture;
++      st->num_res++;
++      const struct air_resource *ar = &info.resources[i];
++      if (ar->kind == AIR_RESOURCE_SAMPLER && ar->inline_sampler && ar->index < LAPIS_GPU_MAX_SAMPLERS) {
++         struct pipe_sampler_state ss = sampler_from_air(&ar->sampler);
++         lapis_lock(gpu, __func__);
++         st->inline_sampler[ar->index] = gpu->ctx->create_sampler_state(gpu->ctx, &ss);
++         lapis_unlock(gpu);
++      }
++   }
++   /* [[stage_in]]: gallium feeds vertex element i to the input whose
++    * driver_location is i (nir_air.h); each element's buffer gets a vertex
++    * buffer slot of its own, in the order first met */
++   /*
++    * An attribute the vertex descriptor gives no format (0) is fed zeros
++    * from a small buffer of zeros (stride 0), in the slot of Metal buffer
++    * index 31, which no Metal binding has: AIR lists an attribute gated by a
++    * function constant as used whatever the constant says (nir_air.h), and
++    * CoreAnimation's fixed_vert_lph_spc has one at 4 its descriptor leaves
++    * out; refusing the pipeline made CoreAnimation abort (m7w).
++    */
++   if (r && info.num_vertex_attributes) {
++      unsigned n = 0;
++      for (unsigned i = 0; i < info.num_vertex_attributes; i++) {
++         const struct air_vertex_attribute *va = &info.vertex_attributes[i];
++         if (!va->used)
++            continue;
++         unsigned idx = va->index, dl = va->driver_location;
++         enum pipe_format pf = desc && idx < 31 ? mtl_vertex_format(desc->attribs[idx].format) : PIPE_FORMAT_NONE;
++         bool zeros = desc && idx < 31 && desc->attribs[idx].format == 0 && dl < PIPE_MAX_ATTRIBS;
++         if (zeros) {
++            if (!zero_vb)
++               zero_vb = lapis_gpu_buf_new(gpu, 256);
++            unsigned slot = 0;
++            while (slot < r->num_vb && r->vb_buffer[slot] != LAPIS_ZERO_VB)
++               slot++;
++            if (slot == r->num_vb)
++               r->vb_buffer[r->num_vb++] = LAPIS_ZERO_VB;
++            struct pipe_vertex_element *ve = &r->velems.velems[dl];
++            ve->src_offset = 0;
++            ve->vertex_buffer_index = slot;
++            ve->src_format = PIPE_FORMAT_R32G32B32A32_FLOAT;
++            ve->src_stride = 0;
++            ve->instance_divisor = 0;
++            n = MAX2(n, dl + 1);
++            continue;
++         }
++         if (pf == PIPE_FORMAT_NONE || dl >= PIPE_MAX_ATTRIBS) {
++            snprintf(error, error_size, "%s: attribute %u has no vertex descriptor format this port reads (%u)",
++                     entry, idx, desc && idx < 31 ? desc->attribs[idx].format : 0);
++            ralloc_free(mem);
++            return false;
++         }
++         unsigned buf = desc->attribs[idx].buffer % 31, slot = 0;
++         while (slot < r->num_vb && r->vb_buffer[slot] != buf)
++            slot++;
++         if (slot == r->num_vb)
++            r->vb_buffer[r->num_vb++] = buf;
++         struct pipe_vertex_element *ve = &r->velems.velems[dl];
++         ve->src_offset = (uint16_t)desc->attribs[idx].offset;
++         ve->vertex_buffer_index = slot;
++         ve->src_format = pf;
++         ve->src_stride = desc->layouts[buf].stride;
++         ve->instance_divisor = desc->layouts[buf].step_function == 2 ? MAX2(desc->layouts[buf].step_rate, 1) : 0;
++         n = MAX2(n, dl + 1);
++      }
++      r->velems.count = n;
++   }
++   /* the NIR as text, for lapis_gpu_render_nir: only with LAPIS_NIR_DUMP set (G4: printing CoreAnimation's shaders was
++    * part of every pipeline costing the window server a second and more) */
++   static int nir_dump_wanted = -1;
++   if (nir_dump_wanted < 0)
++      nir_dump_wanted = getenv("LAPIS_NIR_DUMP") != NULL;
++   bool dump_nir = nir_dump_wanted;
++   /* the first specialisations' NIR into the log (g4z: CoreAnimation's specialised draws left the wallpaper black) */
++   /* (only with LAPIS_SPEC_DUMP set: g4zb's six dumps were 6 000 log lines and seconds of the swipe) */
++   static unsigned spec_dumped;
++   static int spec_dump_wanted = -1;
++   if (spec_dump_wanted < 0)
++      spec_dump_wanted = getenv("LAPIS_SPEC_DUMP") != NULL;
++   if (spec_dump_wanted && known && known->bytes && __atomic_fetch_add(&spec_dumped, 1, __ATOMIC_RELAXED) < 6) {
++      char *text = NULL;
++      size_t len = 0;
++      FILE *f = open_memstream(&text, &len);
++      if (f) {
++         nir_print_shader(nir, f);
++         fclose(f);
++         char hex[2 * 256 + 1] = "", m[256 + 1] = "";
++         for (size_t i = 0; i < known->len && i < 256; i++) {
++            snprintf(hex + 2 * i, 3, "%02x", known->bytes[i]);
++            m[i] = known->mask && !known->mask[i] ? '.' : 'k';
++            m[i + 1] = 0;
++         }
++         lapis_drm_log("spec nir %s: buffer %u, %zu chars:", entry, known->binding, len);
++         lapis_drm_log("  bytes %.104s", hex);
++         lapis_drm_log("  mask  %.52s", m);
++         char *line = text;
++         while (line && *line) {
++            char *nl = strchr(line, '\n');
++            if (nl)
++               *nl = 0;
++            for (size_t at = 0, n = strlen(line); at < n; at += 100)
++               lapis_drm_log("%s%.100s", at ? "    " : "  ", line + at);
++            line = nl ? nl + 1 : NULL;
++         }
++         free(text);
++      }
++   }
++   if (dump_nir) {
++      char *text = NULL;
++      size_t len = 0;
++      FILE *f = open_memstream(&text, &len);
++      if (f) {
++         nir_print_shader(nir, f);
++         fclose(f);
++         st->nir_text = text;
++      }
++   }
++   /* its size as panfrost gets it (said for a slow stage) */
++   unsigned nir_size_instrs = 0, nir_size_blocks = 0, nir_size_loops = 0;
++   nir_foreach_function_impl(impl, nir) {
++      nir_foreach_block(block, impl) {
++         nir_size_blocks++;
++         nir_foreach_instr(instr, block)
++            nir_size_instrs++;
++         nir_cf_node *next = nir_cf_node_next(&block->cf_node);
++         if (next && next->type == nir_cf_node_loop)
++            nir_size_loops++;
++      }
++   }
++   st->nir_instrs = nir_size_instrs;
++   snprintf(st->entry, sizeof(st->entry), "%s", entry);
++   int64_t profile_prepare = os_time_get_nano();
++   ralloc_steal(NULL, nir);
++   ralloc_free(mem);
++   struct pipe_shader_state ss = { .type = PIPE_SHADER_IR_NIR, .ir.nir = nir };
++   lapis_lock(gpu, __func__);
++   st->cso = want == MESA_SHADER_VERTEX ? gpu->ctx->create_vs_state(gpu->ctx, &ss)
++                                        : gpu->ctx->create_fs_state(gpu->ctx, &ss);
++   lapis_unlock(gpu);
++   int64_t profile_cso = os_time_get_nano();
++   static unsigned profile_count;
++   if (profile_cso - profile_start > 200000000ll && profile_count < 40)
++      lapis_drm_log("slow stage %s: %u NIR instructions, %u blocks, %u loops", entry, nir_size_instrs, nir_size_blocks,
++                    nir_size_loops);
++   if (profile_cso - profile_start > 200000000ll && profile_count++ < 40)
++      lapis_drm_log("slow stage %s: AIR %lldms opt %lldms prep %lldms CSO %lldms rounds %u", entry,
++                    (long long)((profile_air-profile_start)/1000000), (long long)((profile_opt-profile_air)/1000000),
++                    (long long)((profile_prepare-profile_opt)/1000000), (long long)((profile_cso-profile_prepare)/1000000), rounds);
++   if (!st->cso) {
++      snprintf(error, error_size, "%s: panfrost refused the shader", entry);
++      return false;
++   }
++   return true;
++}
++
++PUBLIC void
++lapis_gpu_render_free(struct lapis_gpu *gpu, struct lapis_gpu_render *r)
++{
++   if (!r)
++      return;
++   lapis_lock(gpu, __func__);
++   if (r->vs.cso)
++      gpu->ctx->delete_vs_state(gpu->ctx, r->vs.cso);
++   if (r->fs.cso)
++      gpu->ctx->delete_fs_state(gpu->ctx, r->fs.cso);
++   for (unsigned i = 0; i < LAPIS_GPU_MAX_SAMPLERS; i++) {
++      if (r->vs.inline_sampler[i])
++         gpu->ctx->delete_sampler_state(gpu->ctx, r->vs.inline_sampler[i]);
++      if (r->fs.inline_sampler[i])
++         gpu->ctx->delete_sampler_state(gpu->ctx, r->fs.inline_sampler[i]);
++   }
++   lapis_unlock(gpu);
++   free(r->vs.nir_text);
++   free(r->fs.nir_text);
++   free(r);
++}
++
++/* a stage's NIR as text into OUT (cut at SIZE - 1); its whole length */
++PUBLIC size_t
++lapis_gpu_render_nir(struct lapis_gpu_render *r, int fragment, char *out, size_t size)
++{
++   const char *t = r ? (fragment ? r->fs.nir_text : r->vs.nir_text) : NULL;
++   if (!t)
++      t = "";
++   if (size)
++      snprintf(out, size, "%s", t);
++   return strlen(t);
++}
++
++/* MTLBlendFactor -> PIPE_BLENDFACTOR_x */
++static unsigned
++mtl_blend_factor(unsigned f)
++{
++   static const unsigned t[] = {
++      PIPE_BLENDFACTOR_ZERO, PIPE_BLENDFACTOR_ONE, PIPE_BLENDFACTOR_SRC_COLOR, PIPE_BLENDFACTOR_INV_SRC_COLOR,
++      PIPE_BLENDFACTOR_SRC_ALPHA, PIPE_BLENDFACTOR_INV_SRC_ALPHA, PIPE_BLENDFACTOR_DST_COLOR,
++      PIPE_BLENDFACTOR_INV_DST_COLOR, PIPE_BLENDFACTOR_DST_ALPHA, PIPE_BLENDFACTOR_INV_DST_ALPHA,
++      PIPE_BLENDFACTOR_SRC_ALPHA_SATURATE, PIPE_BLENDFACTOR_CONST_COLOR, PIPE_BLENDFACTOR_INV_CONST_COLOR,
++      PIPE_BLENDFACTOR_CONST_ALPHA, PIPE_BLENDFACTOR_INV_CONST_ALPHA, PIPE_BLENDFACTOR_SRC1_COLOR,
++      PIPE_BLENDFACTOR_INV_SRC1_COLOR, PIPE_BLENDFACTOR_SRC1_ALPHA, PIPE_BLENDFACTOR_INV_SRC1_ALPHA,
++   };
++   return f < ARRAY_SIZE(t) ? t[f] : PIPE_BLENDFACTOR_ONE;
++}
++
++PUBLIC struct lapis_gpu_render *lapis_gpu_render_new2(struct lapis_gpu *gpu, const void *vs, size_t vs_size,
++                                                      const char *vs_entry, const void *fs, size_t fs_size,
++                                                      const char *fs_entry, const struct lapis_gpu_render_desc *desc,
++                                                      char *error, size_t error_size);
++
++/* the known buffer render_new3 hands its fragment stage (render_new2 none); per thread, as pipelines are made on many */
++static __thread const struct lapis_known *lapis_render_known;
++
++PUBLIC struct lapis_gpu_render *lapis_gpu_render_new3(struct lapis_gpu *gpu, const void *vs, size_t vs_size,
++                                                      const void *fs, size_t fs_size,
++                                                      const struct lapis_gpu_render_desc *desc, unsigned binding,
++                                                      const void *bytes, const uint8_t *mask, size_t len, char *error,
++                                                      size_t error_size);
++PUBLIC int lapis_gpu_control_bytes(const void *fs, size_t fs_size, const struct lapis_gpu_constant *consts,
++                                   unsigned num_consts, unsigned binding, size_t len, uint8_t *mask);
++PUBLIC int lapis_gpu_fs_probe(const void *fs, size_t fs_size, const struct lapis_gpu_constant *consts,
++                              unsigned num_consts, unsigned *instrs, unsigned *color_writes, int *binding,
++                              unsigned *len, uint8_t mask[256]);
++
++PUBLIC struct lapis_gpu_render *
++lapis_gpu_render_new3(struct lapis_gpu *gpu, const void *vs, size_t vs_size, const void *fs, size_t fs_size,
++                      const struct lapis_gpu_render_desc *desc, unsigned binding, const void *bytes, const uint8_t *mask,
++                      size_t len, char *error, size_t error_size)
++{
++   struct lapis_known k = { binding, bytes, mask, len };
++   lapis_render_known = &k;
++   struct lapis_gpu_render *r = lapis_gpu_render_new2(gpu, vs, vs_size, NULL, fs, fs_size, NULL, desc, error, error_size);
++   lapis_render_known = NULL;
++   return r;
++}
++
++/*
++ * What a fragment function is before panfrost sees it (no CSO made, nothing compiled): INSTRS, its NIR instructions
++ * after the cheap clean-ups; COLOR_WRITES, its [[color(n)]] outputs; BINDING and LEN, the lowest [[buffer(n)]] of
++ * constant address space it declares 1 to 256 bytes of (-1: none), and MASK, which of those bytes its branches depend
++ * on. 0, or -1 when the function does not translate. (G4: an uber shader is specialised on that buffer from the
++ * first draw, its whole never compiled: that took panfrost 15 to 130 s a pipeline.)
++ */
++PUBLIC int
++lapis_gpu_fs_probe(const void *fs, size_t fs_size, const struct lapis_gpu_constant *consts, unsigned num_consts,
++                   unsigned *instrs, unsigned *color_writes, int *binding, unsigned *len, uint8_t mask[256])
++{
++   struct lapis_gpu *gpu = lapis_gpu_open();
++   *instrs = 0;
++   *color_writes = 0;
++   *binding = -1;
++   *len = 0;
++   memset(mask, 0, 256);
++   if (!gpu)
++      return -1;
++   void *mem = ralloc_context(NULL);
++   struct air_shader_info info;
++   struct air_to_nir_options opts;
++   const char *why = NULL;
++   memset(&info, 0, sizeof(info));
++   memset(&opts, 0, sizeof(opts));
++   fill_constants(mem, fs, fs_size, consts, num_consts, &opts);
++   nir_shader *nir = air_to_nir(mem, fs, fs_size, NULL, &opts, gpu->screen->nir_options[MESA_SHADER_FRAGMENT], &info,
++                                &why);
++   if (!nir || nir->info.stage != MESA_SHADER_FRAGMENT) {
++      ralloc_free(mem);
++      return -1;
++   }
++   nir_shader *pristine = nir;
++   nir = nir_shader_clone(mem, pristine);
++   nir_foreach_shader_out_variable(var, nir) {
++      if (var->data.location == FRAG_RESULT_COLOR)
++         *color_writes = 0xff;
++      else if (var->data.location >= FRAG_RESULT_DATA0 && var->data.location < FRAG_RESULT_DATA0 + 8)
++         *color_writes |= 1u << (var->data.location - FRAG_RESULT_DATA0);
++   }
++   for (unsigned i = 0; i < info.num_resources; i++) {
++      const struct air_resource *r = &info.resources[i];
++      if (r->kind == AIR_RESOURCE_CONSTANT_BUFFER && r->size && r->size <= 256 &&
++          (*binding < 0 || r->index < (unsigned)*binding)) {
++         *binding = (int)r->index;
++         *len = r->size;
++      }
++   }
++   NIR_PASS(_, nir, nir_lower_system_values);
++   NIR_PASS(_, nir, nir_opt_copy_prop);
++   NIR_PASS(_, nir, nir_opt_constant_folding);
++   NIR_PASS(_, nir, nir_opt_dce);
++   nir_foreach_function_impl(impl, nir) {
++      nir_index_ssa_defs(impl);
++      BITSET_WORD *seen = rzalloc_array(mem, BITSET_WORD, BITSET_WORDS(impl->ssa_alloc));
++      nir_foreach_block(block, impl) {
++         nir_foreach_instr(instr, block)
++            (*instrs)++;
++         nir_if *nif = nir_block_get_following_if(block);
++         if (nif && *binding >= 0)
++            mark_control(nif->condition.ssa, (unsigned)*binding, *len, mask, seen, 0);
++      }
++   }
++   /* an uber shader's translation is kept for its specialisations (the adapter's threshold: 2048) */
++   ralloc_free(nir);
++   if (!(*instrs >= 2048 && *binding >= 0 && fs_cache_put(fs_key(fs, fs_size, consts, num_consts), fs_size, pristine, &info)))
++      ralloc_free(mem);
++   return 0;
++}
++
++/* which of the LEN bytes of the fragment function's [[buffer(BINDING)]] its branches depend on: 0, MASK filled; -1 */
++PUBLIC int
++lapis_gpu_control_bytes(const void *fs, size_t fs_size, const struct lapis_gpu_constant *consts, unsigned num_consts,
++                        unsigned binding, size_t len, uint8_t *mask)
++{
++   struct lapis_gpu *gpu = lapis_gpu_open();
++   if (!gpu || !mask)
++      return -1;
++   memset(mask, 0, len);
++   void *mem = ralloc_context(NULL);
++   struct air_shader_info info;
++   struct air_to_nir_options opts;
++   const char *why = NULL;
++   memset(&info, 0, sizeof(info));
++   memset(&opts, 0, sizeof(opts));
++   fill_constants(mem, fs, fs_size, consts, num_consts, &opts);
++   nir_shader *nir = air_to_nir(mem, fs, fs_size, NULL, &opts, gpu->screen->nir_options[MESA_SHADER_FRAGMENT], &info,
++                                &why);
++   if (!nir) {
++      ralloc_free(mem);
++      return -1;
++   }
++   NIR_PASS(_, nir, nir_lower_system_values);
++   NIR_PASS(_, nir, nir_opt_copy_prop);
++   NIR_PASS(_, nir, nir_opt_constant_folding);
++   NIR_PASS(_, nir, nir_opt_dce);
++   nir_foreach_function_impl(impl, nir) {
++      nir_index_ssa_defs(impl);
++      BITSET_WORD *seen = rzalloc_array(mem, BITSET_WORD, BITSET_WORDS(impl->ssa_alloc));
++      nir_foreach_block(block, impl) {
++         nir_if *nif = nir_block_get_following_if(block);
++         if (nif)
++            mark_control(nif->condition.ssa, binding, len, mask, seen, 0);
++      }
++   }
++   ralloc_free(mem);
++   return 0;
++}
++
++PUBLIC struct lapis_gpu_render *
++lapis_gpu_render_new2(struct lapis_gpu *gpu, const void *vs, size_t vs_size, const char *vs_entry, const void *fs,
++                      size_t fs_size, const char *fs_entry, const struct lapis_gpu_render_desc *desc, char *error,
++                      size_t error_size)
++{
++   struct lapis_gpu_render *r = calloc(1, sizeof(*r));
++   if (!stage_new(gpu, &r->vs, MESA_SHADER_VERTEX, vs, vs_size, vs_entry, r, desc, desc, NULL, error, error_size) ||
++       !stage_new(gpu, &r->fs, MESA_SHADER_FRAGMENT, fs, fs_size, fs_entry, NULL, NULL, desc, lapis_render_known, error,
++                  error_size)) {
++      lapis_gpu_render_free(gpu, r);
++      return NULL;
++   }
++   static const unsigned op[] = { PIPE_BLEND_ADD, PIPE_BLEND_SUBTRACT, PIPE_BLEND_REVERSE_SUBTRACT,
++                                  PIPE_BLEND_MIN, PIPE_BLEND_MAX };
++   if (desc && desc->num_rt) {
++      /* every attachment its own; one the fragment function does not write is left as it is (Metal's rule) */
++      r->blend.independent_blend_enable = 1;
++      for (unsigned i = 0; i < 8; i++) {
++         unsigned m = desc->rt[i].write_mask;
++         struct pipe_rt_blend_state *b = &r->blend.rt[i];
++         b->colormask = (r->fs.color_writes & (1u << i)) ?
++                        (((m & 8) ? PIPE_MASK_R : 0) | ((m & 4) ? PIPE_MASK_G : 0) |
++                         ((m & 2) ? PIPE_MASK_B : 0) | ((m & 1) ? PIPE_MASK_A : 0)) : 0;
++         if (desc->rt[i].blend_enabled) {
++            b->blend_enable = 1;
++            b->rgb_func = op[desc->rt[i].rgb_op % 5];
++            b->alpha_func = op[desc->rt[i].alpha_op % 5];
++            b->rgb_src_factor = mtl_blend_factor(desc->rt[i].src_rgb);
++            b->rgb_dst_factor = mtl_blend_factor(desc->rt[i].dst_rgb);
++            b->alpha_src_factor = mtl_blend_factor(desc->rt[i].src_alpha);
++            b->alpha_dst_factor = mtl_blend_factor(desc->rt[i].dst_alpha);
++         }
++      }
++      return r;
++   }
++   /* colour attachment 0's blending; MTLColorWriteMask is RGBA from bit 3 down */
++   unsigned wm = desc ? desc->write_mask : 0xf;
++   r->blend.rt[0].colormask = ((wm & 8) ? PIPE_MASK_R : 0) | ((wm & 4) ? PIPE_MASK_G : 0) |
++                              ((wm & 2) ? PIPE_MASK_B : 0) | ((wm & 1) ? PIPE_MASK_A : 0);
++   if (desc && desc->blend_enabled) {
++      r->blend.rt[0].blend_enable = 1;
++      r->blend.rt[0].rgb_func = op[desc->rgb_op % 5];
++      r->blend.rt[0].alpha_func = op[desc->alpha_op % 5];
++      r->blend.rt[0].rgb_src_factor = mtl_blend_factor(desc->src_rgb);
++      r->blend.rt[0].rgb_dst_factor = mtl_blend_factor(desc->dst_rgb);
++      r->blend.rt[0].alpha_src_factor = mtl_blend_factor(desc->src_alpha);
++      r->blend.rt[0].alpha_dst_factor = mtl_blend_factor(desc->dst_alpha);
++   }
++   return r;
++}
++
++PUBLIC struct lapis_gpu_render *
++lapis_gpu_render_new(struct lapis_gpu *gpu, const void *vs, size_t vs_size, const char *vs_entry, const void *fs,
++                     size_t fs_size, const char *fs_entry, char *error, size_t error_size)
++{
++   return lapis_gpu_render_new2(gpu, vs, vs_size, vs_entry, fs, fs_size, fs_entry, NULL, error, error_size);
++}
++
++/* the render pass state the draws use, kept from lapis_gpu_pass_begin */
++static struct cso_context *lapis_cso;
++static unsigned pass_w, pass_h;
++
++/* Metal's viewport (origin at the top left, depth near..far) */
++static void
++set_viewport(double x, double y, double w, double h, double znear, double zfar)
++{
++   struct pipe_viewport_state vp = {
++      .scale = { (float)(w / 2), (float)(-h / 2), (float)(zfar - znear) },
++      .translate = { (float)(x + w / 2), (float)(y + h / 2), (float)znear },
++      .swizzle_x = PIPE_VIEWPORT_SWIZZLE_POSITIVE_X,
++      .swizzle_y = PIPE_VIEWPORT_SWIZZLE_POSITIVE_Y,
++      .swizzle_z = PIPE_VIEWPORT_SWIZZLE_POSITIVE_Z,
++      .swizzle_w = PIPE_VIEWPORT_SWIZZLE_POSITIVE_W,
++   };
++   cso_set_viewport(lapis_cso, &vp);
++}
++
++PUBLIC void lapis_gpu_viewport(struct lapis_gpu *gpu, const double v[6]);
++PUBLIC void lapis_gpu_scissor(struct lapis_gpu *gpu, unsigned x, unsigned y, unsigned w, unsigned h);
++PUBLIC void lapis_gpu_blend_color(struct lapis_gpu *gpu, const float rgba[4]);
++PUBLIC int lapis_gpu_draw2(struct lapis_gpu *gpu, struct lapis_gpu_render *r, const struct lapis_gpu_draw_args *a);
++
++/* MTLViewport: originX, originY, width, height, znear, zfar (after pass_begin) */
++PUBLIC void
++lapis_gpu_viewport(struct lapis_gpu *gpu, const double v[6])
++{
++   lapis_lock(gpu, __func__);
++   if (lapis_cso)
++      set_viewport(v[0], v[1], v[2], v[3], v[4], v[5]);
++   lapis_unlock(gpu);
++}
++
++PUBLIC void
++lapis_gpu_scissor(struct lapis_gpu *gpu, unsigned x, unsigned y, unsigned w, unsigned h)
++{
++   unsigned x1 = MIN2(x + w, pass_w), y1 = MIN2(y + h, pass_h);
++   struct pipe_scissor_state sc = { (uint16_t)MIN2(x, x1), (uint16_t)MIN2(y, y1), (uint16_t)x1, (uint16_t)y1 };
++   lapis_lock(gpu, __func__);
++   gpu->ctx->set_scissor_states(gpu->ctx, 0, 1, &sc);
++   lapis_unlock(gpu);
++}
++
++PUBLIC void
++lapis_gpu_blend_color(struct lapis_gpu *gpu, const float rgba[4])
++{
++   struct pipe_blend_color c = { { rgba[0], rgba[1], rgba[2], rgba[3] } };
++   lapis_lock(gpu, __func__);
++   gpu->ctx->set_blend_color(gpu->ctx, &c);
++   lapis_unlock(gpu);
++}
++
++/*
++ * A pass over up to 8 colour attachments (Metal's colorAttachments[0..7]; NULL: none there), each cleared to its colour
++ * when CLEAR has its bit. The pass is as big as the smallest attachment. 0, or -1 without attachment 0.
++ */
++PUBLIC int lapis_gpu_pass_begin2(struct lapis_gpu *gpu, struct lapis_gpu_tex *const targets[8], unsigned clear,
++                                 const double colors[8][4]);
++/* the [[color(n)]] outputs a pipeline's fragment function writes, one bit each */
++PUBLIC unsigned lapis_gpu_render_color_writes(struct lapis_gpu_render *r);
++PUBLIC int lapis_gpu_render_describe(struct lapis_gpu_render *r, char *out, size_t size);
++PUBLIC uint32_t lapis_gpu_submits(void);
++PUBLIC void lapis_gpu_discard(struct lapis_gpu *gpu, struct lapis_gpu_tex *t);
++
++/* an attachment of the pass begun whose contents need not be stored (Metal's StoreActionDontCare): panfrost leaves it
++ * out of the pass's write-back (G4: CoreAnimation's mask attachments, written and read back every pass for nothing) */
++PUBLIC void
++lapis_gpu_discard(struct lapis_gpu *gpu, struct lapis_gpu_tex *t)
++{
++   if (!t)
++      return;
++   lapis_lock(gpu, __func__);
++   gpu->ctx->invalidate_resource(gpu->ctx, t->res);
++   lapis_unlock(gpu);
++}
++
++/* the GPU submissions made so far (lapis-drm's count) */
++PUBLIC uint32_t
++lapis_gpu_submits(void)
++{
++   return lapis_drm_submits();
++}
++
++/* "VS(n)+FS(n)": the stages' entry points and NIR sizes (a slow command buffer's draws, G4) */
++PUBLIC int
++lapis_gpu_render_describe(struct lapis_gpu_render *r, char *out, size_t size)
++{
++   if (!r)
++      return snprintf(out, size, "?");
++   return snprintf(out, size, "%s(%u)+%s(%u)", r->vs.entry, r->vs.nir_instrs, r->fs.entry, r->fs.nir_instrs);
++}
++
++PUBLIC unsigned
++lapis_gpu_render_color_writes(struct lapis_gpu_render *r)
++{
++   return r ? r->fs.color_writes : 0;
++}
++
++PUBLIC int
++lapis_gpu_pass_begin(struct lapis_gpu *gpu, struct lapis_gpu_tex *target, int clear, const double rgba[4])
++{
++   struct lapis_gpu_tex *t[8] = { target };
++   double c[8][4];
++   memset(c, 0, sizeof(c));
++   if (rgba)
++      memcpy(c[0], rgba, sizeof(c[0]));
++   return lapis_gpu_pass_begin2(gpu, t, clear ? 1 : 0, c);
++}
++
++/* ... each attachment's mip level LEVELS[i] (NULL: 0); the pass is as big as the smallest of those levels */
++PUBLIC int lapis_gpu_pass_begin3(struct lapis_gpu *gpu, struct lapis_gpu_tex *const targets[8], const unsigned levels[8],
++                                 unsigned clear, const double colors[8][4]);
++
++PUBLIC int
++lapis_gpu_pass_begin2(struct lapis_gpu *gpu, struct lapis_gpu_tex *const targets[8], unsigned clear,
++                      const double colors[8][4])
++{
++   return lapis_gpu_pass_begin3(gpu, targets, NULL, clear, colors);
++}
++
++PUBLIC int
++lapis_gpu_pass_begin3(struct lapis_gpu *gpu, struct lapis_gpu_tex *const targets[8], const unsigned levels[8],
++                      unsigned clear, const double colors[8][4])
++{
++   struct lapis_gpu_tex *target = targets[0];
++   if (!target)
++      return -1;
++   for (unsigned i = 0; i < 8; i++)
++      if (targets[i] && levels && levels[i] > targets[i]->res->last_level)
++         return -1;
++   lapis_lock(gpu, __func__);
++   if (!lapis_cso)
++      lapis_cso = cso_create_context(gpu->ctx, 0);
++   struct pipe_framebuffer_state fb;
++   memset(&fb, 0, sizeof(fb));
++   fb.width = UINT16_MAX;
++   fb.height = UINT16_MAX;
++   fb.layers = 1;
++   for (unsigned i = 0; i < 8; i++) {
++      if (!targets[i])
++         continue;
++      unsigned level = levels ? levels[i] : 0;
++      fb.nr_cbufs = i + 1;
++      fb.cbufs[i].format = targets[i]->res->format;
++      fb.cbufs[i].texture = targets[i]->res;
++      fb.cbufs[i].level = (uint8_t)level;
++      fb.width = MIN2(fb.width, u_minify(targets[i]->width, level));
++      fb.height = MIN2(fb.height, u_minify(targets[i]->height, level));
++   }
++   cso_set_framebuffer(lapis_cso, &fb);
++   pass_w = fb.width;
++   pass_h = fb.height;
++
++   struct pipe_blend_state blend;
++   memset(&blend, 0, sizeof(blend));
++   blend.rt[0].colormask = PIPE_MASK_RGBA;
++   struct pipe_rasterizer_state rast;
++   memset(&rast, 0, sizeof(rast));
++   rast.cull_face = PIPE_FACE_NONE;
++   rast.half_pixel_center = 1;
++   rast.bottom_edge_rule = 1;
++   rast.depth_clip_near = 1;
++   rast.depth_clip_far = 1;
++   rast.clip_halfz = 1;
++   rast.scissor = 1;
++   struct pipe_depth_stencil_alpha_state dsa;
++   memset(&dsa, 0, sizeof(dsa));
++   cso_set_blend(lapis_cso, &blend);
++   cso_set_rasterizer(lapis_cso, &rast);
++   cso_set_depth_stencil_alpha(lapis_cso, &dsa);
++   set_viewport(0, 0, pass_w, pass_h, 0, 1);
++   struct pipe_scissor_state sc = { 0, 0, (uint16_t)pass_w, (uint16_t)pass_h };
++   gpu->ctx->set_scissor_states(gpu->ctx, 0, 1, &sc);
++   struct cso_velems_state velems;
++   memset(&velems, 0, sizeof(velems));
++   cso_set_vertex_elements(lapis_cso, &velems);
++   for (unsigned i = 0; i < 8; i++) {
++      if (!targets[i] || !(clear & (1u << i)))
++         continue;
++      union pipe_color_union color = { .f = { (float)colors[i][0], (float)colors[i][1], (float)colors[i][2],
++                                              (float)colors[i][3] } };
++      if (mtl_format_is_xr(targets[i]->mtl_format)) {
++         float x[4] = { (float)colors[i][2], (float)colors[i][1], (float)colors[i][0], (float)colors[i][3] };
++         for (unsigned k = 0; k < 4; k++)
++            color.f[k] = (float)(LAPIS_XR_A * x[k] + LAPIS_XR_B);
++      }
++      if (util_format_is_pure_uint(targets[i]->res->format) || util_format_is_pure_sint(targets[i]->res->format)) {
++         for (unsigned k = 0; k < 4; k++)
++            color.ui[k] = (uint32_t)colors[i][k];
++      }
++      gpu->ctx->clear(gpu->ctx, PIPE_CLEAR_COLOR0 << i, 0xf, 0, NULL, &color, 0.0, 0);
++   }
++   lapis_unlock(gpu);
++   return 0;
++}
++
++/* a texture's sampler view, made the first time a shader reads it (lock held) */
++static struct pipe_sampler_view *
++tex_view(struct lapis_gpu *gpu, struct lapis_gpu_tex *t)
++{
++   if (!t->view) {
++      struct pipe_sampler_view templ;
++      u_sampler_view_default_template(&templ, t->res, t->res->format);
++      t->view = gpu->ctx->create_sampler_view(gpu->ctx, t->res, &templ);
++   }
++   return t->view;
++}
++
++/* Metal's null texture: a 1x1 zero texture (nir_air.h, air_resource.null_texture) */
++static struct pipe_sampler_view *
++null_view(struct lapis_gpu *gpu)
++{
++   static struct lapis_gpu_tex *t;
++   if (!t) {
++      struct pipe_resource templ = {
++         .target = PIPE_TEXTURE_2D, .format = PIPE_FORMAT_R8G8B8A8_UNORM, .width0 = 1, .height0 = 1,
++         .depth0 = 1, .array_size = 1, .bind = PIPE_BIND_SAMPLER_VIEW, .usage = PIPE_USAGE_DEFAULT,
++      };
++      t = calloc(1, sizeof(*t));
++      t->res = gpu->screen->resource_create(gpu->screen, &templ);
++      t->width = t->height = 1;
++      t->bpp = 4;
++      static const uint32_t zero = 0;
++      struct pipe_box box;
++      u_box_2d(0, 0, 1, 1, &box);
++      gpu->ctx->texture_subdata(gpu->ctx, t->res, 0, PIPE_MAP_WRITE, &box, &zero, 4, 0);
++   }
++   return tex_view(gpu, t);
++}
++
++/* the sampler Metal binds when none is: nearest, clamp to edge, normalized */
++static void *
++default_sampler(struct lapis_gpu *gpu)
++{
++   static void *s;
++   if (!s) {
++      struct pipe_sampler_state st = {
++         .wrap_s = PIPE_TEX_WRAP_CLAMP_TO_EDGE, .wrap_t = PIPE_TEX_WRAP_CLAMP_TO_EDGE,
++         .wrap_r = PIPE_TEX_WRAP_CLAMP_TO_EDGE, .min_img_filter = PIPE_TEX_FILTER_NEAREST,
++         .mag_img_filter = PIPE_TEX_FILTER_NEAREST, .min_mip_filter = PIPE_TEX_MIPFILTER_NONE,
++      };
++      s = gpu->ctx->create_sampler_state(gpu->ctx, &st);
++   }
++   return s;
++}
++
++/* a stage's resources by Metal index; 0, or what is missing:
++ * 1000 + a device buffer, 4000 + a constant buffer,
++ * 2000 + a texture, 3000 + a sampler (the fragment stage adds 10000). */
++static int
++bind_stage(struct lapis_gpu *gpu, mesa_shader_stage stage, const struct lapis_gpu_stage *st,
++           struct lapis_gpu_buf *const *bufs, const uint64_t *offsets, unsigned num_bufs,
++           struct lapis_gpu_tex *const *texes, void *const *samplers)
++{
++   struct pipe_shader_buffer ssbo[32];
++   struct pipe_sampler_view *views[LAPIS_GPU_MAX_TEXTURES + 1];
++   void *samp[LAPIS_GPU_MAX_SAMPLERS];
++   unsigned num_ssbo = 0, writable = 0, num_views = 0, num_samp = 0;
++   memset(ssbo, 0, sizeof(ssbo));
++   memset(views, 0, sizeof(views));
++   memset(samp, 0, sizeof(samp));
++   for (unsigned i = 0; i < st->num_res; i++) {
++      unsigned idx = st->res[i].index;
++      int kind = st->res[i].kind;
++      if (kind == AIR_RESOURCE_TEXTURE) {
++         if (idx > LAPIS_GPU_MAX_TEXTURES)
++            return 2000 + (int)idx;
++         if (st->res[i].null_texture)
++            views[idx] = null_view(gpu);
++         else if (texes && idx < LAPIS_GPU_MAX_TEXTURES && texes[idx])
++            views[idx] = tex_view(gpu, texes[idx]);
++         else
++            return 2000 + (int)idx;
++         num_views = MAX2(num_views, idx + 1);
++         continue;
++      }
++      if (kind == AIR_RESOURCE_SAMPLER) {
++         if (idx >= LAPIS_GPU_MAX_SAMPLERS)
++            return 3000 + (int)idx;
++         samp[idx] = st->inline_sampler[idx] ? st->inline_sampler[idx]
++                     : (samplers && samplers[idx]) ? samplers[idx] : default_sampler(gpu);
++         num_samp = MAX2(num_samp, idx + 1);
++         continue;
++      }
++      if (kind != AIR_RESOURCE_DEVICE_BUFFER && kind != AIR_RESOURCE_CONSTANT_BUFFER)
++         continue;
++      if (idx >= num_bufs || idx >= 32 || !bufs[idx])
++         return (kind == AIR_RESOURCE_CONSTANT_BUFFER ? 4000 : 1000) + (int)idx;
++      uint64_t off = offsets ? offsets[idx] : 0;
++      if (kind == AIR_RESOURCE_DEVICE_BUFFER) {
++         ssbo[idx].buffer = bufs[idx]->res;
++         ssbo[idx].buffer_offset = (unsigned)off;
++         ssbo[idx].buffer_size = (unsigned)(bufs[idx]->size - off);
++         if (st->res[i].write)
++            writable |= 1u << idx;
++         if (idx + 1 > num_ssbo)
++            num_ssbo = idx + 1;
++      } else {
++         struct pipe_constant_buffer cb = {
++            .buffer = bufs[idx]->res,
++            .buffer_offset = (unsigned)off,
++            .buffer_size = (unsigned)(bufs[idx]->size - off),
++         };
++         gpu->ctx->set_constant_buffer(gpu->ctx, stage, idx + LAPIS_UBO_SHIFT, &cb);
++      }
++   }
++   /* a sampled texture with no sampler resource at its slot still needs one there */
++   for (unsigned i = 0; i < num_views && i < LAPIS_GPU_MAX_SAMPLERS; i++) {
++      if (!samp[i]) {
++         samp[i] = default_sampler(gpu);
++         num_samp = MAX2(num_samp, i + 1);
++      }
++   }
++   if (num_ssbo)
++      gpu->ctx->set_shader_buffers(gpu->ctx, stage, 0, num_ssbo, ssbo, writable);
++   if (num_views)
++      gpu->ctx->set_sampler_views(gpu->ctx, stage, 0, num_views, 0, views);
++   if (num_samp) {
++      for (unsigned i = 0; i < num_samp; i++)
++         if (!samp[i])
++            samp[i] = default_sampler(gpu);
++      gpu->ctx->bind_sampler_states(gpu->ctx, stage, 0, num_samp, samp);
++   }
++   return 0;
++}
++
++/* a draw: 0, or -1 when something a shader uses is not bound (nothing drawn) */
++PUBLIC int
++lapis_gpu_draw2(struct lapis_gpu *gpu, struct lapis_gpu_render *r, const struct lapis_gpu_draw_args *a)
++{
++   static const enum mesa_prim prims[] = { MESA_PRIM_POINTS, MESA_PRIM_LINES, MESA_PRIM_LINE_STRIP,
++                                           MESA_PRIM_TRIANGLES, MESA_PRIM_TRIANGLE_STRIP };
++   if (!r || !lapis_cso || a->mtl_prim > 4 || !a->count)
++      return -1;
++   lapis_lock(gpu, __func__);
++   int missing = bind_stage(gpu, MESA_SHADER_VERTEX, &r->vs, a->vbufs, a->voffs, 31, a->vtex, a->vsamp);
++   if (!missing) {
++      missing = bind_stage(gpu, MESA_SHADER_FRAGMENT, &r->fs, a->fbufs, a->foffs, 31, a->ftex, a->fsamp);
++      missing = missing ? missing + 10000 : 0;   /* 1xxxx: the fragment stage's */
++   }
++   if (missing) {
++      lapis_unlock(gpu);
++      return -missing;   /* -(1000+i) a vertex buffer, -(2000+i) a vertex texture, -(1xxxx) the fragment stage's */
++   }
++   struct pipe_vertex_buffer vb[PIPE_MAX_ATTRIBS];
++   memset(vb, 0, sizeof(vb));
++   for (unsigned i = 0; i < r->num_vb; i++) {
++      struct lapis_gpu_buf *b = r->vb_buffer[i] == LAPIS_ZERO_VB ? zero_vb : a->vbufs[r->vb_buffer[i]];
++      if (!b) {
++         lapis_unlock(gpu);
++         return -1;
++      }
++      vb[i].buffer.resource = b->res;
++      vb[i].buffer_offset = r->vb_buffer[i] == LAPIS_ZERO_VB ? 0 : (unsigned)a->voffs[r->vb_buffer[i]];
++   }
++   cso_set_vertex_elements(lapis_cso, &r->velems);
++   cso_set_vertex_buffers(lapis_cso, r->num_vb, vb);
++   cso_set_blend(lapis_cso, &r->blend);
++   cso_set_vertex_shader_handle(lapis_cso, r->vs.cso);
++   cso_set_fragment_shader_handle(lapis_cso, r->fs.cso);
++   struct pipe_draw_info info;
++   memset(&info, 0, sizeof(info));
++   info.mode = prims[a->mtl_prim];
++   info.start_instance = a->base_instance;
++   info.instance_count = a->instances ? a->instances : 1;
++   struct pipe_draw_start_count_bias draw = { .start = a->start, .count = a->count, .index_bias = a->base_vertex };
++   if (a->ibuf) {
++      info.index_size = (uint16_t)(a->index_size == 2 ? 2 : 4);
++      info.index.resource = a->ibuf->res;
++      draw.start = (unsigned)(a->ioff / info.index_size);
++   }
++   cso_draw_vbo(lapis_cso, &info, 0, NULL, &draw, 1);
++   lapis_unlock(gpu);
++   return 0;
++}
++
++PUBLIC int
++lapis_gpu_draw(struct lapis_gpu *gpu, struct lapis_gpu_render *r, struct lapis_gpu_buf *const *vbufs,
++               const uint64_t *voffsets, struct lapis_gpu_buf *const *fbufs, const uint64_t *foffsets,
++               unsigned num_bufs, unsigned mtl_prim, unsigned start, unsigned count, unsigned instances)
++{
++   struct lapis_gpu_draw_args a;
++   memset(&a, 0, sizeof(a));
++   for (unsigned i = 0; i < num_bufs && i < 31; i++) {
++      a.vbufs[i] = vbufs[i];
++      a.fbufs[i] = fbufs[i];
++      a.voffs[i] = voffsets ? voffsets[i] : 0;
++      a.foffs[i] = foffsets ? foffsets[i] : 0;
++   }
++   a.mtl_prim = mtl_prim;
++   a.start = start;
++   a.count = count;
++   a.instances = instances;
++   return lapis_gpu_draw2(gpu, r, &a);
 +}
 diff -ruN a/src/gallium/targets/lapis/meson.build b/src/gallium/targets/lapis/meson.build
 --- a/src/gallium/targets/lapis/meson.build
@@ -413,7 +2950,7 @@ diff -ruN a/src/gallium/targets/lapis/meson.build b/src/gallium/targets/lapis/me
 +    inc_gallium_drivers,
 +  ],
 +  link_with : [libgallium],
-+  dependencies : [driver_panfrost, idep_nir, idep_mesautil, idep_xmlconfig, dep_libdrm],
++  dependencies : [driver_panfrost, idep_nir, idep_air, idep_mesautil, idep_xmlconfig, dep_libdrm],
 +  gnu_symbol_visibility : 'hidden',
 +  install : true,
 +)
@@ -493,6 +3030,47 @@ diff -ruN a/src/panfrost/lib/kmod/panthor_kmod.c b/src/panfrost/lib/kmod/panthor
  #include "pan_props.h"
  
  /* Maximum kmod BO label length, including NUL-terminator */
+@@ -536,6 +544,40 @@
+    if (drmPrimeFDToHandle(dev->fd, fd, &handle))
+       return NULL;
+ 
++#ifdef __APPLE__
++   /* lapis: a "dma-buf" is an IOSurface LapisGPU made a buffer of (lapis-drm's lapis_drm_surface): no lseek for its
++    * size, and no dma-buf to sync through -- it keeps its own syncobj like a buffer of ours (not IMPORTED), and
++    * lapis-drm keeps the CPU's caches right around it */
++   {
++      extern uint64_t lapis_drm_prime_size(uint32_t handle);
++      slot = util_sparse_array_get(&dev->handle_to_bo.array, handle);
++      if (!slot)
++         goto err_close_handle;
++      if (*slot) {
++         bo = *slot;
++         p_atomic_inc(&bo->refcnt);
++         return bo;
++      }
++      uint64_t lapis_size = lapis_drm_prime_size(handle);
++      if (!lapis_size)
++         goto err_close_handle;
++      bo = panthor_kmod_bo_import_handle(dev, handle, lapis_size);
++      if (!bo)
++         goto err_close_handle;
++      bo->flags &= ~PAN_KMOD_BO_FLAG_IMPORTED;
++      /* ... and its syncobj signalled, as a buffer of ours starts (DRM_SYNCOBJ_CREATE_SIGNALED): the import made it
++       * unsignalled, a container for a dma-buf's sync file, and the first submit naming the surface waited on it
++       * until lapis-drm gave up (hm5: panfrost_batch_submit failed: ETIME, nothing drawn) */
++      struct panthor_kmod_bo *pb = container_of(bo, struct panthor_kmod_bo, base);
++      drmSyncobjSignal(dev->fd, &pb->sync.handle, 1);
++      /* ... and that signal is its timeline's point 1 (lapis-drm takes a binary wait's point 0 as 1): the first job to
++       * use the buffer gets point 2, not a point already reached (which let the CPU read before the GPU was done) */
++      pb->sync.read_point = pb->sync.write_point = 1;
++      *slot = bo;
++      return bo;
++   }
++#endif
++
+    slot = util_sparse_array_get(&dev->handle_to_bo.array, handle);
+    if (!slot)
+       goto err_close_handle;
 diff -ruN a/src/util/u_endian.h b/src/util/u_endian.h
 --- a/src/util/u_endian.h
 +++ b/src/util/u_endian.h
@@ -505,3 +3083,137 @@ diff -ruN a/src/util/u_endian.h b/src/util/u_endian.h
  #include <endian.h>
  
  /* glibc */
+diff -ruN a/src/gallium/drivers/panfrost/pan_disk_cache.c b/src/gallium/drivers/panfrost/pan_disk_cache.c
+--- a/src/gallium/drivers/panfrost/pan_disk_cache.c
++++ b/src/gallium/drivers/panfrost/pan_disk_cache.c
+@@ -18,6 +18,11 @@
+ #include "pan_context.h"
+ #include "pan_trace.h"
+ 
++#ifdef __APPLE__
++#include <dlfcn.h>
++#include <mach-o/loader.h>
++#endif
++
+ #ifdef ENABLE_SHADER_CACHE
+ static bool debug = false;
+ #endif
+@@ -148,6 +153,30 @@
+ #ifdef ENABLE_SHADER_CACHE
+    const char *renderer = screen->base.get_name(&screen->base);
+ 
++   char timestamp[BLAKE3_HEX_LEN];
++#ifdef __APPLE__
++   /* lapis: no ELF build-id note in a Mach-O image: its LC_UUID, which the linker makes anew for every link, so a
++    * new build never takes an old build's shaders */
++   {
++      Dl_info info;
++      const struct mach_header_64 *mh = NULL;
++      if (dladdr((const void *)panfrost_disk_cache_init, &info) && info.dli_fbase)
++         mh = (const struct mach_header_64 *)info.dli_fbase;
++      const uint8_t *uuid = NULL;
++      if (mh && mh->magic == MH_MAGIC_64) {
++         const struct load_command *lc = (const struct load_command *)(mh + 1);
++         for (uint32_t i = 0; i < mh->ncmds && !uuid; i++) {
++            if (lc->cmd == LC_UUID)
++               uuid = ((const struct uuid_command *)lc)->uuid;
++            lc = (const struct load_command *)((const uint8_t *)lc + lc->cmdsize);
++         }
++      }
++      if (!uuid)
++         return;   /* no cache rather than a cache that could mix builds */
++      for (unsigned i = 0; i < 16; i++)
++         snprintf(timestamp + 2 * i, 3, "%02x", uuid[i]);
++   }
++#else
+    const struct build_id_note *note =
+       build_id_find_nhdr_for_addr(panfrost_disk_cache_init);
+    assert(note && build_id_length(note) == BUILD_ID_EXPECTED_HASH_LENGTH); /* sha1 */
+@@ -155,8 +184,8 @@
+    const uint8_t *id_sha1 = build_id_data(note);
+    assert(id_sha1);
+ 
+-   char timestamp[BLAKE3_HEX_LEN];
+    _mesa_sha1_format(timestamp, id_sha1);
++#endif
+ 
+    /* Consider any flags affecting the compile when caching */
+    uint64_t driver_flags = screen->dev.debug;
+diff -ruN a/src/panfrost/compiler/bifrost/bifrost_compile.c b/src/panfrost/compiler/bifrost/bifrost_compile.c
+--- a/src/panfrost/compiler/bifrost/bifrost_compile.c
++++ b/src/panfrost/compiler/bifrost/bifrost_compile.c
+@@ -4662,17 +4662,28 @@
+ 
+    /* If the CFG was one long chain, we would require |blocks|-1 iters to
+     * propagate the in_loop info all the way through.
++    *
++    * lapis: ... but it stops at the fixpoint -- an iteration that set nothing new -- and walks the blocks backwards, so
++    * a predecessor is mostly reached in the same pass. Run the |blocks|-1 iterations whatever happened, it was
++    * O(blocks^2) per loop header: CoreAnimation's biggest fragment shaders kept the window server in bi_spill_ssa for
++    * two minutes at a time (G4). The result is the same set.
+     */
+    for (uint32_t iter = 0; iter < ctx->num_blocks - 1; ++iter) {
+-      bi_foreach_block(ctx, block) {
++      bool changed = false;
++      bi_foreach_block_rev(ctx, block) {
++         if (BITSET_TEST(out, block->index))
++            continue;
+          bi_foreach_successor(block, succ) {
+             if ((succ == b || BITSET_TEST(out, succ->index)) &&
+                 BITSET_TEST(dominators, block->index)) {
+                BITSET_SET(out, block->index);
++               changed = true;
+                break;
+             }
+          }
+       }
++      if (!changed)
++         break;
+    }
+ }
+ 
+diff -ruN a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifrost/bi_ra.c
+--- a/src/panfrost/compiler/bifrost/bi_ra.c
++++ b/src/panfrost/compiler/bifrost/bi_ra.c
+@@ -1272,6 +1272,7 @@
+    unsigned max_iters = 2000;
+    /* Number of bytes of memory we've spilled into */
+    unsigned spill_count = ctx->info.tls_size;
++   bool ssa_spilled = false;   /* lapis */
+ 
+    if (ctx->arch >= 9)
+       va_lower_split_64bit(ctx);
+@@ -1291,13 +1292,20 @@
+          bi_print_shader(ctx, stderr);
+       }
+       unsigned register_demand = bi_calc_register_demand(ctx);
+-      if (register_demand > regs_to_use) {
++      /* lapis: a shader over the register file is spilled down to 48, not to all 64: spilled to exactly the file, what
++       * comes out of SSA (tied operands, vectors) did not fit and the graph allocator went round its spill-one-node loop,
++       * a full interference graph a round -- CoreAnimation's biggest fragment shaders, 25 s to 2 min in the window
++       * server (G4). A few more spills in those shaders, compiled at once. */
++      if (register_demand > regs_to_use && regs_to_use == BI_MAX_REGS)
++         regs_to_use = BI_MAX_REGS - 16;
++      if (register_demand > BI_MAX_REGS || register_demand > regs_to_use) {
+          /* spill registers if we can */
+          if (ctx->inputs->is_blend)
+             UNREACHABLE("Blend shaders may not spill");
+ 
+          bi_spill_ssa(ctx, regs_to_use);
+          spill_count += bi_lower_spill(ctx, spill_count);
++         ssa_spilled = true;
+ 
+          /* By default, we use packed TLS addressing on Valhall.
+           * We cannot cross 16 byte boundaries with packed TLS
+@@ -1319,8 +1327,9 @@
+    bi_coalesce_tied(ctx);
+    squeeze_index(ctx);
+ 
+-   /* Try with reduced register pressure to improve thread count */
+-   if (ctx->arch >= 7) {
++   /* Try with reduced register pressure to improve thread count -- lapis: not for a shader just spilled to fit the whole
++    * file, which cannot fit half of it: a full interference graph for nothing, ~10 s for CoreAnimation's biggest (G4) */
++   if (ctx->arch >= 7 && !ssa_spilled) {
+       l = bi_allocate_registers(ctx, &success, false);
+ 
+       if (success) {

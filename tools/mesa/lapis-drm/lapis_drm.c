@@ -19,6 +19,7 @@
  * still on their way, each with its submission) is theirs.
  */
 #include <errno.h>
+#include <fcntl.h>
 #include <mach/mach.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -59,6 +60,8 @@ extern kern_return_t IOConnectUnmapMemory64(io_connect_t connect, uint32_t memor
  * from memory. Slow for big buffers, correct for a start.
  */
 static void sync_all_maps(void);
+static void sync_maps(bool before_submit);
+static void surface_forget(uint32_t handle);
 
 #define LAPIS_WAIT              0x7d
 #define LAPIS_LOG               0x7f
@@ -102,6 +105,13 @@ drmOpenWithType(const char *name, const char *busid, int type)
 /* where the time goes (lapis v49f: 42 ms a clear, cache syncs only ~0.2 ms):
  * per request number, calls and time in the kernel, said every 500 calls */
 static struct { uint32_t calls; int64_t ns; } call_stats[256];
+/* group submissions made, for liblapis_gallium's lapis_gpu_submits (G4: which of a command buffer's pieces flushed) */
+static uint32_t lapis_submits;
+uint32_t
+lapis_drm_submits(void)
+{
+	return __atomic_load_n(&lapis_submits, __ATOMIC_RELAXED);
+}
 static uint32_t call_total;
 static int64_t now_ns(void);
 static void call_stats_say(void);
@@ -116,7 +126,9 @@ call(unsigned number, void *data, size_t size)
 	if (number < 256 && number != 0x7f) {
 		__atomic_add_fetch(&call_stats[number].calls, 1, __ATOMIC_RELAXED);
 		__atomic_add_fetch(&call_stats[number].ns, now_ns() - t0, __ATOMIC_RELAXED);
-		if (__atomic_add_fetch(&call_total, 1, __ATOMIC_RELAXED) % 500 == 0) {
+		/* (the first 20 000, then every million: g4l's wait loop said it 30 000 times and nothing else was left in the log) */
+		uint64_t total = __atomic_add_fetch(&call_total, 1, __ATOMIC_RELAXED);
+		if ((total % 500 == 0 && total <= 20000) || total % 1000000 == 0) {
 			call_stats_say();
 		}
 	}
@@ -189,14 +201,59 @@ now_ns(void)
 	return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
 }
 
+/*
+ * What is known done, per group: a group's submissions complete in order
+ * (one ring, each ends with a WAIT all and the store of its number), so once
+ * seq N is seen done every seq up to N is, without asking the kernel again
+ * (m6: every poll of a fence was a ~76 us round trip). gpu_progress says the
+ * GPU finished something this process has not synced its caches for since.
+ */
+static uint32_t known_done[64];
+static bool gpu_progress;
+
 /* submission (group, seq) done, waited for until DEADLINE (absolute CLOCK_MONOTONIC ns; 0: not at all) */
 static bool
 fence_done(uint32_t group, uint32_t seq, int64_t deadline)
 {
+	uint32_t *known = &known_done[group & 63];
+	if (seq == 0 || (int32_t)(__atomic_load_n(known, __ATOMIC_ACQUIRE) - seq) >= 0) {
+		return true;
+	}
 	int64_t left = deadline ? deadline - now_ns() : 0;
 	struct lapis_wait w = { .group_handle = group, .seq = seq, .timeout_ns = left > 0 ? left : 0 };
+	if (call(LAPIS_WAIT, &w, sizeof(w)) != 0) {
+		return false;
+	}
+	uint32_t was = __atomic_load_n(known, __ATOMIC_RELAXED);
+	while ((int32_t)(seq - was) > 0 &&
+	    !__atomic_compare_exchange_n(known, &was, seq, false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+	}
+	__atomic_store_n(&gpu_progress, true, __ATOMIC_RELEASE);
+	return true;
+}
 
-	return seq == 0 || call(LAPIS_WAIT, &w, sizeof(w)) == 0;
+/* after a wait: the caches, when the GPU finished something since the last sync */
+static void
+sync_after_wait(void)
+{
+	if (__atomic_exchange_n(&gpu_progress, false, __ATOMIC_ACQ_REL)) {
+		sync_maps(false);
+	}
+}
+
+/* instant probes (a deadline already past: Mesa's BO cache asking if a buffer is idle), by outcome */
+static uint32_t probe_stats[3];   /* done, busy, a point not submitted */
+
+static void
+probe_count(int outcome)
+{
+	uint32_t n = __atomic_add_fetch(&probe_stats[outcome], 1, __ATOMIC_RELAXED);
+	(void)n;
+	uint32_t total = probe_stats[0] + probe_stats[1] + probe_stats[2];
+	if (total % 200 == 0) {
+		lapis_drm_log("lapis-drm: %u instant probes: %u done, %u busy, %u not submitted", total, probe_stats[0],
+		    probe_stats[1], probe_stats[2]);
+	}
 }
 
 /* --- syncobjs (hakios's design, over (group, seq) fences) --- */
@@ -345,6 +402,7 @@ drmSyncobjQuery2(int fd, uint32_t *handles, uint64_t *points, uint32_t count, ui
 		points[i] = s != NULL ? s->reached : 0;
 	}
 	pthread_mutex_unlock(&syncobj_lock);
+	sync_after_wait();      /* (a point seen reached here may be read by the CPU next) */
 	return 0;
 }
 
@@ -360,11 +418,43 @@ drmSyncobjQuery(int fd, uint32_t *handles, uint64_t *points, uint32_t count)
  * point nothing is on its way to is waited for with WAIT_FOR_SUBMIT, an error
  * without (as Linux answers); WAIT_AVAILABLE: submitted is enough.
  */
+static int timeline_wait(int fd, uint32_t *handles, uint64_t *points, unsigned count, int64_t deadline, unsigned flags,
+    uint32_t *first);
+
+/* the wait, and any that took over a second said with what it waited for (G4: one draw held the GPU lock 132 s) */
 int
 drmSyncobjTimelineWait(int fd, uint32_t *handles, uint64_t *points, unsigned count, int64_t deadline, unsigned flags,
     uint32_t *first)
 {
+	int64_t t0 = now_ns();
+	int r = timeline_wait(fd, handles, points, count, deadline, flags, first);
+	int64_t took = now_ns() - t0;
+	if (took > 1000000000LL) {
+		static unsigned said;
+		if (said++ < 30) {
+			char line[110];
+			int at = snprintf(line, sizeof(line), "lapis-drm: wait %lld ms (r %d, flags %#x, all %u):", (long long)(took / 1000000),
+			    r, flags, count);
+			pthread_mutex_lock(&syncobj_lock);
+			for (unsigned i = 0; i < count && i < 3 && at < (int)sizeof(line) - 30; i++) {
+				struct syncobj *so = syncobj_of(handles[i]);
+				at += snprintf(line + at, sizeof(line) - at, " h%u@%llu r%llu p%u", handles[i],
+				    (unsigned long long)(points ? points[i] : 0), so ? (unsigned long long)so->reached : 0ull,
+				    so ? so->pending : 0u);
+			}
+			pthread_mutex_unlock(&syncobj_lock);
+			lapis_drm_log("%s", line);
+		}
+	}
+	return r;
+}
+
+static int
+timeline_wait(int fd, uint32_t *handles, uint64_t *points, unsigned count, int64_t deadline, unsigned flags,
+    uint32_t *first)
+{
 	const bool all = (flags & DRM_SYNCOBJ_WAIT_FLAGS_WAIT_ALL) != 0;
+	const bool instant = deadline <= now_ns();
 
 	(void)fd;
 	pthread_mutex_lock(&syncobj_lock);
@@ -400,7 +490,10 @@ drmSyncobjTimelineWait(int fd, uint32_t *handles, uint64_t *points, unsigned cou
 						*first = i;
 					}
 					pthread_mutex_unlock(&syncobj_lock);
-					sync_all_maps();
+					if (instant) {
+						probe_count(0);
+					}
+					sync_after_wait();
 					return 0;
 				}
 			} else if (!on_the_way) {
@@ -412,11 +505,17 @@ drmSyncobjTimelineWait(int fd, uint32_t *handles, uint64_t *points, unsigned cou
 				*first = 0;
 			}
 			pthread_mutex_unlock(&syncobj_lock);
-			sync_all_maps();
+			if (instant) {
+				probe_count(0);
+			}
+			sync_after_wait();
 			return 0;
 		}
 		if (unknown != 0 && !(flags & DRM_SYNCOBJ_WAIT_FLAGS_WAIT_FOR_SUBMIT)) {
 			pthread_mutex_unlock(&syncobj_lock);
+			if (instant) {
+				probe_count(2);
+			}
 			return -EINVAL;
 		}
 		if (now_ns() >= deadline) {
@@ -439,6 +538,9 @@ drmSyncobjTimelineWait(int fd, uint32_t *handles, uint64_t *points, unsigned cou
 		}
 	}
 	pthread_mutex_unlock(&syncobj_lock);
+	if (instant) {
+		probe_count(1);
+	}
 	return -ETIME;
 }
 
@@ -541,9 +643,35 @@ sync_ops_signal(const struct drm_panthor_obj_array *syncs, struct fence fence)
 
 static pthread_mutex_t submit_lock = PTHREAD_MUTEX_INITIALIZER;
 
+/*
+ * Tracing the next submissions (LapisMetal turns it on when CoreAnimation's
+ * framebuffer pass is set up: the phone dies while backboardd itself waits,
+ * m7u): each said before it goes to the kernel, then whether it completed
+ * within two seconds, with a pause after each line so it reaches the disk.
+ */
+static int trace_left;
+
+__attribute__((visibility("default"))) void lapis_drm_set_trace(int n);
+
+__attribute__((visibility("default"))) void
+lapis_drm_set_trace(int n)
+{
+	__atomic_store_n(&trace_left, n, __ATOMIC_RELAXED);
+}
+
+static bool fence_done(uint32_t group, uint32_t seq, int64_t deadline);
+
 static int
 group_submit(struct drm_panthor_group_submit *gs, size_t size)
 {
+	int traced = __atomic_load_n(&trace_left, __ATOMIC_RELAXED) > 0 ? __atomic_sub_fetch(&trace_left, 1, __ATOMIC_RELAXED) + 1 : 0;
+	if (traced) {
+		const struct drm_panthor_queue_submit *q0 = gs->queue_submits.count ? (const void *)(uintptr_t)gs->queue_submits.array : NULL;
+		lapis_drm_log("lapis-drm: trace: submit on group %u, %u queue submit(s); first stream 0x%llx, %u bytes, %u syncs",
+		    gs->group_handle, gs->queue_submits.count, q0 ? (unsigned long long)q0->stream_addr : 0ull,
+		    q0 ? q0->stream_size : 0, q0 ? q0->syncs.count : 0);
+		usleep(1100000);
+	}
 	for (uint32_t q = 0; q < gs->queue_submits.count; q++) {
 		const struct drm_panthor_queue_submit *qs =
 		    (const void *)((uintptr_t)gs->queue_submits.array + (uint64_t)q * gs->queue_submits.stride);
@@ -553,6 +681,7 @@ group_submit(struct drm_panthor_group_submit *gs, size_t size)
 		}
 	}
 	sync_all_maps();
+	__atomic_add_fetch(&lapis_submits, 1, __ATOMIC_RELAXED);
 	pthread_mutex_lock(&submit_lock);
 	int error = call(DRM_COMMAND_BASE + DRM_PANTHOR_GROUP_SUBMIT, gs, size);
 	struct lapis_wait w = { .group_handle = gs->group_handle, .seq = 0, .timeout_ns = 0 };
@@ -567,6 +696,11 @@ group_submit(struct drm_panthor_group_submit *gs, size_t size)
 		const struct drm_panthor_queue_submit *qs =
 		    (const void *)((uintptr_t)gs->queue_submits.array + (uint64_t)q * gs->queue_submits.stride);
 		sync_ops_signal(&qs->syncs, (struct fence){ gs->group_handle, w.seq });
+	}
+	if (traced) {
+		bool done = fence_done(gs->group_handle, w.seq, now_ns() + 2000000000LL);
+		lapis_drm_log("lapis-drm: trace: submission %u %s", w.seq, done ? "completed" : "NOT completed in 2 s");
+		usleep(1100000);
 	}
 	return 0;
 }
@@ -610,6 +744,7 @@ drmIoctl(int fd, unsigned long request, void *arg)
 		error = 0;
 	} else if (nr == (DRM_IOCTL_GEM_CLOSE & 0xff)) {
 		unmap_handle(((struct drm_gem_close *)arg)->handle);
+		surface_forget(((struct drm_gem_close *)arg)->handle);
 		error = call(nr, arg, size);
 	} else if (nr == DRM_COMMAND_BASE + DRM_PANTHOR_GROUP_SUBMIT) {
 		error = group_submit(arg, size);
@@ -678,7 +813,6 @@ none(void)
 }
 
 int drmPrimeHandleToFD(int fd, uint32_t handle, uint32_t flags, int *prime_fd) { (void)fd; (void)handle; (void)flags; (void)prime_fd; return none(); }
-int drmPrimeFDToHandle(int fd, int prime_fd, uint32_t *handle) { (void)fd; (void)prime_fd; (void)handle; return none(); }
 int drmSyncobjFDToHandle(int fd, int obj_fd, uint32_t *handle) { (void)fd; (void)obj_fd; (void)handle; return none(); }
 int drmSyncobjHandleToFD(int fd, uint32_t handle, int *obj_fd) { (void)fd; (void)handle; (void)obj_fd; return none(); }
 
@@ -783,14 +917,169 @@ int drmGetNodeTypeFromFd(int fd) { (void)fd; return DRM_NODE_RENDER; }
 static struct { uintptr_t base; size_t size; uint32_t handle; bool live; } maps[MAPS];
 static pthread_mutex_t map_lock = PTHREAD_MUTEX_INITIALIZER;
 
+/*
+ * IOSurfaces imported as buffers (LapisGPU 0x7c): a surface's pages are mapped cacheable by its maker and the display
+ * as well, and Mesa need not map it at all, so each cache sync also has the kernel clean and invalidate every imported
+ * surface (0x7e over its kernel view: the caches are indexed by physical address, so that serves every mapping).
+ * A surface is handed to Mesa as a prime fd: a descriptor of ours (a dup of /dev/null) that drmPrimeFDToHandle and
+ * lapis_drm_prime_size know, once.
+ */
+#define LAPIS_SURFACE           0x7c
+#define LAPIS_SYNC              0x7e
+struct lapis_surface { uint32_t surface, handle; uint64_t size; uint32_t offset, rowBytes, width, height, pixelFormat, planes; };
+struct lapis_sync { uint32_t handle, pad; uint64_t offset, size; };
+#define SURFACES 256
+static uint32_t surface_handles[SURFACES];
+static struct { int fd; uint32_t handle; uint64_t size; } primes[64];
+static pthread_mutex_t surface_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void
+surfaces_sync(void)
+{
+	pthread_mutex_lock(&surface_lock);
+	for (unsigned i = 0; i < SURFACES; i++) {
+		if (surface_handles[i]) {
+			struct lapis_sync sy = { .handle = surface_handles[i] };
+			(void)call(LAPIS_SYNC, &sy, sizeof(sy));
+		}
+	}
+	pthread_mutex_unlock(&surface_lock);
+}
+
+static void
+surface_forget(uint32_t handle)
+{
+	pthread_mutex_lock(&surface_lock);
+	for (unsigned i = 0; i < SURFACES; i++) {
+		if (surface_handles[i] == handle)
+			surface_handles[i] = 0;
+	}
+	pthread_mutex_unlock(&surface_lock);
+}
+
+/* IOSurface SURFACE_ID as a buffer: its geometry into *OUT and a prime fd for Mesa's import into *FD; 0 or an errno */
+__attribute__((visibility("default"))) int lapis_drm_surface(uint32_t surface_id, uint32_t out[10], int *fd);
+int
+lapis_drm_surface(uint32_t surface_id, uint32_t out[10], int *fd)
+{
+	struct lapis_surface r = { .surface = surface_id };
+	int fd0 = lapis_drm_open();
+	if (fd0 < 0)
+		return ENODEV;
+	close(fd0);
+	int e = call(LAPIS_SURFACE, &r, sizeof(r));
+	if (e)
+		return e;
+	memcpy(out, &r, sizeof(r));
+	pthread_mutex_lock(&surface_lock);
+	bool known = false;
+	for (unsigned i = 0; i < SURFACES && !known; i++)
+		known = surface_handles[i] == r.handle;
+	for (unsigned i = 0; i < SURFACES && !known; i++) {
+		if (!surface_handles[i]) {
+			surface_handles[i] = r.handle;
+			known = true;
+		}
+	}
+	int pfd = open("/dev/null", O_RDONLY | O_CLOEXEC);
+	unsigned slot = 64;
+	for (unsigned i = 0; i < 64 && pfd >= 0; i++) {
+		if (primes[i].fd <= 0) {
+			slot = i;
+			break;
+		}
+	}
+	if (pfd >= 0 && slot < 64) {
+		primes[slot].fd = pfd;
+		primes[slot].handle = r.handle;
+		primes[slot].size = r.size;
+	} else if (pfd >= 0) {
+		close(pfd);
+		pfd = -1;
+	}
+	pthread_mutex_unlock(&surface_lock);
+	if (pfd < 0)
+		return EMFILE;
+	*fd = pfd;
+	struct lapis_sync sy = { .handle = r.handle };
+	(void)call(LAPIS_SYNC, &sy, sizeof(sy));    /* (what the CPU wrote into it, out to memory before the GPU reads) */
+	return 0;
+}
+
+/* a prime fd of lapis_drm_surface's: its handle and size, and the fd is forgotten (its owner closes it) */
+static bool
+prime_take(int prime_fd, uint32_t *handle, uint64_t *size)
+{
+	bool found = false;
+	pthread_mutex_lock(&surface_lock);
+	for (unsigned i = 0; i < 64; i++) {
+		if (primes[i].fd > 0 && primes[i].fd == prime_fd) {
+			*handle = primes[i].handle;
+			if (size)
+				*size = primes[i].size;
+			primes[i].fd = 0;
+			found = true;
+			break;
+		}
+	}
+	pthread_mutex_unlock(&surface_lock);
+	return found;
+}
+
+static uint64_t prime_last_size;
+static uint32_t prime_last_handle;
+
+int
+drmPrimeFDToHandle(int fd, int prime_fd, uint32_t *handle)
+{
+	(void)fd;
+	uint64_t size;
+	if (!prime_take(prime_fd, handle, &size)) {
+		errno = EINVAL;
+		return -1;
+	}
+	pthread_mutex_lock(&surface_lock);
+	prime_last_size = size;
+	prime_last_handle = *handle;
+	pthread_mutex_unlock(&surface_lock);
+	return 0;
+}
+
+/* the size of the buffer drmPrimeFDToHandle last gave HANDLE (panthor_kmod_bo_import, in place of lseek on a dma-buf) */
+__attribute__((visibility("default"))) uint64_t lapis_drm_prime_size(uint32_t handle);
+uint64_t
+lapis_drm_prime_size(uint32_t handle)
+{
+	pthread_mutex_lock(&surface_lock);
+	uint64_t size = prime_last_handle == handle ? prime_last_size : 0;
+	pthread_mutex_unlock(&surface_lock);
+	return size;
+}
+
+/*
+ * The CPU's caches around the GPU's work: every mapping of this process cleaned and invalidated (they are cacheable
+ * here, whatever LapisGPU asks for), and the imported IOSurfaces' pixels synced through the kernel before a
+ * submission only, so what the CPU drew reaches the GPU (the kernel skips a surface whose seed has not moved); the
+ * display syncs a surface itself before it reads one (MiniIOSurfaceDrawn).
+ */
+static void sync_maps(bool before_submit);
+
 static void
 sync_all_maps(void)
+{
+	sync_maps(true);
+}
+
+static void
+sync_maps(bool before_submit)
 {
 	static unsigned calls;
 	static int64_t spent;
 	int64_t t0 = now_ns();
 	uint64_t bytes = 0;
 	unsigned n = 0;
+	/* every mapping cleaned and invalidated: they are cacheable on this port (g4l/g4m went without it, and the GPU read
+	 * command streams still in the CPU's caches -- a first frame that never finished, then CS_INSTR_INVALID) */
 	pthread_mutex_lock(&map_lock);
 	for (unsigned i = 0; i < MAPS; i++) {
 		if (maps[i].base != 0) {
@@ -804,6 +1093,8 @@ sync_all_maps(void)
 	}
 	__asm__ volatile("dsb sy" ::: "memory");
 	pthread_mutex_unlock(&map_lock);
+	if (before_submit)
+		surfaces_sync();
 	spent += now_ns() - t0;
 	calls++;
 	/* what this costs (lapis v49e: 52 ms a clear): the first few, then every 50 */
@@ -811,6 +1102,32 @@ sync_all_maps(void)
 		lapis_drm_log("lapis-drm: cache sync #%u: %u maps, %llu KiB, avg %lld us", calls, n,
 		    (unsigned long long)(bytes >> 10), (long long)(spent / calls / 1000));
 	}
+}
+
+/*
+ * A buffer's lines out of the CPU's caches, at the moment it is mapped: the
+ * caches are indexed by physical address and the kernel's own mapping of all
+ * memory can bring lines of it in at any time, so a buffer mapped after the
+ * GPU wrote it (Mesa maps a texture only to read it back) could read old
+ * lines until they were evicted (m7s, v52: a 2048-wide clear short when read
+ * at once, whole a second later). The waits' cache syncs only cover the
+ * mappings there were.
+ */
+static void
+sync_range(uintptr_t base, size_t size)
+{
+	for (uintptr_t a = base & ~(uintptr_t)63, end = base + size; a < end; a += 64) {
+		__asm__ volatile("dc civac, %0" :: "r"(a) : "memory");
+	}
+	__asm__ volatile("dsb sy" ::: "memory");
+}
+
+/* every mapped buffer cleaned and invalidated now: for tests that want to tell a stale copy from late GPU writes */
+void lapis_drm_sync_all(void);
+void
+lapis_drm_sync_all(void)
+{
+	sync_all_maps();
 }
 
 void *
@@ -829,6 +1146,7 @@ lapis_drm_mmap(void *addr, size_t length, int prot, int flags, int fd, off_t off
 		if (maps[i].base != 0 && maps[i].handle == (uint32_t)offset && !maps[i].live && length <= maps[i].size) {
 			maps[i].live = true;
 			pthread_mutex_unlock(&map_lock);
+			sync_range(maps[i].base, length);
 			return (void *)maps[i].base;
 		}
 	}
@@ -854,6 +1172,7 @@ lapis_drm_mmap(void *addr, size_t length, int prot, int flags, int fd, off_t off
 		}
 	}
 	pthread_mutex_unlock(&map_lock);
+	sync_range((uintptr_t)at, length);
 	return (void *)(uintptr_t)at;
 }
 

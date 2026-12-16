@@ -31,7 +31,11 @@
 #define TOPSTATUS	0x1eu
 #define VOLUP_BIT	(1u << 3)
 
+#ifdef LAPIS_DUAL_PROBE
+#define WINDOW_MS	8000u	/* probe builds: time to see the line and press */
+#else
 #define WINDOW_MS	2000u
+#endif
 #define POLL_MS		20u
 #define NEED_DOWN	3u		/* consecutive "down" reads */
 
@@ -101,8 +105,10 @@ int dual_pick(void)
 	return LAPIS_DUAL_TEST;	/* QEMU tests: 1 XNU path, 2 probe path */
 #endif
 	/* No screen clear: one line over LK's logo, which Android replaces. */
-#ifdef LAPIS_DUAL_PROBE
-	con_str("LAPIS", "Vol+ = iOS  Vol- = test  (else Android)");
+#ifdef LAPIS_DUAL_PROBE_ONLY
+	con_str("LAPIS", "Vol- = test  (else Android)");
+#elif defined(LAPIS_DUAL_PROBE)
+	con_str("LAPIS", "Vol+ = iOS  Vol- = test 8s  (Android)");
 #else
 	con_str("LAPIS", "Vol+ now = iOS   (else Android)");
 #endif
@@ -110,7 +116,11 @@ int dual_pick(void)
 	for (uint32_t t = 0; t < WINDOW_MS; t += POLL_MS) {
 		up = volup_down() ? up + 1 : 0;
 		if (up >= NEED_DOWN)
+#ifdef LAPIS_DUAL_PROBE_ONLY
+			return DUAL_ANDROID;
+#else
 			return DUAL_IOS;
+#endif
 #ifdef LAPIS_DUAL_PROBE
 		dn = voldn_down() ? dn + 1 : 0;
 		if (dn >= NEED_DOWN)

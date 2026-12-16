@@ -1,0 +1,13 @@
+# Stock 12-byte Basic Config comparison; no addresses or network data.
+stock_module_verified=1
+t_ms=424 basic 1 source=adapter_start d0=0x0 d1=0x70007 d2=0x0
+t_ms=424 tx cid=0x2 seq=8 total=76
+t_ms=427 basic 2 source=checksum_offload d0=0x0 d1=0x70007 d2=0x0
+t_ms=428 tx cid=0x2 seq=46 total=76
+t_ms=675 tx cid=0x3 seq=101 total=1256
+t_ms=1703 scan_done seq=1
+basic_build_count=2 basic_tx_count=2 scan_done_seen=1 malformed=0
+android_boot_unchanged=1 wlan0_up=1
+trace_removed=1 preferences_restored=1
+match_stock_1_stock_2=all_12_bytes
+match_stock_1_shim=all_12_bytes

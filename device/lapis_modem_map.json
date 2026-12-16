@@ -1,0 +1,28 @@
+{
+  "ccif": {
+    "ap_base": "0x10209000",
+    "md_base": "0x1020a000",
+    "size": "0x1000",
+    "irqs": [228, 229]
+  },
+  "dpmaif": {
+    "base": "0x10014000",
+    "size": "0x1000",
+    "irqs": [238, 259],
+    "cache_size": "0x190000",
+    "nocache_size": "0x50000",
+    "pool_alloc_base": "0x40000000",
+    "pool_alloc_size": "0xf0000000"
+  },
+  "md_control": {
+    "base": "0x0d180000",
+    "size": "0x2000",
+    "irq": 491
+  },
+  "shared_memory": {
+    "cache_base": "0x88000000",
+    "cache_size": "0x02560000",
+    "nocache_base": "0x8c000000",
+    "nocache_size": "0x00130000"
+  }
+}

@@ -1,0 +1,63 @@
+# WM PC series on Lapis. Original Slot A restored and verified.
+LAPIS USB entry witness before Wi-Fi
+LAPIS USB entry configured and restored; starting Wi-Fi
+LAPIS WIFI WLAN WFDMA idle WM PC samples
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after Basic Config
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after domain
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after NVRAM
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after RF policy
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after two stock features
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after BSS activation
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI WM liveness elapsed_s=00000000  PC= 00901424
+LAPIS WIFI CCIF log ACK before=00000001  after= 00000000
+LAPIS WIFI dispatch idle control; CID 0x03 not submitted
+LAPIS WIFI dispatch BSS 0 resume TX descriptor=c0840000
+LAPIS WIFI dispatch WM sample ms=0000 before read
+LAPIS WIFI dispatch WM sample returned=f038b41e
+LAPIS WIFI dispatch WM sample ms=00fa before read
+LAPIS WIFI dispatch WM sample returned=00901424
+LAPIS WIFI dispatch WM sample ms=01f4 before read
+LAPIS WIFI dispatch WM sample returned=00901424
+LAPIS WIFI dispatch WM sample ms=02ee before read
+LAPIS WIFI dispatch WM sample returned=00901424
+LAPIS WIFI dispatch WM sample ms=03e8 before read
+LAPIS WIFI dispatch WM sample returned=00901424
+LAPIS WIFI dispatch WM sample ms=04e2 before read
+LAPIS WIFI dispatch WM sample returned=00901424
+LAPIS WIFI dispatch WM sample ms=05dc before read
+LAPIS WIFI dispatch WM sample returned=00901424
+LAPIS WIFI dispatch WM sample ms=06d6 before read
+LAPIS WIFI dispatch WM sample returned=00901424
+LAPIS WIFI dispatch WM sample ms=07d0 before read
+LAPIS WIFI dispatch WM sample returned=00901424
+LAPIS WIFI dispatch WM sample ms=08ca before read
+LAPIS WIFI dispatch WM sample returned=00901424
+LAPIS WIFI dispatch WM sample ms=09c4 before read
+LAPIS WIFI dispatch WM sample returned=00901424
+LAPIS WIFI dispatch WM sample ms=0abe before read
+LAPIS WIFI dispatch WM sample returned=00901424
+LAPIS WIFI dispatch RX occupied at submit=0000000000010000
+LAPIS WIFI dispatch RX newly completed=00000000007e0000
+LAPIS WIFI dispatch RX ring=02 slot=01 length=0028 event=07 sequence=01 sleepy=01
+LAPIS WIFI dispatch RX ring=02 slot=02 length=0028 event=07 sequence=01 sleepy=01
+LAPIS WIFI dispatch RX ring=02 slot=03 length=0044 event=27 sequence=01
+LAPIS WIFI dispatch RX ring=02 slot=04 length=0134 event=27 sequence=01
+LAPIS WIFI dispatch RX ring=02 slot=05 length=0133 event=27 sequence=01
+LAPIS WIFI dispatch RX ring=02 slot=06 length=0053 event=27 sequence=01
+LAPIS WIFI dispatch before WM PC read
+LAPIS WIFI dispatch WM PC read returned=00901424
+LAPIS WIFI dispatch RX checkpoint warm reset
+# Independent host USB witness
+ready
+0.000s other-usb-device
+6.236s absent-or-enumerating
+15.673s lapis-entry-seen
+27.245s absent-or-enumerating
+56.212s other-usb-device

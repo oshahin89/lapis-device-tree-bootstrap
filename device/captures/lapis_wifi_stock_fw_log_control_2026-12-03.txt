@@ -1,0 +1,29 @@
+# Stock OS4.0.11.0.XPPMIXM; one Wi-Fi off/on cycle over USB. Original boot_a digest and boot ID unchanged.
+MARK baseline 253.11
+MARK disable 256.13
+MARK enable 259.23
+MARK connected 261.39
+MARK end 267.42
+[  253.206426] [connlog_ring_emi_to_cache] [wifi_fw] block=[0] size=[14861]
+[  254.227768] [connlog_ring_emi_to_cache] [wifi_fw] block=[0] size=[32607]
+[  254.227960] [connlog] wifi_fw irq counter = 219
+[  255.275906] [connlog_ring_emi_to_cache] [wifi_fw] block=[0] size=[23252]
+[  256.300307] [connlog_ring_emi_to_cache] [wifi_fw] block=[0] size=[12703]
+[  256.300353] [connlog] wifi_fw irq counter = 221
+[  259.218851] [connlog_ring_emi_to_cache] [wifi_fw] block=[0] size=[24226]
+[  259.218893] [connlog] wifi_fw [1] cache is full.
+[  259.218907] [connlog] wifi_fw irq counter = 222
+[  260.035799] [connlog_ring_emi_to_cache] [wifi_fw] block=[0] size=[105133]
+[  260.036741] [connlog_ring_emi_to_cache] [wifi_fw] block=[0] size=[1400]
+[  261.041288] [connlog_ring_emi_to_cache] [wifi_fw] block=[0] size=[87704]
+[  261.945177] [connlog_ring_emi_to_cache] [wifi_fw] block=[0] size=[105808]
+[  261.945303] [connlog] wifi_fw irq counter = 230
+[  261.945350] [connlog_ring_emi_to_cache] [wifi_fw] block=[0] size=[380]
+[  262.950624] [connlog_ring_emi_to_cache] [wifi_fw] block=[0] size=[36581]
+[  264.000152] [connlog_ring_emi_to_cache] [wifi_fw] block=[0] size=[31384]
+[  264.000187] [connlog] wifi_fw irq counter = 232
+[  265.084546] [connlog_ring_emi_to_cache] [wifi_fw] block=[0] size=[27986]
+[  266.185967] [connlog_ring_emi_to_cache] [wifi_fw] block=[0] size=[30709]
+[  266.186019] [connlog] wifi_fw irq counter = 234
+[  267.207001] [connlog_ring_emi_to_cache] [wifi_fw] block=[0] size=[33190]
+RESTORE=CONNECTED

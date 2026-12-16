@@ -1,0 +1,19 @@
+# USB-witnessed WM scan attempt on Lapis; sanitized observations.
+# Host timestamps are relative to starting the watcher.
+Test boot_a installed and verified.
+The owner reported a black screen and was asked to restart with Power only.
+ADB subsequently returned.
+Original boot_a restored and verified.
+Expected Wi-Fi-entry pstore marker not found after recovery.
+Unclassified USB states are not evidence of Android or any specific boot mode.
+ANDROID_BOOT_COMPLETED=1
+Wifi is enabled
+Wifi is connected
+ready
+0.000s other-usb-device
+4.780s absent-or-enumerating
+13.263s lapis-entry-seen
+24.839s absent-or-enumerating
+31.967s other-usb-device
+71.551s absent-or-enumerating
+128.991s other-usb-device

@@ -1,0 +1,12 @@
+LAPIS WIFI CONNSYS state at LK handoff
+LAPIS WIFI WLAN WFDMA scan with WM bus latches
+LAPIS WIFI CONN_PWR_CON 0000000002000012
+LAPIS WIFI INFRA_RDY0=EFFCD132  INFRA_RDY1= FBFB11B8
+LAPIS WIFI MCU_PROTECT_RDY 00000000F000FFFE
+LAPIS WIFI power_ack=00000000  ap_reset_n= 00000000
+LAPIS WIFI isolated=00000001  bus_clk_off= 00000001
+LAPIS WIFI AP2CONN_rx_prot=00000000  tx_prot= 00000001
+LAPIS WIFI CONN2AP_rx_prot=00000001  tx_prot= 00000001
+LAPIS WIFI WFSYS status skipped: AP access prerequisites absent
+LAPIS WIFI preflight complete
+DUAL press Power = Android (log kept in pstore)

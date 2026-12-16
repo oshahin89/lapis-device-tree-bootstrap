@@ -1,0 +1,42 @@
+# Stock channel-list A/B run; raw firmware payload omitted.
+LAPIS WIFI checkpoint repeat before Basic Config
+LAPIS WIFI checkpoint seq=00000006  TX= C0400000
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint event=000006EC  len= 00000248
+LAPIS WIFI checkpoint after Basic Config
+LAPIS WIFI checkpoint seq=00000008  TX= C0400000
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint event=000008EC  len= 00000248
+LAPIS WIFI checkpoint after domain
+LAPIS WIFI checkpoint seq=0000000B  TX= C0400000
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint event=00000BEC  len= 00000248
+LAPIS WIFI checkpoint after NVRAM
+LAPIS WIFI checkpoint seq=00000023  TX= C0400000
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint event=000023EC  len= 00000248
+LAPIS WIFI checkpoint after RF policy
+LAPIS WIFI checkpoint seq=0000002E  TX= C0400000
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint event=00002EEC  len= 00000248
+LAPIS WIFI checkpoint after two stock features
+LAPIS WIFI checkpoint seq=00000030  TX= C0400000
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint event=000030EC  len= 00000248
+LAPIS WIFI checkpoint after BSS activation
+LAPIS WIFI checkpoint seq=00000032  TX= C0400000
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint event=000032EC  len= 00000248
+LAPIS WIFI scan stock channel count 0000000000000015
+LAPIS WIFI scan ACK before=08000004  W1C= 08000004
+LAPIS WIFI scan ACK after 0000000000000000
+LAPIS WIFI scan RX ring=00000002  id= 00000007
+LAPIS WIFI scan RX len=00000010  seq= 00000001
+LAPIS WIFI scan SCAN_REQ_V2 TX 00000000C4E80000
+LAPIS WIFI scan SCAN_DONE not seen
+LAPIS WIFI scan SCAN_DONE=00000000  beacons= 00000000
+LAPIS WIFI postscan CID=0000008A  sequence= 00000034
+LAPIS WIFI postscan TX=C0400000  DIDX= 00000004
+LAPIS WIFI postscan matched=00000000  elements= 00000000
+LAPIS WIFI postscan event=00000000  len= 00000000
+LAPIS WIFI postscan late SCAN_DONE seen=00000000  scan result= 00000000

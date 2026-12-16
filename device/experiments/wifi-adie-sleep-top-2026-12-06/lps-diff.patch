@@ -1,0 +1,63 @@
+--- a/twifi.c	2026-12-06 15:31:51.311967344 +0200
++++ b/twifi.c	2026-12-06 15:37:21.268916151 +0200
+@@ -505,6 +505,40 @@
+ }
+ #endif
+ 
++#ifdef LAPIS_WIFI_LPS_DIFF
++#include "wifi_android_lps.h"
++/*
++ * Read-only: the registers stock connsys_low_power_setting_mt6878_gen writes (CFG_ON PWRCTRL0/OSC/RC_CTL, RGU_ON,
++ * CFG EMI/CMDBT fetch, bus timeouts/DCM, debug AO, CLKGEN 0x18012000-0x94, HOST_CSR sleep count, RF-SPI recorder)
++ * against Android, and the cmdbt program in SYSRAM 0x18050000-0x18050fff against the stock array. Logs differences.
++ */
++static void log_lps_diff(void)
++{
++	unsigned differ = 0, total = sizeof(android_lps_regs) / sizeof(android_lps_regs[0]);
++	for (unsigned i = 0; i < total; i++) {
++		uint32_t v = read_status(android_lps_regs[i].address);
++		if (v == android_lps_regs[i].value)
++			continue;
++		differ++;
++		con_hex2("LAPIS WIFI LPS", "reg=", android_lps_regs[i].address, " shim=", v);
++		con_hex2("LAPIS WIFI LPS", "      ", android_lps_regs[i].address, " android=", android_lps_regs[i].value);
++	}
++	con_hex2("LAPIS WIFI LPS", "compared=", total, " differ=", differ);
++	unsigned cmdbt_differ = 0, first = 0xffffffffu;
++	for (unsigned i = 0; i < 1024; i++) {
++		uint32_t v = read_status(0x18050000UL + 4 * i);
++		if (v == stock_cmdbt_mt6878[i])
++			continue;
++		if (cmdbt_differ < 4)
++			con_hex2("LAPIS WIFI CMDBT", "word=", i, " shim=", v);
++		if (first == 0xffffffffu)
++			first = i;
++		cmdbt_differ++;
++	}
++	con_hex2("LAPIS WIFI CMDBT", "words_differ=", cmdbt_differ, " first=", first);
++}
++#endif
++
+ #ifdef LAPIS_WIFI_CONN_BLOCK_DIFF
+ #include "wifi_android_blocks.h"
+ /*
+@@ -3822,6 +3856,9 @@
+ #ifdef LAPIS_WIFI_CONN_BLOCK_DIFF
+ 	log_conn_block_diff();
+ #endif
++#ifdef LAPIS_WIFI_LPS_DIFF
++	log_lps_diff();
++#endif
+ 	wfdma_scan_sent = 1;
+ 	con_str("LAPIS WIFI scan", "Submitting SCAN_REQ_V2");
+ #endif
+@@ -4793,6 +4830,9 @@
+ #elif defined(LAPIS_WIFI_BEFORE_SCAN_RESET_PROBE)
+ 	con_str("LAPIS WIFI", "WLAN WFDMA pre-scan reset checkpoint");
+ #elif defined(LAPIS_WIFI_SCAN_DISPATCH_WM_EXCEPTION_PROBE)
++#ifdef LAPIS_WIFI_LPS_DIFF
++	con_str("LAPIS WIFI", "WLAN WFDMA scan with low-power-setting and cmdbt diff");
++#endif
+ #ifdef LAPIS_WIFI_CONN_BLOCK_DIFF
+ 	con_str("LAPIS WIFI", "WLAN WFDMA scan with conn block diff against Android");
+ #endif

@@ -1,0 +1,26 @@
+# Android OS4.0.11.0.XPPMIXM, wlan0 up
+          printf-5509    [004] .....   152.975028: tracing_mark_write: Wi-Fi on
+ mtk_wland_threa-958     [000] d....   153.028477: infra_on: (conninfra_pwr_on+0x0/0x64 [conninfra]) radio=3
+ mtk_wland_threa-958     [000] d....   153.033999: wf_write: (wf_ioremap_write+0x0/0xe8 [wlan_drv_gen4m_6878]) reg=0x180601a4 val=0x1
+ mtk_wland_threa-958     [000] d....   153.035534: wf_write: (wf_ioremap_write+0x0/0xe8 [wlan_drv_gen4m_6878]) reg=0x18012064 val=0x1010101
+ mtk_wland_threa-958     [000] d....   153.035541: wf_write: (wf_ioremap_write+0x0/0xe8 [wlan_drv_gen4m_6878]) reg=0x18012074 val=0x101
+ mtk_wland_threa-958     [000] d....   153.035552: wf_write: (wf_ioremap_write+0x0/0xe8 [wlan_drv_gen4m_6878]) reg=0x18000120 val=0x0
+ mtk_wland_threa-958     [000] d....   153.035563: wf_write: (wf_ioremap_write+0x0/0xe8 [wlan_drv_gen4m_6878]) reg=0x18001440 val=0x0
+ mtk_wland_threa-958     [000] d....   153.035574: wf_write: (wf_ioremap_write+0x0/0xe8 [wlan_drv_gen4m_6878]) reg=0x18000010 val=0x57460092
+ mtk_wland_threa-958     [000] d....   153.036643: wf_write: (wf_ioremap_write+0x0/0xe8 [wlan_drv_gen4m_6878]) reg=0x184f0440 val=0x3
+ mtk_wland_threa-958     [000] d....   153.036657: wf_write: (wf_ioremap_write+0x0/0xe8 [wlan_drv_gen4m_6878]) reg=0x184f0440 val=0x90000003
+ mtk_wland_threa-958     [000] d....   153.036669: wf_write: (wf_ioremap_write+0x0/0xe8 [wlan_drv_gen4m_6878]) reg=0x18500000 val=0xe8
+ mtk_wland_threa-958     [000] d....   153.036682: wf_write: (wf_ioremap_write+0x0/0xe8 [wlan_drv_gen4m_6878]) reg=0x18500000 val=0x208
+ mtk_wland_threa-958     [000] d....   153.036695: wf_write: (wf_ioremap_write+0x0/0xe8 [wlan_drv_gen4m_6878]) reg=0x18500000 val=0x8
+ mtk_wland_threa-958     [000] d....   153.036706: wf_write: (wf_ioremap_write+0x0/0xe8 [wlan_drv_gen4m_6878]) reg=0x18500000 val=0x4f50008
+ mtk_wland_threa-958     [000] d....   153.036719: wf_write: (wf_ioremap_write+0x0/0xe8 [wlan_drv_gen4m_6878]) reg=0x1850000c val=0x100
+ mtk_wland_threa-958     [000] d....   153.036752: wf_write: (wf_ioremap_write+0x0/0xe8 [wlan_drv_gen4m_6878]) reg=0x185000f4 val=0x80
+ mtk_wland_threa-958     [000] d....   153.036784: wf_write: (wf_ioremap_write+0x0/0xe8 [wlan_drv_gen4m_6878]) reg=0x18500000 val=0x302011c
+ mtk_wland_threa-958     [000] d....   153.036797: wf_write: (wf_ioremap_write+0x0/0xe8 [wlan_drv_gen4m_6878]) reg=0x18060b00 val=0x1
+ mtk_wland_threa-958     [000] d....   153.036807: wf_write: (wf_ioremap_write+0x0/0xe8 [wlan_drv_gen4m_6878]) reg=0x18060b04 val=0xc
+ mtk_wland_threa-958     [000] d....   153.036818: wf_write: (wf_ioremap_write+0x0/0xe8 [wlan_drv_gen4m_6878]) reg=0x18000120 val=0x1
+ mtk_wland_threa-958     [005] d....   153.226281: wf_write: (wf_ioremap_write+0x0/0xe8 [wlan_drv_gen4m_6878]) reg=0x180601a4 val=0x0
+ mtk_wland_threa-958     [005] d....   153.431817: wlan_ready: (wlanCheckWifiFunc+0x0/0x2f8 [wlan_drv_gen4m_6878]) check=1
+[  153.033950] [wlan][958]wf_pwr_on_consys_mcu:(INIT INFO) wmmcu power-on start.
+[  153.226286] [wlan][958]wf_pwr_on_consys_mcu:(INIT INFO) wmmcu power-on done.
+[  153.431823] [wlan][958]wlanCheckWifiFunc:(INIT INFO) Ready bit asserted

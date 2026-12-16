@@ -1,0 +1,59 @@
+# WM PC series on Lapis. Original Slot A restored and verified.
+LAPIS USB entry witness before Wi-Fi
+LAPIS USB entry configured and restored; starting Wi-Fi
+LAPIS WIFI WLAN WFDMA scan WM PC samples
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after Basic Config
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after domain
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after NVRAM
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after RF policy
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after two stock features
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after BSS activation
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI WM liveness elapsed_s=00000000  PC= 00901424
+LAPIS WIFI CCIF log ACK before=00000001  after= 00000000
+LAPIS WIFI dispatch CID 0x03 descriptor prepared; writing doorbell
+LAPIS WIFI dispatch CID 0x03 doorbell write returned; checking TX descriptor
+LAPIS WIFI dispatch CID 0x03 TX descriptor=c4e80000
+LAPIS WIFI dispatch BSS 0 resume TX descriptor=c0840000
+LAPIS WIFI dispatch WM sample ms=0000 before read
+LAPIS WIFI dispatch WM sample returned=00902886
+LAPIS WIFI dispatch WM sample ms=00fa before read
+LAPIS WIFI dispatch WM sample returned=f03848be
+LAPIS WIFI dispatch WM sample ms=01f4 before read
+LAPIS WIFI dispatch WM sample returned=f03848c0
+LAPIS WIFI dispatch WM sample ms=02ee before read
+LAPIS WIFI dispatch WM sample returned=f03848ba
+LAPIS WIFI dispatch WM sample ms=03e8 before read
+LAPIS WIFI dispatch WM sample returned=f03848b8
+LAPIS WIFI dispatch WM sample ms=04e2 before read
+LAPIS WIFI dispatch WM sample returned=f03848b2
+LAPIS WIFI dispatch WM sample ms=05dc before read
+LAPIS WIFI dispatch WM sample returned=f03848b8
+LAPIS WIFI dispatch WM sample ms=06d6 before read
+LAPIS WIFI dispatch WM sample returned=f03848ba
+LAPIS WIFI dispatch WM sample ms=07d0 before read
+LAPIS WIFI dispatch WM sample returned=f03848ba
+LAPIS WIFI dispatch WM sample ms=08ca before read
+LAPIS WIFI dispatch WM sample returned=f03848b0
+LAPIS WIFI dispatch WM sample ms=09c4 before read
+LAPIS WIFI dispatch WM sample returned=f03848b0
+LAPIS WIFI dispatch WM sample ms=0abe before read
+LAPIS WIFI dispatch WM sample returned=f03848bc
+LAPIS WIFI dispatch RX occupied at submit=0000000000010000
+LAPIS WIFI dispatch RX newly completed=0000000000000000
+LAPIS WIFI dispatch before WM PC read
+LAPIS WIFI dispatch WM PC read returned=f03848b2
+LAPIS WIFI dispatch RX checkpoint warm reset
+# Independent host USB witness
+ready
+0.000s other-usb-device
+2.666s absent-or-enumerating
+11.150s lapis-entry-seen
+22.776s absent-or-enumerating
+51.994s other-usb-device

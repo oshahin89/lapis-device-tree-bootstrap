@@ -169,8 +169,17 @@ static int dme_set(uint16_t attr, uint32_t v)
 
 /* ---- UTP transfer requests (slot 0), only for NOP and fDeviceInit ---- */
 
-static uint32_t utrl[8] __attribute__((aligned(1024)));
-static uint8_t ucd[1024] __attribute__((aligned(1024)));
+/*
+ * The list and its command descriptor in one 16 KiB page: the hakios xnu-12377 kernel's own UFS
+ * driver (ufshc.c) maps the page around the list it finds in UTRLBA and reads slot 0's command
+ * descriptor from it (device/lapis_ios27_plan.md).
+ */
+static struct {
+	uint32_t utrl[256];		/* 1 KiB: 32 descriptors, only slot 0 used here */
+	uint8_t ucd[1024];
+} ufs_mem __attribute__((aligned(16384)));
+#define utrl ufs_mem.utrl
+#define ucd ufs_mem.ucd
 static uint8_t task_tag;
 
 static void zero(volatile uint8_t *b, uint32_t n)
@@ -226,6 +235,18 @@ static int query_flag(uint8_t opcode, uint8_t idn, uint32_t *val)
 	*val = ((uint32_t)r[20] << 24) | ((uint32_t)r[21] << 16) |
 	       ((uint32_t)r[22] << 8) | r[23];
 	return ocs == 0 && r[0] == 0x36 && r[6] == 0;
+}
+
+/*
+ * Leave a TEST UNIT READY of LUN 0 in slot 0 (and run it): the hakios kernel's ufshc_probe takes
+ * the list it finds over only when its slot 0 holds a read-only SCSI command (hc_uefi_slot0), not
+ * the query this file sent last.
+ */
+int ufs_park_tur(void)
+{
+	upiu(0x01, 0);			/* COMMAND UPIU, flags 0 (no data), LUN 0, command set 0 */
+	ucd[16] = 0x00;			/* CDB: TEST UNIT READY */
+	return (int)utp_send();
 }
 
 const char *ufs_bring_up(void)

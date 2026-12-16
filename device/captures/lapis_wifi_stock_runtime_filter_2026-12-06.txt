@@ -1,0 +1,7 @@
+# Stock Android connected runtime, no Wi-Fi toggle; selected headers only.
+stock_boot_and_module_verified=1
+t_ms=0.0 tx_cid=0x03 total=1256
+t_ms=2367.0 scan_done
+filter_calls=0 filter_tx=0 scan_entries=1 scan_done=1 malformed=0
+android_boot_unchanged=1 wlan0_up=1
+trace_removed=1

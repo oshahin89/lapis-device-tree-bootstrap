@@ -1,0 +1,22 @@
+# Stock Wi-Fi power profile and suspend/resume metadata only.
+stock_module_verified=1
+t_ms=435 tx cid=0x11 seq=74 total=76
+t_ms=435 tx cid=0x11 seq=75 total=76
+t_ms=435 tx cid=0x11 seq=76 total=76
+t_ms=435 tx cid=0x11 seq=77 total=76
+t_ms=529 power_profile bss=0 psmode=2 reserved0=0 reserved1=0
+t_ms=535 tx cid=0x5 seq=78 total=68
+t_ms=746 suspend_notice bss=0 suspended=1 dtim=0 wow=0
+t_ms=746 tx cid=0x58 seq=96 total=132
+t_ms=747 suspend_notice bss=1 suspended=1 dtim=0 wow=0
+t_ms=747 tx cid=0x58 seq=99 total=132
+t_ms=775 tx cid=0x11 seq=100 total=76
+t_ms=775 tx cid=0x3 seq=101 total=1256
+t_ms=810 suspend_notice bss=0 suspended=0 dtim=0 wow=0
+t_ms=811 tx cid=0x58 seq=110 total=132
+t_ms=814 suspend_notice bss=1 suspended=0 dtim=0 wow=0
+t_ms=814 tx cid=0x58 seq=113 total=132
+t_ms=1868 scan_done seq=1
+power_count=1 notice_count=4 scan_done_seen=1 malformed=0
+android_boot_unchanged=1 wlan0_up=1
+trace_removed=1 preferences_restored=1

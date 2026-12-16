@@ -1,0 +1,55 @@
+# Isolated BSS 0 suspend/resume hardware test; only command and outcome metadata.
+LAPIS WIFI checkpoint repeat before Basic Config
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after Basic Config
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after domain
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI sleep diag event 0x07 state=00000001  phase= 00000000
+LAPIS WIFI sleep diag event LPCTL 0000000000000000
+LAPIS WIFI checkpoint after NVRAM
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after RF policy
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint after two stock features
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI stock STA PS CID 0x05 mode=00000002  sequence= 00000036
+LAPIS WIFI stock STA PS TX=C0440000  DIDX= 00000006
+LAPIS WIFI stock BSS0 notify suspended=00000001  sequence= 00000037
+LAPIS WIFI stock BSS0 notify TX=C0840000  DIDX= 00000007
+LAPIS WIFI scan BSS activation TX complete
+LAPIS WIFI checkpoint after BSS activation
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI sleep diag before CID 0x03
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI sleep diag after CID 0x03 doorbell
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI stock BSS0 notify suspended=00000000  sequence= 0000003B
+LAPIS WIFI stock BSS0 notify resume elapsed ms 000000000000001D
+LAPIS WIFI stock BSS0 notify TX=C0840000  DIDX= 00000003
+LAPIS WIFI sleep diag during scan wait
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI sleep diag during scan wait
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI sleep diag during scan wait
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI sleep diag during scan wait
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI sleep diag during scan wait
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI sleep diag during scan wait
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI sleep diag during scan wait
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI sleep diag during scan wait
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI sleep diag during scan wait
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI sleep diag after scan wait
+LAPIS WIFI sleep diag owner: host
+LAPIS WIFI scan SCAN_REQ_V2 TX 00000000C4E80000
+LAPIS WIFI scan SCAN_DONE not seen
+LAPIS WIFI scan SCAN_DONE=00000000  beacons= 00000000
+LAPIS WIFI postscan matched=00000000  elements= 00000000
+LAPIS WIFI sleep diag event total 0000000000000001
+LAPIS WIFI scan warm reset to Android

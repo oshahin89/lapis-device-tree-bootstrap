@@ -1,0 +1,52 @@
+LAPIS MIC: capture requested by volume buttons
+LAPIS MIC RX: ios 0x1194=0x707063 0x1198=0x730 0x119c=0x34330 0x11a0=0x6300000 0x11f4=0x707063 0x11f8=0x730 0x11fc=0x34330 0x1200=0x6300000
+LAPIS MIC: ADC trim reg=0x2512 initial=21 final=21
+LAPIS MIC: ADC trim reg=0x2513 initial=21 final=21
+LAPIS MIC DIFF: afe 0xba0 ios=0 android=0x80070404
+LAPIS MIC DIFF: afe 0xbb0 ios=0 android=0x70a85
+LAPIS MIC DIFF: afe 0xc54 ios=0x7fff0402 android=0x7fff0412
+LAPIS MIC DIFF: codec 0x230c ios=0 android=0x60
+LAPIS MIC DIFF: codec 0x230f ios=0 android=0x20
+LAPIS MIC DIFF: codec 0x2392 ios=0x21 android=0xa0
+LAPIS MIC DIFF: codec 0x2393 ios=0xd8 android=0xcb
+LAPIS MIC DIFF: codec 0x23c8 ios=0 android=0x40
+LAPIS MIC DIFF: codec 0x251b ios=0 android=0x74
+LAPIS MIC DIFF: codec 0x251d ios=0 android=0x7
+LAPIS MIC DIFF: codec 0x251f ios=0 android=0x20
+LAPIS MIC DIFF: codec 0x2520 ios=0 android=0x10
+LAPIS MIC DIFF: codec 0x2521 ios=0 android=0x4
+LAPIS MIC DIFF: codec 0x2527 ios=0 android=0x3
+LAPIS MIC DIFF: codec 0x2528 ios=0 android=0x18
+LAPIS MIC DIFF: codec 0x2529 ios=0x1f android=0x12
+LAPIS MIC DIFF: codec 0x2589 ios=0 android=0x30
+LAPIS MIC DIFF: codec 0x258c ios=0 android=0x33
+LAPIS MIC DIFF: codec 0x258e ios=0 android=0xaa
+LAPIS MIC DIFF: codec 0x258f ios=0 android=0x8
+LAPIS MIC DIFF: codec 0x2592 ios=0 android=0x10
+LAPIS MIC DIFF: codec 0x2594 ios=0 android=0x10
+LAPIS MIC DIFF: codec 0x2598 ios=0 android=0x2
+LAPIS MIC DIFF: codec 0x259c ios=0 android=0x4
+LAPIS MIC DIFF: codec 0x25a1 ios=0 android=0x44
+LAPIS MIC DIFF: afe=3/95 codec=22/143 codec_read_failures=0
+LAPIS MIC: phase=analog capturing aggregate signal
+LAPIS MIC: phase=analog cursor=0x1105a620 words=217002 untouched=0 raw_nonzero=0/0 changes=0/0 nonzero24=0/0 peak24=0/0
+LAPIS MIC: phase=analog monitor=0x1208 nonzero=0 changes=0
+LAPIS MIC: phase=analog monitor=0x1188 nonzero=0 changes=0
+LAPIS MIC: phase=analog monitor=0xbe8 nonzero=0 changes=0
+LAPIS MIC: phase=analog monitor=0x4f2c nonzero=0 changes=0
+LAPIS MIC: phase=analog monitor=0x4f28 nonzero=0 changes=0
+LAPIS MIC: phase=codec-tone capturing aggregate signal
+LAPIS MIC: phase=codec-tone cursor=0x1105a8b0 words=107734 untouched=0 raw_nonzero=0/0 changes=0/0 nonzero24=0/0 peak24=0/0
+LAPIS MIC: phase=codec-tone monitor=0x1208 nonzero=0 changes=0
+LAPIS MIC: phase=codec-tone monitor=0x1188 nonzero=0 changes=0
+LAPIS MIC: phase=codec-tone monitor=0xbe8 nonzero=0 changes=0
+LAPIS MIC: phase=codec-tone monitor=0x4f2c nonzero=0 changes=0
+LAPIS MIC: phase=codec-tone monitor=0x4f28 nonzero=0 changes=0
+LAPIS MIC: phase=afe-tone capturing aggregate signal
+LAPIS MIC: phase=afe-tone cursor=0x1105ae58 words=107932 untouched=0 raw_nonzero=53966/53966 changes=53966/53966 nonzero24=53966/53966 peak24=262054/261468
+LAPIS MIC: phase=afe-tone monitor=0x1208 nonzero=0 changes=0
+LAPIS MIC: phase=afe-tone monitor=0x1188 nonzero=0 changes=0
+LAPIS MIC: phase=afe-tone monitor=0xbe8 nonzero=0 changes=0
+LAPIS MIC: phase=afe-tone monitor=0x4f2c nonzero=100 changes=99
+LAPIS MIC: phase=afe-tone monitor=0x4f28 nonzero=100 changes=99
+LAPIS MIC: analog_activity=0 codec_tone_activity=0 afe_tone_activity=1 restored=1 dma_stopped=1

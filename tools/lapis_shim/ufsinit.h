@@ -10,3 +10,5 @@ const char *ufs_bring_up(void);
 const char *ufs_set_hs(unsigned int *gear, unsigned int *lanes);
 
 #endif
+/* Run and leave a TEST UNIT READY of LUN 0 in slot 0 (for the hakios kernel's ufshc); its OCS. */
+int ufs_park_tur(void);

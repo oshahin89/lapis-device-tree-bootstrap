@@ -1,0 +1,45 @@
+# Stock Android Wi-Fi cycle, both verified filter-submit sites.
+# Times relative to the first selected trace event. No packet data.
+stock_boot_and_module_verified=1
+t_ms=0.0 tx_cid=0x11 total=76
+t_ms=47.5 rx_filter_mask=0xc length=68 path=oid
+t_ms=48.0 tx_cid=0x0a total=132
+t_ms=61.0 rx_filter_mask=0xc length=68 path=oid
+t_ms=61.5 tx_cid=0x0a total=132
+t_ms=76.9 rx_filter_mask=0xc length=68 path=oid
+t_ms=77.0 tx_cid=0x0a total=132
+t_ms=2087.1 rx_filter_mask=0xa length=68 path=oid
+t_ms=2087.2 tx_cid=0x0a total=132
+t_ms=2106.1 tx_cid=0x11 total=76
+t_ms=2106.1 tx_cid=0x03 total=1256
+t_ms=2108.0 rx_filter_mask=0xa length=68 path=helper
+t_ms=2108.1 tx_cid=0x0a total=132
+t_ms=2108.7 rx_filter_mask=0xa length=68 path=helper
+t_ms=2108.8 tx_cid=0x0a total=132
+t_ms=2109.0 rx_filter_mask=0xa length=68 path=helper
+t_ms=2109.1 tx_cid=0x0a total=132
+t_ms=2109.5 rx_filter_mask=0xa length=68 path=helper
+t_ms=2109.6 tx_cid=0x0a total=132
+t_ms=2112.8 rx_filter_mask=0xe length=68 path=oid
+t_ms=2112.9 tx_cid=0x0a total=132
+t_ms=3704.3 scan_done
+t_ms=3708.1 tx_cid=0x11 total=76
+t_ms=3757.9 rx_filter_mask=0xc length=68 path=oid
+t_ms=3761.6 tx_cid=0x0a total=132
+t_ms=3763.6 rx_filter_mask=0xc length=68 path=oid
+t_ms=3763.7 tx_cid=0x0a total=132
+t_ms=3783.4 tx_cid=0x11 total=76
+t_ms=3909.7 rx_filter_mask=0xc length=68 path=oid
+t_ms=3912.2 tx_cid=0x0a total=132
+t_ms=3912.5 rx_filter_mask=0xc length=68 path=oid
+t_ms=3912.6 tx_cid=0x0a total=132
+t_ms=4008.2 rx_filter_mask=0xc length=68 path=oid
+t_ms=4008.3 tx_cid=0x0a total=132
+t_ms=8059.2 tx_cid=0x03 total=1256
+t_ms=10393.0 scan_done
+filter_calls=14 filter_tx=14 scan_entries=2 scan_done=2 malformed=0
+pre_first_scan_filter_calls=4 pre_first_scan_filter_tx=4
+android_boot_unchanged=1 wlan0_up=1
+trace_removed=1
+Wifi is enabled
+Wifi is connected

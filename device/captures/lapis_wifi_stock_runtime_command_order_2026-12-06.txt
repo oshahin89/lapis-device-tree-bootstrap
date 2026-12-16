@@ -1,0 +1,29 @@
+# Stock Android runtime command sequence; only command headers, timestamps, counts.
+# Scan windows relative to halWpdmaWriteCmd entry, not the TX doorbell.
+stock_module_verified=1
+stock_boot_a_verified=1
+run=1
+scan_entries=1 completions=1 malformed=0
+t_ms=-3.8 cid=0x81 seq=182 bytes=64
+t_ms=+0.0 cid=0x03 seq=183 bytes=1256
+t_ms=+2696.8 cid=0x7e seq=184 bytes=376
+t_ms=+2696.8 cid=0x85 seq=185 bytes=92
+t_ms=+2696.9 cid=0x82 seq=186 bytes=76
+t_ms=+2797.7 scan_done seq=3
+commands_300ms_before=1 extra_commands_until_done=3 commands_100ms_after=0
+run=2
+scan_entries=1 completions=1 malformed=0
+t_ms=+0.0 cid=0x03 seq=199 bytes=1256
+t_ms=+332.8 cid=0x7e seq=200 bytes=376
+t_ms=+332.8 cid=0x85 seq=201 bytes=92
+t_ms=+332.9 cid=0x82 seq=202 bytes=76
+t_ms=+360.3 scan_done seq=4
+commands_300ms_before=0 extra_commands_until_done=3 commands_100ms_after=0
+android_boot_unchanged=1 wlan0_up=1
+trace_removed=1
+# Separate 12-second connected idle window; no scan requested.
+stock_module_verified=1
+stock_boot_a_verified=1
+idle_window_seconds=12 scan_entries=0 scan_done=0 perf=8 sta_stats=8 stats=8 suspend_resume=0 consecutive_trios=8
+android_boot_unchanged=1 wlan0_up=1
+trace_removed=1

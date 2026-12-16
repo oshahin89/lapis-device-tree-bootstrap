@@ -8,9 +8,16 @@
 #include "console.h"
 #include "loader.h"
 #include "ufsinit.h"
+#include "xnuwatch.h"
 #ifdef LAPIS_DUAL
 #include "dual.h"
 #include "pstore.h"
+#endif
+#ifdef LAPIS_WIFI_USB_ENTRY_GATE
+#if !defined(LAPIS_DUAL_PROBE) || !defined(LAPIS_WIFI_WM_LIVENESS_PROBE)
+#error "The USB entry gate is for the paired dual WM liveness probes"
+#endif
+int usb_entry_witness(void);
 #endif
 
 #define rsr(r) ({ uint64_t _v; __asm__ volatile("mrs %0, " r : "=r"(_v)); _v; })
@@ -23,6 +30,7 @@ static void __attribute__((noreturn)) park(void)
 
 void shim_main(uint64_t dtb)
 {
+	xw_dtb = dtb;
 #ifdef LAPIS_DUAL
 	int pick = dual_pick();
 	if (pick == DUAL_ANDROID)
@@ -32,6 +40,18 @@ void shim_main(uint64_t dtb)
 	if (pick == DUAL_PROBE) {
 		ps_init();
 		con_tee = ps_putc;
+#ifdef LAPIS_WIFI_USB_ENTRY_GATE
+		if (!usb_entry_witness()) {
+			con_str("LAPIS USB", "entry not configured; skipping Wi-Fi");
+#ifdef LAPIS_QEMU
+			dual_power_android(dtb);
+#else
+			con_tee = 0;
+			dual_chain_android(dtb);
+#endif
+		}
+		con_str("LAPIS USB", "entry configured and restored; starting Wi-Fi");
+#endif
 		probe_main(dtb, 1u << 2);
 		dual_power_android(dtb);
 	}
@@ -52,7 +72,12 @@ void shim_main(uint64_t dtb)
 
 	/* LK leaves the UFS host off; bring it up so xnu's driver can adopt it.
 	 * A failure is reported but not fatal: RAM-disk roots don't need UFS. */
+#ifdef LAPIS_QEMU
+	/* tools/lapis_shim/qemu_shim.py: no EL3 there for the MediaTek SiP call */
+	const char *ufs = "skipped (LAPIS_QEMU)";
+#else
 	const char *ufs = ufs_bring_up();
+#endif
 	con_str("UFS", ufs ? ufs : "host up, device initialised");
 	if (!ufs) {
 		/* PWM-G1 after LINKSTARTUP is ~MB/s; switch to HS (v31: ~800 MB/s).
@@ -65,6 +90,8 @@ void shim_main(uint64_t dtb)
 			con_str("UFS", ufs ? ufs : "recovered in PWM");
 		}
 	}
+	if (!ufs)
+		con_hex("UFS TUR", (uint64_t)ufs_park_tur());	/* slot 0 holds a read for the hakios ufshc */
 	con_skip();
 
 	const char *why = loader_boot();

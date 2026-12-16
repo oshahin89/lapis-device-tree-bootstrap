@@ -1,0 +1,20 @@
+# Stock CCIF log notification: inferred mapping and bounded observation only.
+stock_modules_verified=1
+t_ms=56 phase=idle ccif_ack_addr=0x7c03d014 value=0x1
+t_ms=1284 phase=idle ccif_ack_addr=0x7c03d014 value=0x1
+t_ms=2088 scan_tx seq=6
+t_ms=2284 phase=scan ccif_ack_addr=0x7c03d014 value=0x1
+t_ms=3311 phase=scan ccif_ack_addr=0x7c03d014 value=0x1
+t_ms=4334 phase=scan ccif_ack_addr=0x7c03d014 value=0x1
+t_ms=4451 scan_done seq=8
+t_ms=5687 phase=after_scan ccif_ack_addr=0x7c03d014 value=0x1
+t_ms=7996 phase=after_scan ccif_ack_addr=0x7c03d014 value=0x1
+phase=idle ack_calls=2 ccif_bit0=2 sw_bit0=2 log_branch=2 wifi_log_irq=2 connlog_irq=2 cache_commits=3 cache_bytes=28174
+phase=before_scan_tx ack_calls=0 ccif_bit0=0 sw_bit0=0 log_branch=0 wifi_log_irq=0 connlog_irq=0 cache_commits=0 cache_bytes=0
+phase=scan ack_calls=3 ccif_bit0=3 sw_bit0=3 log_branch=3 wifi_log_irq=3 connlog_irq=3 cache_commits=4 cache_bytes=188405
+phase=after_scan ack_calls=2 ccif_bit0=2 sw_bit0=2 log_branch=2 wifi_log_irq=2 connlog_irq=2 cache_commits=2 cache_bytes=27241
+scan_tx_count=1 scan_done_count=1 malformed=0
+android_boot_unchanged=1 wlan0_up=1
+trace_removed=1
+stock_chip_status=0x7c03d010 mapped_offset=0x3d010
+direct_ap_status_candidate=0x1803d010 (FDT aperture and driver table; not read by shim yet)

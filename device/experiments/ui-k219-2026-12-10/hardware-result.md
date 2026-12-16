@@ -1,0 +1,21 @@
+# k219 hardware result: frozen search image
+
+Android was back up with a new boot ID. Read-back of boot_a matched the k219 image. No device writes or reboot were performed during collection. The full unwrapped SweetLog (2,229,486 bytes, 32,736 lines, 423 flushes) starts at kernel boot and ends around 296 s monotonic. The raw capture stays local and untracked.
+
+## Reproduction and timeline
+
+Operator: unlocked normally, reached Home, opened search, and the picture froze when trying to type. Switching the screen off/on brought the same picture back; swiping did not visibly change it.
+
+- SpringBoard's startup queue recovered at 62.811 s after 31 missed checks; after unlock and after the later toggle it answered with zero missed checks. Later sampled backboardd main stacks were in the message/run loop. The earlier Launch Services startup wait was not observed persisting into this reproduction.
+- Spotlight's first process aborted (SIGABRT) between timestamped neighboring records at 126.243–126.258 s; a second Spotlight process appeared shortly afterwards. Symbolication against the matching original dyld cache identifies the stack from `SPFederatedQueryTask`, through `SSRankingManager` and `-[L3ModelManager loadModel]`, into Foundation's `+[NSURL fileURLWithPath:]`. The exact return address follows that call in code that looks up `spotlight_l3_ios_v1.mlmodelc` and falls back to `spotlight_l3_ios.mlmodelc`. This is a concrete search failure; a missing/unresolved path is a candidate, not proven from the stack alone. No input marker identifies the exact keyboard press in the log.
+- The sampled framebuffer tag settled at 126.476 s (frame 343), with a brief different tag at 140.3 s and a blanking change at the power cycle. It then **returned to the same tag and remained there for 809 consecutive frames**, 155.684–292.216 s (frames 582–1390), at the same dim value. Touch was posted and read/sent during this interval: two later gesture bursts had 46/46 and 54/54 matched records, with each burst's maximum post-to-send latency under 8 ms. These records confirm delivery through the instrumented input bridge, not consumption by the intended app.
+- There were 1,390 submits and 1,389 parseable completion records; the otherwise missing ID 226 had a framebuffer fingerprint and both fence records. ID 346 lacked a parseable fingerprint but had a completion. The driver continued completing submits and Metal work after the search crash. GPU event 0x858 at about 126.98 s was marked nonfatal, occurred after the initial flat tag, and was followed by completions; the driver reported zero swaps arriving before a newer draw in its 31 periodic summaries. These counters alone cannot prove per-surface producer freshness.
+- k219 used the direct framebuffer path (DCS brightness, no software backbuffer). All source tags were unavailable, not black. The framebuffer fingerprint itself is valid and had 78 values across the full capture. Its 12×12 grid cannot rule out changes between sample points or prove physical scanout.
+
+## Next diagnostic
+
+Verify the port's model/resource lookup in the installed system and test a narrowly scoped correction if the path is missing or unresolved. Independently compare the incoming render surface with the composed framebuffer at the **same** swap, keeping the current display path and no wallpaper/scanout/shader changes. That separates stale pixels arriving from the render server from pixels lost or left stale in the framebuffer path. A replay of the same gesture with search closed and then with the keyboard open is the control. The Spotlight abort is the strongest nearby lead, not proof of the cause of all transition freezes.
+
+## Search resource preflight (host only)
+
+Both compiled model directories are present in the original extracted root but absent from the full and pruned image staging trees, where the corresponding model metadata plists remain. Disassembly shows the lookup reads the `SpotlightServices` asset group before passing the selected path to Foundation. This strengthens the missing-path hypothesis; it does not establish the actual mounted image's contents or the exception's argument. Verify the mounted system and the asset resolver before packaging an isolated restoration. Do not replace the full system image for this test.

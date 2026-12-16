@@ -1,0 +1,58 @@
+--- a/tools/lapis_shim/twifi.c
++++ b/tools/lapis_shim/twifi.c
+@@ -114,0 +115,6 @@
++#if defined(LAPIS_WIFI_EARLY_RX2_PAIR) && \
++    (!defined(LAPIS_WIFI_SCAN_DISPATCH_POST_CAP_PROBE) || \
++    !defined(LAPIS_WIFI_PHY_RECALIBRATE_PROBE) || !defined(LAPIS_WIFI_FRESH_PASSIVE_PROFILE))
++#error "Early RX2 snapshots require the fresh-PHY passive/idle pair"
++#endif
++
+@@ -2293,0 +2300,27 @@
++#ifdef LAPIS_WIFI_EARLY_RX2_PAIR
++/* Sample only existing, already-verified WFDMA registers and our DMA memory.
++ * A read can still block at the bus: leave pstore markers before each stage. */
++static void wfdma_early_rx2_snapshot(unsigned requested_ms, unsigned elapsed_ms)
++{
++	const unsigned first = 2u * WFDMA_TEST_COUNT;
++	const uint64_t mask = (1ULL << WFDMA_TEST_COUNT) - 1;
++	ps_puts("LAPIS WIFI early RX2 target_ms=");
++	ps_hex(requested_ms, 4);
++	ps_puts(" elapsed_ms=");
++	ps_hex(elapsed_ms, 4);
++	ps_puts(" before DIDX\n");
++	const uint32_t didx = read_status(WFDMA_RX2 + 12u);
++	ps_puts("LAPIS WIFI early RX2 DIDX=");
++	ps_hex(didx, 8);
++	ps_puts(" before INT_STA\n");
++	const uint32_t irq = read_status(WFSYS_HOST_WFDMA + 0x200u);
++	ps_puts("LAPIS WIFI early RX2 INT_STA=");
++	ps_hex(irq, 8);
++	ps_puts(" before DDONE\n");
++	const uint64_t done = (wfdma_rx_completed() >> first) & mask;
++	ps_puts("LAPIS WIFI early RX2 DDONE_mask=");
++	ps_hex(done, 8);
++	ps_puts("\n");
++}
++#endif
++
+@@ -2304,0 +2338,4 @@
++#ifdef LAPIS_WIFI_EARLY_RX2_PAIR
++	static const unsigned checkpoints_ms[] = { 25u, 100u, 350u, 1000u };
++	unsigned rx2_sample = 0;
++#endif
+@@ -2309,0 +2347,10 @@
++#ifdef LAPIS_WIFI_EARLY_RX2_PAIR
++		if (rx2_sample < sizeof(checkpoints_ms) / sizeof(checkpoints_ms[0])) {
++			const unsigned target = checkpoints_ms[rx2_sample];
++			const uint64_t elapsed = ticks() - start;
++			if (elapsed >= frequency * target / 1000u) {
++				wfdma_early_rx2_snapshot(target, (unsigned)(elapsed * 1000u / frequency));
++				rx2_sample++;
++			}
++		}
++#endif
+@@ -2402,0 +2450,4 @@
++#endif
++#ifdef LAPIS_WIFI_EARLY_RX2_PAIR
++	if (command == 0x03)
++		wfdma_early_rx2_snapshot(0, 0); /* pre-doorbell; applies to idle too */

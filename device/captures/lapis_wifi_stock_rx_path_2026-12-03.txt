@@ -1,0 +1,6 @@
+# Stock WLAN module hash verified against the OS4.0.11.0.XPPMIXM capture. No SSIDs, addresses, or frames collected.
+main_thread-2585    [003] d....   157.337485: command: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=3
+hif_thread-2586    [003] d....   159.552792: ring: (halRxReceiveRFBs+0x0/0x874 [wlan_drv_gen4m_6878]) port=1 isdata=0
+main_thread-2585    [003] d....   159.552995: raw: (nicRxProcessEventPacket+0x74/0x344 [wlan_drv_gen4m_6878]) id=13 len=488 evtseq=0 scanseq=3 stats=0x40715 beacons=0xa rxd=0x38000200
+Handler scnEventScanDone entered at 159.553004 s; event sequence decoded only at raw packet probe.
+Command to raw event: 2.215510 s.

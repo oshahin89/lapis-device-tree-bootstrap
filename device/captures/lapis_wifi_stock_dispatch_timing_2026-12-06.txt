@@ -1,0 +1,16 @@
+# Stock Android scan command to completion timing. No packet payloads.
+# First pass: scan timing present, but the IRQ hook reported no qualifying writes.
+stock_module_verified=1
+stock_boot_a_verified=1
+t_ms=0 scan_command_write_entry
+t_ms=2595 scan_done
+scan_write_entries=1 scan_done_observed=1 tx_ack_count=0 rx2_ack_count=0
+# Second pass: verified stock boot and module; trace cleanup verified.
+stock_module_verified=1
+stock_boot_a_verified=1
+t_ms=0 scan_command_write_entry
+t_ms=337 scan_done
+scan_write_entries=1 scan_done_observed=1 tx_ack_count=0 rx2_ack_count=0
+int_sta_write_count=0
+android_boot_unchanged=1 wlan0_up=1
+trace_removed=1

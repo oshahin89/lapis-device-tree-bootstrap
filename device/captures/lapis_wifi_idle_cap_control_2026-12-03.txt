@@ -1,0 +1,65 @@
+# Matched wait without submitting SCAN_REQ_V2; no firmware payload.
+LAPIS WIFI checkpoint repeat before Basic Config
+LAPIS WIFI checkpoint seq=00000006  TX= C0400000
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint event=000006EC  len= 00000248
+LAPIS WIFI checkpoint after Basic Config
+LAPIS WIFI checkpoint seq=00000008  TX= C0400000
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint event=000008EC  len= 00000248
+LAPIS WIFI checkpoint after domain
+LAPIS WIFI checkpoint seq=0000000B  TX= C0400000
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint event=00000BEC  len= 00000248
+LAPIS WIFI checkpoint after NVRAM
+LAPIS WIFI checkpoint seq=00000023  TX= C0400000
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint event=000023EC  len= 00000248
+LAPIS WIFI checkpoint after RF policy
+LAPIS WIFI checkpoint seq=0000002E  TX= C0400000
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint event=00002EEC  len= 00000248
+LAPIS WIFI checkpoint after two stock features
+LAPIS WIFI checkpoint seq=00000030  TX= C0400000
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint event=000030EC  len= 00000248
+LAPIS WIFI checkpoint after BSS activation
+LAPIS WIFI checkpoint seq=00000032  TX= C0400000
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint event=000032EC  len= 00000248
+LAPIS WIFI RX state before 10-second no-scan wait
+LAPIS WIFI RX state INT_STA=08000004  INT_ENA= 20000000
+LAPIS WIFI RX state ring=00000000  next= 00000000
+LAPIS WIFI RX indices CIDX=00000007  DIDX= 00000000
+LAPIS WIFI RX descriptor word1=09300000  processed= 00000000
+LAPIS WIFI RX state ring=00000001  next= 00000000
+LAPIS WIFI RX indices CIDX=00000007  DIDX= 00000000
+LAPIS WIFI RX descriptor word1=09300000  processed= 00000000
+LAPIS WIFI RX state ring=00000002  next= 00000005
+LAPIS WIFI RX indices CIDX=00000004  DIDX= 00000005
+LAPIS WIFI RX descriptor word1=49300000  processed= 00000000
+LAPIS WIFI RX state ring=00000003  next= 00000000
+LAPIS WIFI RX indices CIDX=00000007  DIDX= 00000000
+LAPIS WIFI RX descriptor word1=09300000  processed= 00000000
+LAPIS WIFI scan ACK before=08000004  W1C= 08000004
+LAPIS WIFI scan ACK after 0000000000000000
+LAPIS WIFI idle control Waiting 10 seconds without SCAN_REQ_V2
+LAPIS WIFI RX state after 10-second no-scan wait
+LAPIS WIFI RX state INT_STA=00000004  INT_ENA= 20000000
+LAPIS WIFI RX state ring=00000000  next= 00000000
+LAPIS WIFI RX indices CIDX=00000007  DIDX= 00000000
+LAPIS WIFI RX descriptor word1=09300000  processed= 00000000
+LAPIS WIFI RX state ring=00000001  next= 00000000
+LAPIS WIFI RX indices CIDX=00000007  DIDX= 00000000
+LAPIS WIFI RX descriptor word1=09300000  processed= 00000000
+LAPIS WIFI RX state ring=00000002  next= 00000001
+LAPIS WIFI RX indices CIDX=00000000  DIDX= 00000001
+LAPIS WIFI RX descriptor word1=49300000  processed= 0000001C
+LAPIS WIFI RX state ring=00000003  next= 00000000
+LAPIS WIFI RX indices CIDX=00000007  DIDX= 00000000
+LAPIS WIFI RX descriptor word1=09300000  processed= 00000000
+LAPIS WIFI checkpoint after 10-second no-scan wait
+LAPIS WIFI checkpoint seq=00000034  TX= C0400000
+LAPIS WIFI checkpoint matched=00000001  elements= 00000019
+LAPIS WIFI checkpoint event=000034EC  len= 00000248
+LAPIS WIFI idle control Matched capability reply; returning to Android

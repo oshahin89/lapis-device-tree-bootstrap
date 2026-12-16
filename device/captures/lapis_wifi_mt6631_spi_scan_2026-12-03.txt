@@ -1,0 +1,55 @@
+Lapis Termux scan with the MT6631 SPI sleep-top profile, 2026-12-03.
+
+LAPIS WIFI WLAN WFDMA scan with MT6631 SPI profile
+LAPIS WIFI ATF EMI firmware CRC=18685C43  expected= 18685C43
+LAPIS WIFI platform active reg=18011100  value= 00040000
+LAPIS WIFI RF-SPI baseline reg=18003070  value= 0AF40A04
+LAPIS WIFI platform active reg=18003070  value= 0FFF0A04
+LAPIS WIFI RF-SPI baseline reg=18003074  value= 00A00090
+LAPIS WIFI platform active reg=18003074  value= 0FFF0080
+LAPIS WIFI RF-SPI baseline reg=18003078  value= 009C008C
+LAPIS WIFI platform active reg=18003078  value= 0FFF0FFF
+LAPIS WIFI RF-SPI baseline reg=1800307C  value= 00000A08
+LAPIS WIFI platform active reg=1800307C  value= 00000A08
+LAPIS WIFI RF-SPI baseline reg=18003080  value= 00000094
+LAPIS WIFI platform active reg=18003080  value= 00000084
+LAPIS WIFI RF-SPI baseline reg=18003084  value= 00000A00
+LAPIS WIFI platform active reg=18003084  value= 00000A10
+LAPIS WIFI RF-SPI baseline reg=18003088  value= 0AFC0A0C
+LAPIS WIFI platform active reg=18003088  value= 0FFF0A0C
+LAPIS WIFI RF-SPI baseline reg=1800308C  value= 000000F0
+LAPIS WIFI platform active reg=1800308C  value= 00000FFF
+LAPIS WIFI RF-SPI baseline reg=18003090  value= 000000F4
+LAPIS WIFI platform active reg=18003090  value= 00000FFF
+LAPIS WIFI platform active reg=1804115C  value= 00000000
+LAPIS WIFI platform active reg=18041008  value= 00004400
+LAPIS WIFI platform active reg=1804100C  value= 00068000
+LAPIS WIFI dispatch CID 0x03 descriptor prepared; writing doorbell
+LAPIS WIFI dispatch CID 0x03 doorbell write returned; checking TX descriptor
+LAPIS WIFI dispatch CID 0x03 TX descriptor=c4e80000
+LAPIS WIFI dispatch BSS 0 resume TX descriptor=c0840000
+LAPIS WIFI dispatch WM sample returned=00902886
+LAPIS WIFI dispatch WM sample returned=f03848bc
+LAPIS WIFI dispatch WM sample returned=f03848b4
+LAPIS WIFI dispatch WM sample returned=f03848b0
+LAPIS WIFI dispatch WM sample returned=f03848b0
+LAPIS WIFI dispatch WM sample returned=f03848b0
+LAPIS WIFI dispatch WM sample returned=f03848b4
+LAPIS WIFI dispatch WM sample returned=f03848c0
+LAPIS WIFI dispatch WM sample returned=f03848b8
+LAPIS WIFI dispatch WM sample returned=f03848bc
+LAPIS WIFI dispatch WM sample returned=f03848bc
+LAPIS WIFI dispatch WM sample returned=f03848b2
+LAPIS WIFI dispatch RX occupied at submit=0000000000010000
+LAPIS WIFI dispatch RX newly completed=0000000000000000
+LAPIS WIFI dispatch WM PC read returned=f03848b4
+LAPIS WLAN exception report
+WM PC=F03848B4
+Dump Reading header
+Dump state=00000000
+Dump ITYPE=00000000
+Dump IPC=00000000
+Dump EVA=00000000
+LAPIS WIFI dispatch RX checkpoint warm reset
+
+Termux readback reported: Original boot_a restored and verified.

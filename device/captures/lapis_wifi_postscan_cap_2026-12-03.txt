@@ -1,0 +1,9 @@
+# Early positive reply and post-scan capability control; no raw data.
+LAPIS WIFI fwlog after early EnableDbgLog and matched capability reply
+LAPIS WIFI scan SCAN_DONE not seen
+LAPIS WIFI scan SCAN_DONE=00000000  beacons= 00000000
+LAPIS WIFI postscan CID=0000008A  sequence= 0000002D
+LAPIS WIFI postscan TX=C0400000  DIDX= 00000005
+LAPIS WIFI postscan matched=00000000  elements= 00000000
+LAPIS WIFI postscan event=00000000  len= 00000000
+LAPIS WIFI postscan late SCAN_DONE seen=00000000  scan result= 00000000

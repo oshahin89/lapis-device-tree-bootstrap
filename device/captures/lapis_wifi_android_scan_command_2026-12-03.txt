@@ -1,0 +1,40 @@
+/vendor/lib/modules/wlan_drv_gen4m_6878.ko: OK
+TRACING_READY
+# tracer: nop
+#
+# entries-in-buffer/entries-written: 26/26   #P:8
+#
+#                                _-----=> irqs-off/BH-disabled
+#                               / _----=> need-resched
+#                              | / _---=> hardirq/softirq
+#                              || / _--=> preempt-depth
+#                              ||| / _-=> migrate-disable
+#                              |||| /     delay
+#           TASK-PID     CPU#  |||||  TIMESTAMP  FUNCTION
+#              | |         |   |||||     |         |
+     main_thread-2501    [002] d....   191.424181: scan: (scnSendScanReqV2+0x578/0x720 [wlan_drv_gen4m_6878]) seq=4 bss=0 type=1 ssid_type=4 ssids=1 probes=0 flags=0x2 version=1 probe_ms=0 dwell=0 timeout=0 channel_type=4 channels=4 first_band=1 first_channel=1 ie_bytes=0 ext_channels=0 min_dwell=0 ext_flags=0x0 source=0x1
+     main_thread-2501    [002] d....   191.424203: command: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x3 ext=0x0 set=1
+     main_thread-2501    [003] d....   191.805595: done: (scnEventScanDone+0x0/0x7b4 [wlan_drv_gen4m_6878]) seq=4 channels=4 state=7 version=4 beacons=3
+     main_thread-2501    [001] d....   193.024815: command: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x7e ext=0x0 set=1
+     main_thread-2501    [001] d....   193.024842: command: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x85 ext=0x0 set=0
+     main_thread-2501    [001] d....   193.024850: command: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x82 ext=0x0 set=0
+     main_thread-2501    [002] d....   194.049392: command: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x7e ext=0x0 set=1
+     main_thread-2501    [002] d....   194.049460: command: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x85 ext=0x0 set=0
+     main_thread-2501    [002] d....   194.049495: command: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x82 ext=0x0 set=0
+     main_thread-2501    [007] d....   194.100438: command: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x81 ext=0x0 set=0
+     main_thread-2501    [002] d....   195.072864: command: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x7e ext=0x0 set=1
+     main_thread-2501    [002] d....   195.072898: command: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x85 ext=0x0 set=0
+     main_thread-2501    [002] d....   195.072909: command: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x82 ext=0x0 set=0
+     main_thread-2501    [003] d....   197.112870: command: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x81 ext=0x0 set=0
+     main_thread-2501    [003] d....   197.112988: command: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x7e ext=0x0 set=1
+     main_thread-2501    [003] d....   197.113003: command: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x85 ext=0x0 set=0
+     main_thread-2501    [003] d....   197.113008: command: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x82 ext=0x0 set=0
+     main_thread-2501    [000] d....   199.168800: command: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x7e ext=0x0 set=1
+     main_thread-2501    [000] d....   199.168840: command: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x85 ext=0x0 set=0
+     main_thread-2501    [000] d....   199.168850: command: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x82 ext=0x0 set=0
+     main_thread-2501    [003] d....   200.143298: command: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x81 ext=0x0 set=0
+     main_thread-2501    [003] d....   203.176033: command: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x81 ext=0x0 set=0
+     main_thread-2501    [001] d....   203.265378: command: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x7e ext=0x0 set=1
+     main_thread-2501    [001] d....   203.265456: command: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x85 ext=0x0 set=0
+     main_thread-2501    [001] d....   203.265489: command: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x82 ext=0x0 set=0
+     main_thread-2501    [002] d....   206.198947: command: (wlanSendSetQueryCmdAdv+0x0/0x274 [wlan_drv_gen4m_6878]) cid=0x81 ext=0x0 set=0
