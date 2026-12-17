@@ -1,0 +1,143 @@
+--- a/lapis_content_test.m
++++ b/lapis_content_test.m
+@@ -18,6 +18,8 @@
+ #include "tri_flat_vs_bc.h"
+ #include "tri_flat_fs_bc.h"
+ #include "content_copy_fs_bc.h"
++#include "rt2_write_bc.h"
++#include "rt2_fetch_bc.h"
+ 
+ enum { side = 64 };
+ 
+@@ -364,6 +366,85 @@
+ 	return true;
+ }
+ 
++static id<MTLRenderPipelineState>
++rt2_pipe(id<MTLDevice> dev, id<MTLLibrary> lib, NSString *frag, MTLPixelFormat fmt)
++{
++	MTLRenderPipelineDescriptor *p = [[[MTLRenderPipelineDescriptor alloc] init] autorelease];
++	p.vertexFunction = [[lib newFunctionWithName:@"tri_flat_vs"] autorelease];
++	p.fragmentFunction = [[lib newFunctionWithName:frag] autorelease];
++	p.colorAttachments[0].pixelFormat = fmt;
++	p.colorAttachments[2].pixelFormat = MTLPixelFormatR32Float;
++	NSError *err = nil;
++	id res = [[dev newRenderPipelineStateWithDescriptor:p error:&err] autorelease];
++	if (!res) fprintf(stderr, "RT2 pipeline %s refused: %s\n", frag.UTF8String, err.description.UTF8String ?: "unknown");
++	return res;
++}
++
++static bool
++rt2_control(id<MTLDevice> dev, id<MTLLibrary> lib, bool xr)
++{
++	const MTLPixelFormat fmt = xr ? MTLPixelFormatBGRA10_XR : MTLPixelFormatBGRA8Unorm;
++	MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:fmt width:side height:side mipmapped:NO];
++	d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
++	IOSurfaceRef a = surface_create(xr), b = surface_create(false);
++	id<MTLTexture> fetch = a ? [[dev newTextureWithDescriptor:d iosurface:a plane:0] autorelease] : nil;
++	d.pixelFormat = MTLPixelFormatBGRA8Unorm;
++	id<MTLTexture> witness = b ? [[dev newTextureWithDescriptor:d iosurface:b plane:0] autorelease] : nil;
++	d.pixelFormat = MTLPixelFormatR32Float;
++	d.storageMode = MTLStorageModePrivate;
++	id<MTLTexture> mask = [[dev newTextureWithDescriptor:d] autorelease];
++	id<MTLCommandQueue> q = [[dev newCommandQueue] autorelease];
++	id<MTLRenderPipelineState> wr = rt2_pipe(dev, lib, @"rt2_write", fmt);
++	id<MTLRenderPipelineState> rd = rt2_pipe(dev, lib, @"rt2_fetch", fmt);
++	id<MTLRenderPipelineState> copy = pipeline(dev, lib, @"content_copy_fs", MTLPixelFormatBGRA8Unorm);
++	bool ok = q && fetch && witness && mask && wr && rd && copy && [fetch iosurface] && [witness iosurface] &&
++	    IOSurfaceGetID(a) == IOSurfaceGetID([fetch iosurface]) && IOSurfaceGetID(b) == IOSurfaceGetID([witness iosurface]);
++	const char *name = xr ? "XR10" : "BGRA8";
++	printf("RT2 %s setup %s\n", name, ok ? "OK" : "FAIL");
++	for (unsigned phase = 0; ok && phase < 2; ++phase) {
++		id<MTLCommandBuffer> cb = [q commandBuffer];
++		MTLRenderPassDescriptor *p = [MTLRenderPassDescriptor renderPassDescriptor];
++		p.colorAttachments[0].texture = fetch;
++		p.colorAttachments[0].loadAction = MTLLoadActionClear;
++		p.colorAttachments[0].storeAction = MTLStoreActionStore;
++		p.colorAttachments[0].clearColor = MTLClearColorMake(0,0,0,1);
++		p.colorAttachments[2].texture = mask;
++		p.colorAttachments[2].loadAction = MTLLoadActionClear;
++		p.colorAttachments[2].storeAction = MTLStoreActionStore;
++		p.colorAttachments[2].clearColor = MTLClearColorMake(0,0,0,0);
++		id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:p];
++		if (!e) { ok = false; break; }
++		[e setRenderPipelineState:wr];
++		[e setScissorRect:(MTLScissorRect){0,phase*32,32,32}];
++		[e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
++		[e setRenderPipelineState:rd];
++		[e setScissorRect:(MTLScissorRect){0,0,side,side}];
++		[e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
++		[e endEncoding];
++		bool submitted = completed(cb, "RT2 same pass");
++		bool fetched = submitted && check_surface(a, xr, phase, "RT2 fetch", true, NULL);
++		cb = [q commandBuffer];
++		bool sampled = submitted && draw(cb, witness, mask, copy, MTLStoreActionStore, phase) && completed(cb, "RT2 sample");
++		if (sampled && IOSurfaceLock(b, kIOSurfaceLockReadOnly, NULL) == kIOReturnSuccess) {
++			const uint8_t *base = IOSurfaceGetBaseAddress(b);
++			const size_t row = IOSurfaceGetBytesPerRow(b);
++			sampled = base && row >= side*4;
++			for (unsigned y = 0; sampled && y < side; ++y)
++				for (unsigned x = 0; sampled && x < side; ++x) {
++					const uint8_t v = base[y*row+x*4+2];  /* R32 sampled red, stored in BGRA */
++					const bool covered = x < 32 && (y >= 32) == (phase != 0);
++					sampled = covered ? v == 127 || v == 128 : v == 0;
++				}
++			sampled = IOSurfaceUnlock(b, kIOSurfaceLockReadOnly, NULL) == kIOReturnSuccess && sampled;
++		} else sampled = false;
++		printf("RT2 %s phase %u independent-mask %s same-pass-fetch %s\n", name, phase, sampled ? "PASS" : "FAIL", fetched ? "PASS" : "FAIL");
++		ok = sampled && fetched;
++	}
++	if (a) CFRelease(a);
++	if (b) CFRelease(b);
++	return ok;
++}
++
+ static int
+ run_suite(const char *mode)
+ {
+@@ -389,6 +470,8 @@
+ 			{ "tri_flat_vs", 0, tri_flat_vs_bc, sizeof(tri_flat_vs_bc) },
+ 			{ "tri_flat_fs", 1, tri_flat_fs_bc, sizeof(tri_flat_fs_bc) },
+ 			{ "content_copy_fs", 1, content_copy_fs_bc, sizeof(content_copy_fs_bc) },
++			{ "rt2_write", 1, rt2_write_bc, sizeof(rt2_write_bc) },
++			{ "rt2_fetch", 1, rt2_fetch_bc, sizeof(rt2_fetch_bc) },
+ 		};
+ 		NSData *bytes = make_air_library(functions, sizeof(functions) / sizeof(functions[0]));
+ 		dispatch_data_t data = dispatch_data_create(bytes.bytes, bytes.length, NULL, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+@@ -414,7 +497,7 @@
+ 				return 1;
+ 			}
+ 		}
+-		printf("LAPIS CONTENT TEST library ready (%lu bytes, 3 functions)\n", (unsigned long)bytes.length);
++		printf("LAPIS CONTENT TEST library ready (%lu bytes, 5 functions)\n", (unsigned long)bytes.length);
+ 		if (strcmp(mode, "--live-draw") == 0)
+ 			return live_buffer_input(device, library, false) ? 0 : 1;
+ 		if (strcmp(mode, "--live-blit") == 0)
+@@ -424,6 +507,8 @@
+ 			bool b = known_native_copy(device, library, true);
+ 			return a && b ? 0 : 1;
+ 		}
++		if (strcmp(mode, "--rt2-bgra") == 0 || strcmp(mode, "--rt2-xr") == 0)
++			return rt2_control(device, library, strcmp(mode, "--rt2-xr") == 0) ? 0 : 1;
+ 		bool ok = true;
+ 		for (unsigned fmt = 0; fmt < 2; ++fmt)
+ 			for (int keep = 1; keep >= 0; --keep)
+@@ -440,7 +525,7 @@
+ boot_isolated(void)
+ {
+ 	const char *path = "/hakios/bin/lapis_content_test";
+-	const char *const modes[] = {"--native-control", "--store-only", "--live-draw", "--live-blit", NULL};
++	const char *const modes[] = {"--native-control", "--rt2-bgra", "--rt2-xr", "--store-only", "--live-draw", "--live-blit", NULL};
+ 	int failed = 0;
+ 	unsigned left = 60;
+ 	while (left) left = sleep(left);
+@@ -486,7 +571,8 @@
+ 	if (argc == 2 && strcmp(argv[1], "--boot-run") == 0)
+ 		return boot_isolated();
+ 	if (argc != 2 || (strcmp(argv[1], "--store-only") && strcmp(argv[1], "--native-control") &&
+-	    strcmp(argv[1], "--live-draw") && strcmp(argv[1], "--live-blit")))
++	    strcmp(argv[1], "--live-draw") && strcmp(argv[1], "--live-blit") &&
++	    strcmp(argv[1], "--rt2-bgra") && strcmp(argv[1], "--rt2-xr")))
+ 		return 2;
+ 	setenv("LAPIS_CONTENT_TEST", "1", 1);
+ 	printf("LAPIS CONTENT TEST BEGIN %s\n", argv[1]);

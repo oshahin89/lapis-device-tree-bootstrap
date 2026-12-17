@@ -1,0 +1,96 @@
+--- a/lapis_content_test.m
++++ b/lapis_content_test.m
+@@ -9,6 +9,10 @@
+ #include <stdio.h>
+ #include <string.h>
+ #include <unistd.h>
++#include <errno.h>
++#include <spawn.h>
++#include <signal.h>
++#include <sys/wait.h>
+ 
+ #include "lapis_test_air.h"
+ #include "tri_flat_vs_bc.h"
+@@ -425,28 +429,68 @@
+ 			for (int keep = 1; keep >= 0; --keep)
+ 				for (int split = 1; split >= 0; --split)
+ 					@autoreleasepool { ok = run(device, library, fmt, split, keep) && ok; }
+-		ok = live_buffer_input(device, library, false) && ok;
+-		ok = live_buffer_input(device, library, true) && ok;
++
+ 		return ok ? 0 : 1;
+ 	}
++}
++
++extern char **environ;
++
++static int
++boot_isolated(void)
++{
++	const char *path = "/hakios/bin/lapis_content_test";
++	const char *const modes[] = {"--native-control", "--store-only", "--live-draw", "--live-blit", NULL};
++	int failed = 0;
++	unsigned left = 60;
++	while (left) left = sleep(left);
++	for (unsigned i = 0; modes[i]; ++i) {
++		char *const args[] = {(char *)path, (char *)modes[i], NULL};
++		pid_t pid = 0, got = -1;
++		int status = 0;
++		printf("LAPIS ISOLATED BEGIN %s\n", modes[i]);
++		int error = posix_spawn(&pid, path, NULL, NULL, args, environ);
++		if (!error) {
++			/* Bounded waits: a fault or hang cannot take the later tests down. */
++			for (unsigned j = 0; j < 240; ++j) {
++				got = waitpid(pid, &status, WNOHANG);
++				if (got == pid || (got < 0 && errno != EINTR)) break;
++				usleep(250000);
++			}
++			if (got == 0 || (got < 0 && errno == EINTR)) {
++				kill(pid, SIGKILL);
++				do { got = waitpid(pid, &status, 0); } while (got < 0 && errno == EINTR);
++				printf("LAPIS ISOLATED TIMEOUT %s\n", modes[i]);
++				failed = 1;
++			}
++		}
++		if (error || got != pid) {
++			printf("LAPIS ISOLATED WAIT ERROR %s %d\n", modes[i], error);
++			failed = 1;
++		} else if (WIFSIGNALED(status)) {
++			printf("LAPIS ISOLATED SIGNAL %s %d\n", modes[i], WTERMSIG(status));
++			failed = 1;
++		} else {
++			const int rc = WIFEXITED(status) ? WEXITSTATUS(status) : 1;
++			printf("LAPIS ISOLATED EXIT %s %d\n", modes[i], rc);
++			if (rc) failed = 1;
++		}
++	}
++	return failed;
+ }
+ 
+ int
+ main(int argc, char **argv)
+ {
+ 	setvbuf(stdout, NULL, _IOLBF, 0);
+-	if (argc == 2 && strcmp(argv[1], "--boot-run") == 0) {
+-		setenv("LAPIS_CONTENT_TEST", "1", 1);
+-		unsigned remaining = 60;
+-		while (remaining)
+-			remaining = sleep(remaining);
+-	} else if (argc != 1 && (argc != 2 || (strcmp(argv[1], "--live-draw") &&
+-	    strcmp(argv[1], "--live-blit") && strcmp(argv[1], "--native-control")))) {
+-		fprintf(stderr, "usage: lapis_content_test [--boot-run|--live-draw|--live-blit|--native-control]\n");
++	if (argc == 2 && strcmp(argv[1], "--boot-run") == 0)
++		return boot_isolated();
++	if (argc != 2 || (strcmp(argv[1], "--store-only") && strcmp(argv[1], "--native-control") &&
++	    strcmp(argv[1], "--live-draw") && strcmp(argv[1], "--live-blit")))
+ 		return 2;
+-	}
+-	puts("LAPIS CONTENT TEST BEGIN");
+-	int status = run_suite(argc == 2 ? argv[1] : "");
+-	printf("LAPIS CONTENT TEST EXIT %d\n", status);
++	setenv("LAPIS_CONTENT_TEST", "1", 1);
++	printf("LAPIS CONTENT TEST BEGIN %s\n", argv[1]);
++	const int status = run_suite(argv[1]);
++	printf("LAPIS CONTENT TEST EXIT %d %s\n", status, argv[1]);
+ 	return status;
+ }
