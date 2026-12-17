@@ -77,8 +77,10 @@ The preferred delivery is a private compressed file attachment in the
 owner's Codex conversation. The locally verified archive is
 `k437-isolated-lodsa.img.gz`, 26,923,551 bytes, SHA-256
 `c7fa123e83c4a44a3b2a762085ab24de1875ccddf86187202a9f4721efcd0f52`.
-The Codex takeover session had no chat file upload tool. The archive
-was retained on the development host.
+The archive is retained on the development host and uses the workspace
+file link workflow. Open it from the connected host's Codex Remote
+conversation and use Download copy if offered. Four numbered ZIP
+parts are also available through the same workflow when needed.
 
 Once the archive is present in Downloads, verify it and expand it to
 `/sdcard/Download/LapisLab/images/k437-isolated-lodsa.img`.

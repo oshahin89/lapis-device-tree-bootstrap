@@ -108,3 +108,25 @@ format 552 and joining that write to the XR presenter. Use a separate
 same-subresource attachment-fetch fixture. A readback can perturb
 batching, so compare a trace-only execution with matching commands.
 The first incorrect XR producer remains a hardware question.
+
+### Descriptor and backing checks
+
+The retained K437 compiler reports lower both integer controls to
+`TEX_FETCH`. The AIR translator attaches integer LOD to `nir_texop_txf`
+and defaults the sampler index to zero for sampler-free AIR. The
+retained slot 0 and slot 1 compiler reports differ in their descriptor
+encoding. For an integer case that selects the wrong level, first
+record the emitted texture and sampler descriptor indices and the
+effective sampler bound there. Compare the original shader across
+the two clamp ranges and two mip-filter settings before attributing
+the effect to the requested LOD operand. K437 compares two sampler
+configurations that change both settings together.
+
+The local Panfrost source tracks existing writers by resource pointer
+in `panfrost_batch_update_access` and records access flags per BO
+handle. Its writer-side reader check also consults the backing handle.
+For the live traced edge, record allocation generation and both
+resource and BO identity, along with the exact view and byte ranges.
+Distinguish a shared resource from distinct wrappers over a shared BO
+when interpreting which path resolved the dependency. The code
+inspection alone does not establish a missed dependency in K436.

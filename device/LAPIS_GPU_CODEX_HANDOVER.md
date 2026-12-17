@@ -347,10 +347,9 @@ and remote `main` at `63a362cec49a9fac6f56760770b95806ec84a333`.
 K436 remains the latest hardware result. K437 is the prepared experiment.
 Existing tracked work in progress and local artifacts stayed in place.
 
-Private compressed attachments in the owner's Codex conversation are
-the preferred artifact delivery workflow. The current chat attachment
-actions accept pull requests and worktrees. File-byte delivery is
-unavailable through those actions. K437 was verified and packaged
+Private compressed workspace-file downloads in the owner's Codex
+conversation are the preferred artifact delivery workflow. K437 was
+verified and packaged
 locally with byte-for-byte decompression verification. The
 [K437 mobile procedure](experiments/ui-k437-isolated-lods/README.md#mobile-workflow)
 records the archive digest, full boot readback, SWEETLOG collection
@@ -363,3 +362,22 @@ per-process SWEETLOG summary on the next capture. If centered controls
 pass, prioritize exact subresource identity and calibrated pixels from
 the first blur edge through glass to XR. Keep BGRA8 Store and cross-case
 SIGSEGV reproduction independent.
+
+## Workspace-file delivery follow-up
+
+The earlier Codex Desktop conversations used Markdown links to absolute
+workspace paths for the Wi-Fi experiment archives and K212 ZIPs. The
+K212 conversation included four numbered ZIP parts. The historical
+session metadata identifies the same desktop originator as the takeover
+conversation, with older client versions. The current desktop client
+has a workspace-file Download copy action that resolves the file on its
+owning host. The PR/worktree attachment API is a separate feature.
+
+K437 was linked using the historical workspace-file format. The
+unchanged gzip and optional four ZIP-wrapped chunks were verified
+locally. Extracting the chunks in order reproduces the gzip byte-for-byte.
+Android download availability depends on the client and connected host.
+It remains to be confirmed on the owner's Android client. Use the
+host's Remote conversation for this path. Cloud and regular chat
+sessions have separate file access, so switching the session type
+does not establish access to the workstation archive.
