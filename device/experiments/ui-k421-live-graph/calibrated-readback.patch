@@ -1,0 +1,102 @@
+--- a/tools/lapis_metal/lapis_hakios_metal.c
++++ b/tools/lapis_metal/lapis_hakios_metal.c
+@@ -3035,7 +3035,59 @@
+ 	return ok;
+ }
+ 
+-/* K420: test-only readback. Stable within this process's submit generation,
++
++/* One in-context positive control matching the live 4x4 regions and
++ * 12x12 scratch. Distinct channel/x/y values prevent a zero or stale
++ * allocation from passing; do not interpret any live zero without it. */
++static bool
++live_copy_control(struct lapis_gpu *gpu, unsigned fmt, unsigned bpp)
++{
++	if (bpp != 8)
++		return false;
++	struct lapis_gpu_tex *in = lapis_gpu_tex_new3(gpu, 32, 32, fmt, 1, 2);
++	struct lapis_gpu_tex *out = lapis_gpu_tex_new3(gpu, 12, 12, fmt, 1, 2);
++	uint16_t source[32][32][4];
++	uint16_t scratch[12][12][4];
++	bool ok = false;
++	if (!in || !out)
++		goto finish;
++	for (unsigned y = 0; y < 32; ++y)
++		for (unsigned x = 0; x < 32; ++x)
++			for (unsigned k = 0; k < 4; ++k)
++				/* Half floats exactly representable if this is an RGBA16F texture. */
++				source[y][x][k] = 0x3000u + ((x * 23 + y * 17 + k * 19) & 0x1ff);
++	memset(scratch, 0x5a, sizeof(scratch));
++	if (lapis_gpu_tex_write(gpu, in, 0, 0, 32, 32, source, sizeof source[0]) ||
++	    lapis_gpu_tex_write(gpu, out, 0, 0, 12, 12, scratch, sizeof scratch[0]))
++		goto finish;
++	for (unsigned y = 0; y < 3; ++y)
++		for (unsigned x = 0; x < 3; ++x)
++			if (lapis_gpu_tex_copy(gpu, out, 0, 4*x, 4*y, in, 0, 8*(x+1)-2, 8*(y+1)-2, 4, 4))
++				goto finish;
++	{
++		void *fence = lapis_gpu_flush(gpu);
++		if (!fence)
++			goto finish;
++		int result = lapis_gpu_fence_wait(gpu, fence, 90ull * 1000000ull);
++		lapis_gpu_fence_free(gpu, fence);
++		if (result || lapis_gpu_tex_read(gpu, out, 0, 0, 12, 12, scratch, sizeof scratch[0]))
++			goto finish;
++	}
++	ok = true;
++	for (unsigned y = 0; y < 12 && ok; ++y)
++		for (unsigned x = 0; x < 12; ++x)
++			if (memcmp(scratch[y][x], source[8*(y/4+1)-2+y%4][8*(x/4+1)-2+x%4],
++			    sizeof scratch[y][x]) != 0) {
++				ok = false;
++				break;
++			}
++finish:
++	if (out) lapis_gpu_tex_free(gpu, out);
++	if (in) lapis_gpu_tex_free(gpu, in);
++	return ok;
++}
++
++/* K421: calibrated test-only readback. Stable within this process's submit generation,
+  * not across other GPU clients. New GPU work is confined to two eligible
+  * display command buffers, never part of the normal renderer. */
+ static void
+@@ -3113,13 +3165,19 @@
+ 	}
+ 	struct lapis_gpu *gpu = target->device->gpu;
+ 	struct lapis_gpu_tex *scratch[2] = { 0 };
++	bool calibrated[2] = { false, false };
++	for (unsigned i = 0; i < 2; ++i) {
++		if (sources[i])
++			calibrated[i] = i && sources[i]->format == target->format ?
++			    calibrated[0] : live_copy_control(gpu, sources[i]->format, sources[i]->bpp);
++	}
+ 	unsigned copy_ok[2] = { 0 }, tags[2] = { 0 }, valid[2] = { 0 };
+ 	uint32_t cpu_tag = 0;
+ 	const bool cpu_ok = live_cpu_tag(target, &cpu_tag);
+ 	unsigned seq0 = lapis_gpu_submits();
+ 	for (unsigned i = 0; i < 2; ++i) {
+ 		const hakios_metal_texture *t = sources[i];
+-		if (!t)
++		if (!t || !calibrated[i])
+ 			continue;
+ 		unsigned mip = i ? level : 0;
+ 		if (mip >= 32 || mip >= t->levels) continue;
+@@ -3156,12 +3214,15 @@
+ 		if (scratch[i])
+ 			lapis_gpu_tex_free(gpu, scratch[i]);
+ 	}
++	uint32_t cpu_after = 0;
++	const bool after_ok = live_cpu_tag(target, &cpu_after);
+ 	pthread_mutex_unlock(&submit_lock);
+-	fprintf(stderr, "k420 graph c %llu at %llu sid %u final-op %u source-op %u slot %u producer %u size %ux%u mip %u input-sid %u fmt %u count %u/%u submits %u result %d valid %u/%u tags %08x/%08x cpu %u %08x\n",
++	fprintf(stderr, "k421 graph c %llu at %llu sid %u final-op %u source-op %u slot %u producer %u size %ux%u mip %u input-sid %u fmt %u count %u/%u submits %u result %d valid %u/%u tags %08x/%08x cpu %u %08x after %u %08x calibrated %u/%u\n",
+ 	    (unsigned long long)cb->target_commit_us, (unsigned long long)at, cb->content_sid,
+ 	    finalop, consumer, slot, producer, input ? input->width : 0, input ? input->height : 0,
+ 	    level, input ? input->surface : 0, input ? input->format : 0, copy_ok[0], copy_ok[1],
+-	    submissions, result, valid[0], valid[1], tags[0], tags[1], (unsigned)cpu_ok, cpu_ok ? cpu_tag : 0);
++	    submissions, result, valid[0], valid[1], tags[0], tags[1], (unsigned)cpu_ok, cpu_ok ? cpu_tag : 0, (unsigned)after_ok, after_ok ? cpu_after : 0,
++	    (unsigned)calibrated[0], (unsigned)calibrated[1]);
+ }
+ 
+ /* This observes the CPU alias: no GPU readback, forced cache sync, pixel
