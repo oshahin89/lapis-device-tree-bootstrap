@@ -1,0 +1,241 @@
+# Lapis iOS 27 GPU bring-up: Codex handover after K428
+
+## Resume here
+
+Workspace: /home/oshahin/lapis-device-tree-bootstrap. Branch main,
+origin https://github.com/oshahin89/lapis-device-tree-bootstrap.
+Last hardware build source commit:
+c2752e7238490e65fce69f77a4872873d48f3d2b. The current documentation-only
+handover commit's full SHA is obtained with
+git log -1 --format=%H -- device/LAPIS_GPU_CODEX_HANDOVER.md.
+Its remote tip is independently verified at transfer.
+
+**Android is running, not a test image.** ADB verified boot completed,
+product lapis, slot _a, OS4.0.11.0.XPPMIXM. Full 64 MiB boot_a readback:
+93887bd142c3e272eed9678a93b79ec348582c0f661c90abb80c3b1d68831e90,
+matching the local original. SIM LOADED,ABSENT and airplane mode off;
+no call/data test was performed. Modem partitions/config, CPU fallback,
+stock backups and unrelated state were not changed by the handover.
+No experimental flash after K428. Do not start by reflashing or resetting.
+
+**Most useful next fact:** the K428 native nonzero BGRA8/XR10 GPU
+copies, 16 Store reads, and isolated live draw and blit tests all
+passed. The R32Float RT2 fixture fails for both color-0 formats, through
+both independent mask sampling and the same-pass fetch route. This
+does not yet isolate writer/store/sampling/fetch or prove causality for
+the actual compositor. The earliest **live** incorrect content is
+already in XR before conversion and physical scanout. Read the exact
+six-process [K428 result](experiments/ui-k428-rt2-controls/hardware-result.md).
+
+## Architecture and source map
+
+1. Android boot_a carries the ordinary Android tail plus Lapis shim and
+   SWEETXNU experimental payload. XNU, ADT and two APFS ramdisks are
+   embedded; the small second APFS supplies /hakios userspace. Keep
+   CPU fallback, modem and boot settings separate from a GPU test.
+2. SpringBoard/UIKit changes scene state; BackBoard/CoreAnimation
+   produces Metal command buffers. Adapter source:
+   reference/hakios-xnu-kernel/components/metal/plugin/plugin/HakiosMetalCA.m.
+   Inspect hakiosPathDraw:, hakiosDrawOnce:, hm_path_judge, hm_mask_begin,
+   hm_read_render_pass, hm_spend_clears, and ca_paths.c.
+3. tools/lapis_metal/lapis_hakios_metal.c records operations via
+   record_draw/draw_pass and submits using pass_first_draw/run_draw.
+   Follow texture_refresh and K427's texture_refresh_buffer_input for
+   shadow inputs. content_begin/content_op/handoff_op mark producer
+   resources; op triggering a submit can flush an earlier batch.
+   Join resource identity, mip, group, sequence, and IOSurface, not
+   merely adjacent log lines.
+4. liblapis_gallium: target source in
+   build/mesa26-linux/mesa-26.3.1/src/gallium/targets/lapis/lapis_target.c;
+   exact deployed K422-based staged source in
+   artifacts/.gpu-shader-cache-k422/lapis_target.c. Follow stage_new,
+   lapis_gpu_pass_begin3, lapis_gpu_draw2, lapis_gpu_tex_copy/read.
+   Format 55 = R32Float, 115 = RGBA16F, 552/553 live XR carried in
+   16-bit UNORM words. Translator:
+   build/mesa26-linux/mesa-26.3.1/src/compiler/air/air_to_nir.c.
+   Inspect Panfrost pan_helpers.c batch masks, pan_job.c tile preload/
+   resolve, pan_cmdstream.c blend/format selection, and
+   src/panfrost/compiler/bifrost/bifrost_nir.c fetch lowering within
+   Mesa. Actual QuartzCore AIR emits a coherent FRAG_RESULT_DATA2 fetch;
+   native offline compilation of test AIR verified the same binding.
+5. tools/mesa/lapis-drm/lapis_drm.c submits Panthor work and fences through
+   device/xnu27-patches/lapis_touch/lapis_gpu.c. MiniIOSurface maps the
+   pixel allocation; MiniIOMobileFramebuffer takes XR and converts to
+   BGRA. Port patch orchestrator: device/xnu27-patches/apply.py. The
+   K424 patch edits MiniIOSurface.cpp; see the exact generated build
+   tree, not just dirty checkout state. A matching CPU fingerprint at
+   producer and swap is not an independent GPU read of tile contents.
+
+## Experiment ledger
+
+| Build | Difference, evidence, and outcome |
+|---|---|
+| K205/207 | Archived graphics pair rendered Home and Settings responsively for minutes. A separate later camera/shared allocation issue occurred. K208 added persisted NIR with new Gallium; the same original Metal adapter appears in K208/K228, which did not guarantee lasting stability. |
+| K401–414 historical bridge | Wallpaper/RunningBoard, DontCare aux handling, display-link timing, specialization waits, and handoff tracing. Readiness improvements in K406/410 did not fix freeze. K411's shadow-copy witness missed aligned direct XR; K412–414 moved upstream; K414's full XR hash stayed fixed despite UIKit input. See local archives and GPU plan; not every build number has a completed capture. |
+| K416-reuse | One defined BGRA8 reuse first-read failed; scoped cache reread restored it and GPU copy matched. Defined XR cases passed. This was a separate CPU visibility failure, not live freeze proof. No need to repeat other K416/K417 candidate images without new evidence. |
+| K418 / 8be7a04 | Scoped presenter sample had a gate incompatible with the actual plane geometry. Froze, no valid pair. |
+| K419 / 4e12350 | Corrected sample gate; live before/after cache tags equal; producer/submission/presenter correlated, not independent GPU samples. |
+| K420 / b2d3d4d | Live scratch-copy zeros without a known positive calibration. Invalid as a claim about GPU content. |
+| K421 / ba3bf52 | Known nonzero scratch-copy calibration failed; old private zeros cannot be trusted. |
+| K422 / d062998 | NIR build-ID namespace; 264 recompiles, freeze stayed. |
+| K423 / f25694b | Reinserted only signed K205 Gallium on modern stack, symbol-compatible. Same freeze and four Store alias failures. Does not exclude the old adapter, kernel/DRM, or joint ABI problems. |
+| K424 / 7e60095 | Demonstrated normal read-only CPU lock coherency fix for GPU-imported IOSurfaces; all 16 Store checks passed at first read. Froze visually. |
+| K425 / 0a6a89d | Fixed invalid CPU path culling on mutable bindings. First run flicker-free but frozen/missing glyphs. Exact warm repeat black; exact cold test dim/flickering. Keep the binding correction, not the one-run visual claim. |
+| K426 / 62f0463 | Broad DontCare encoder-boundary change. Flicker recurred; targeted same-target RT2 witness did not fire. 16 Store checks passed. Reverted in K427; don't reintroduce based on a predicate alone. |
+| K427 / 291f76b | Buffer-backed input refresh at submission. Warm and equivalent cold runs still froze/flickered, 16 Store first reads identical; monolithic new test SIGSEGV after BGRA pipeline link before draw result, blit not reached. |
+| Exact cache comparison / 306da0a–2743885 | Byte-identical sanitized cold input payload across exact K425 and K427, except archive generation envelope. K425 built 304 NIR stages; K427 built 281. New Mesa files validated. No useful visual recovery. Original cache records restored independently from newest unrelated state. |
+| K428 / c2752e7 | Change only signed test program, retaining K427 production adapter. Completely black screen; native and Store and isolated live draw/blit pass; both RT2 format controls fail. |
+
+See [GPU plan](lapis_ios27_gpu_plan.md), cellular plan and per-build
+README/hardware-result files under device/experiments for additional
+history. K205 archive SHA-256
+8e39123470ad3506981da3e8ba67a5ba6708d22b03bac45ca16e3416e380e2d8;
+Metal adapter SHA-256
+b1ecc359e790105a81fc735bc75fada7ccb299992a243a0c9db352ca598413f8;
+Gallium SHA-256 c2c6483d17469579d3238df06b77f9d3938bd5d474865c99906dada8cd4340b8.
+K205 has 82 embedded APFS entries vs modern 96, different shim/kernel/
+ADT/boot settings/modem setup, same early ramdisk and Android tail.
+All 39 original adapter Gallium imports resolve on modern Gallium,
+but this is not a structure/layout ABI or runtime proof.
+Do not treat a wholesale K205 rollback as a one-variable experiment.
+
+### K428: confirmed versus still unknown
+
+- iOS and SpringBoard initialized, UIKit hit Home-window views;
+  BackBoard and the GPU ran. More than 4,500 XR conversion frames.
+  4,461 successful recorded completions, no recorded omissions or
+  failures. Familiar initial AS2 and later nonfatal 0x858 faults,
+  no observed compositor/SpringBoard signal or GPU shader timeout.
+- Warm generation 375 loaded. Source XR was nearly black before
+  scanout, and converted center black. Live commit 143646035,
+  group 1 seq 349, surface 4 and swap 119 agree on f3221845.
+  13 scoped CPU sample pairs matched before/after. Backlight command
+  level 642–1346 is not measured luminance and cannot account for
+  the near-zero source pixels. K425 cold also had nearly black
+  source pixels with command level up to 3541.
+- Six tests each normal exit; no signal or timeout. Native nonzero
+  BGRA8/XR10 first reads and prior-destination preservation matched.
+  All Store reads matched. Live draw/blit each passed both nonzero
+  and late-update phases. Old K427 SIGSEGV not reproduced in isolated
+  K428, not proven fixed in the original process; faulting PC unknown.
+- RT2 BGRA8 and XR10 exit 1, phase 0 same-pass fetch fails and
+  independent-mask sample fails. First color mismatch at (0,0)
+  recorded zero vs expected 0x80 BGRA and 0x2020 XR channel 0.
+  The test does not log the exact failing raw mask values. Requested
+  coverage was 0.5, not confirmed. Both captured batches have RT2
+  bound, clear and writeback bits 05, and consumer fetch bit 04.
+  The fixture has an RT1 hole unlike the live MRT layout.
+- Warm fbfetch 00 on some live trace records is not proof of no fetch:
+  cached NIR load drops a trace-only AIR metadata field. Cold captures
+  had actual compositor RT2 fetch. Do not interpret K420/K421
+  uncalibrated private zero-copy measurements.
+
+### Preserve / prioritize
+
+1. Preserve K424's GPU-imported read-only IOSurface lock visibility
+   patch (ui-k424-iosurface-cpu/iosurface-cpu-read.patch). No global
+   flush, no new GPU wait, no ordinary CPU path change.
+2. Preserve K425's immutable snapshot coverage culling guard
+   (ui-k425-path-inputs/coverage-binding.patch) and K427's demonstrated
+   late CPU texture update behavior (ui-k427-live-texture/live-texture.patch).
+   Neither has been shown to fix real CoreAnimation.
+3. Keep shader-cache investigation closed. Build ID v2 compatibility
+   stays. Original warm caches from 370 were restored into the
+   unrelated state of 374, verified generation 375. K428 then saved
+   376 and 377 normally; current valid header generations are 377
+   and 376. Do not reset current state just to get old caches.
+4. Strongest next lead: R32 attachment writer/store/binding. Use
+   writer-only pass and a known nonzero RT2 clear/upload control.
+   Compare lone RT0 vs lone RT2 vs densely bound RT0/1/2 (K428 has
+   an RT1 hole). Check raw mask words and first failing coordinates
+   through a separately calibrated read path. Then compare same-pass
+   fetch and split-pass sample preserving the attachment. Inspect
+   per-target format packing, plane locations, preload/resolve and
+   batch barriers with that discriminator before changing rendering.
+5. Only then probe actual CoreAnimation's coverage and corresponding
+   XR color with a valid independent known-nonzero measurement.
+   If the fixture passes after isolation, investigate resource reuse,
+   pass boundaries and read/write aliases in the live chain, including
+   the K205 modern-ABI adapter comparison. No broad clear/cache policy
+   or speculative synchronization. Keep panel/brightness and missing
+   glyph causes separate until a path links them.
+6. Separate outstanding defect: reproduce K427 Store-then-live in
+   one process with per-stage checkpoints or a usable fault PC and
+   bisect resource lifetime/previous state. Do not infer a production
+   crash from standalone failure. No GPU suite-wide success until
+   all cases and responsive visuals pass on repeated boots.
+7. This handover authorizes no new flash. Obtain new direction before
+   another physical test. Keep handset on stock Android until then.
+
+## Local artifacts and offline reproduction
+
+All paths relative to the checkout unless absolute. Paths describe
+local material; raw data/binaries have not been pushed.
+
+| Item | Local path |
+|---|---|
+| K428 full raw SWEETLOG | artifacts/.gpu-k428-rt2-controls/run.ZWPWQ5/sweetlog-20261217T120555Z.bin |
+| Verified K428 image and tools | artifacts/.gpu-k428-rt2-controls/{k428-rt2-controlsa.img,SHA256SUMS,build.sh,full.log,lapis_content_test.m,root.apfs} |
+| Prior captures | artifacts/.gpu-present-cache*, .gpu-live-graph-k420, .gpu-live-graph-k421, .gpu-shader-cache-k422, .gpu-k423-k205-gallium, .gpu-k424-iosurface-cpu, .gpu-k425-path-inputs, .gpu-k426-pass-load, .gpu-k427-live-texture under artifacts, with run.* and replay-* folders |
+| K425 original/warm/cold | artifacts/.gpu-k425-path-inputs/{run.XnC9Vv,replay-warm.VXW72J,replay-cold.VrKwCR} |
+| K427 warm/cold | artifacts/.gpu-k427-live-texture/{run.QMLAhD,replay-cold.ONJVhX} |
+| K416 reuse | artifacts/.gpu-content-audit/reuse-probe-package plus device-runs |
+| Stock rollback and K205 image | device/os4011_readback/boot.img; artifacts/.xnu27-k205/k205a.img |
+| Modern XNU and early payload bits | artifacts/.gpu-k424-iosurface-cpu/kernel.macho; artifacts/.gpu-content-audit/{k414-adt-repack.bin,k414-ramdisk0.apfs,package/k416.cmdline.txt} |
+| Private verified rollback / cache archives | artifacts/.gpu-cache-controls.{lMNJ2p,Zc7M42,C942lw,7C9Z30}; contains unrelated private data, never upload |
+| Reference/tools | reference/hakios-xnu-kernel, reference/sdks/iPhoneOS16.5.sdk, reference/ldid/ldid, /usr/lib/llvm-21/bin, $HOME/theos, $HOME/.local/opt/mesa-host (LLVM 20 llvm-as), $HOME/ios27 |
+
+Use these offline commands from the checkout:
+
+    export PYTHONDONTWRITEBYTECODE=1
+    D=device/experiments/ui-k428-rt2-controls
+    LOG=artifacts/.gpu-k428-rt2-controls/run.ZWPWQ5/sweetlog-20261217T120555Z.bin
+    python3 "$D/summarize-k428.py" --self-test "$LOG"
+    python3 "$D/test-supervisor.py" artifacts/.gpu-k428-rt2-controls/lapis_content_test.m
+    python3 device/experiments/ui-k425-k427-isolation/trace-join.py --self-test "$LOG"
+    for t in device/experiments/ui-k{422-shader-cache,424-iosurface-cpu,425-path-inputs,426-pass-load,427-live-texture}/test-*.py; do python3 "$t"; done
+    python3 device/experiments/ui-k226-2026-12-10/test_spec_wait.py artifacts/.gpu-k427-live-texture/lapis_hakios_metal.c
+
+Exact staged K428 build inputs (xnu-clang arm64e, theos SDK/linker,
+LLVM 20 AIR assembly, pacstrip and ldid), with a *new* output folder:
+
+    export LAPIS_REPO="$PWD" LAPIS_TEST_DEVICE=1 THEOS="$HOME/theos" XNU_CLANG_DIR=/usr/lib/llvm-21/bin
+    export HAKIOS_CA_SOURCE="$PWD/artifacts/.gpu-k425-path-inputs/HakiosMetalCA.m"
+    export LAPIS_CORE_SOURCE="$PWD/artifacts/.gpu-k427-live-texture/lapis_hakios_metal.c"
+    export LAPIS_CONTENT_TEST_SOURCE="$PWD/artifacts/.gpu-k428-rt2-controls/lapis_content_test.m"
+    export LAPIS_RT2_SOURCE="$PWD/device/experiments/ui-k428-rt2-controls"
+    bash artifacts/.gpu-k428-rt2-controls/build.sh "$PWD/artifacts/.gpu-shader-cache-k422/root/lib/liblapis_gallium.dylib" "$PWD/artifacts/.gpu-k428-review-output"
+
+Reconstruct test source by applying K427 hardware-regression.patch,
+then isolation/k427-test-controls.patch, then K428
+separate-test-processes.patch and rt2-control.patch to an isolated
+copy in that order. Reference checkout has its own dirty files. Use
+mkapfs.py, tools/ios-sweet/mkpayload.py, and tools/lapis_boot_pack.py/
+lapis_lz4.py for header/layout checks; K428 APFS showed a single
+changed entry (/bin/lapis_content_test), exact same Metal and kernel/
+Android tail/ADT/boot settings. Verified K428 image SHA-256
+ed37ca410cc9ce772c28ddc957b43f1a08f1f404b31207eb4ec8263446cbf0c4.
+
+## Preserved Codex workspace
+
+Tracked diff SHA-256 before handover
+b5ff0517d6b5c203a5e907d9b87c5f5dfc330854853308b89179570080f61570
+from git diff --binary -- .; those local edits are not part of the
+handover commit. There were 70 ordinary untracked status entries before
+handover text, excluding ignored files and untracked directory contents.
+The following existing modified files are deliberately left alone:
+
+- device/experiments/ui-k243-cpu/README.md
+- device/lapis_ios27_cellular_plan.md, device/lapis_ios27_gpu_plan.md,
+  device/lapis_ios27_plan.md
+- device/xnu27-patches/apply.py, device/xnu27-patches/lapis_touch/lapis_gpu.c
+- device/xnu27-userland/hangdump.c
+- tools/lapis_metal/build-hakiosmetal.sh,
+  tools/lapis_metal/lapis_hakios_metal.c, tools/lapis_metal/lapis_mtltest.m
+- tools/lapis_shim/loader.c, tools/lapis_shim/twifi.c
+- tools/mesa/lapis-drm/lapis_drm.c
+
+No stash, reset, clean, or overwrite of these paths or the ignored
+reference source. Built candidates used staged sources. Continue with
+explicit path staging and normal fast-forward pushes only; never
+upload raw logs, binaries, private cache/state, credentials or backups.
