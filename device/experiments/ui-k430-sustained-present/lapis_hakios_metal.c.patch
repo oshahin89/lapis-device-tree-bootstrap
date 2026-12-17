@@ -1,0 +1,21 @@
+--- a/lapis_hakios_metal.c
++++ b/lapis_hakios_metal.c
+@@ -3014,16 +3014,13 @@
+ 		return;
+ 	static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+ 	static uint64_t last;
+-	static unsigned count;
+ 	uint64_t at = target_us();
+ 	if (at < 82000000)
+ 		return;
+ 	pthread_mutex_lock(&lock);
+-	bool allow = count < 190 && (!last || (at > last && at - last >= 400000));
+-	if (allow) {
++	bool allow = !last || (at > last && at - last >= 1000000);
++	if (allow)
+ 		last = at;
+-		++count;
+-	}
+ 	pthread_mutex_unlock(&lock);
+ 	if (!allow)
+ 		return;

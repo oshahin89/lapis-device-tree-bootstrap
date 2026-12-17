@@ -1,0 +1,72 @@
+--- a/MiniIOMobileFramebuffer.cpp
++++ b/MiniIOMobileFramebuffer.cpp
+@@ -1855,6 +1855,25 @@
+ 	return gLapisXR;
+ }
+ 
++/* Aligned reads from either the converted BGRA layer or the panel backing
++ * memory. Sparse pixels measure content changes, not physical scanout. */
++static uint32_t
++lapisPresentTag(const volatile uint8_t *pixels, uint32_t w, uint32_t h, uint32_t stride)
++{
++	if (pixels == NULL || !w || !h || ((uintptr_t)pixels & 3) || stride % 4 || w > stride / 4) {
++		return 0;
++	}
++	uint32_t tag = 2166136261u;
++	for (unsigned y = 0; y < 12; y++) {
++		const volatile uint32_t *row = (const volatile uint32_t *)
++		    (pixels + (size_t)(h * (2 * y + 1) / 24) * stride);
++		for (unsigned x = 0; x < 12; x++) {
++			tag = (tag ^ row[w * (2 * x + 1) / 24]) * 16777619u;
++		}
++	}
++	return tag;
++}
++
+ /* A swap's surfaces onto the panel, once the GPU is done with them. */
+ void
+ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+@@ -1899,14 +1918,11 @@
+ 		}
+ 		fShown[slot].drawn = s->drawn;
+ 	}
+-	static unsigned diagnosticSwaps; /* lapis: bounded swap trace window */
+ 	static uint64_t lastDiagnostic;
+ 	const uint64_t at = micros(mach_absolute_time());
+-	uint32_t diagnosticSwap = 0;
+-	if (gContentDiagnostic && diagnosticSwaps < 72 && at >= 105000000 && at <= 145000000 &&
+-	    at - lastDiagnostic >= 400000) {
++	uint32_t diagnosticSwap = 0, diagnosticLayer = 0, diagnosticConverted = 0;
++	if (gContentDiagnostic && at >= 82000000 && at - lastDiagnostic >= 2000000) {
+ 		diagnosticSwap = swapWord(swap, SWAP_ID);
+-		diagnosticSwaps++;
+ 		lastDiagnostic = at;
+ 	}
+ 	for (unsigned layer = 0; layer < SWAP_LAYERS; layer++) {
+@@ -2097,6 +2113,13 @@
+ 			if (xr != NULL) {
+ 				s = xr;
+ 			}
++			if (diagnosticSwap && layer == 0 && s->info.bytesPerElement == 4 &&
++			    s->info.height && s->holds((uint64_t)(s->info.height - 1) * s->info.bytesPerRow,
++			    (uint64_t)s->info.width * 4)) {
++				diagnosticLayer = sid;
++				diagnosticConverted = lapisPresentTag(s->pixels(), s->info.width, s->info.height,
++				    s->info.bytesPerRow);
++			}
+ 		}
+ 		if (s->info.bytesPerElement == 4 && s->info.planeCount == 0 && fOver) {
+ 			/* fb_yuv: how much of this layer lets the video through, row by row, for the first swaps with one */
+@@ -2165,6 +2188,12 @@
+ 	}
+ 	composed = mach_absolute_time();
+ 	copyBackBuffer();
++	if (diagnosticSwap) {
++		const uint32_t panel = fGraphics ? lapisPresentTag(fBase, fPanelWidth, fPanelHeight, fRowBytes) : 0;
++		printf("content sustain swap %u at %llu sid %u rgb %08x panel %08x graphics %u late %u\n",
++		    diagnosticSwap, micros(mach_absolute_time()), diagnosticLayer, diagnosticConverted,
++		    panel, (unsigned)fGraphics, fScanLate);
++	}
+ 	if (fScanTarget != 0) {
+ 		uint64_t up = usToAbs(500), down = usToAbs(100), floor = usToAbs(1000), ceiling = usToAbs(8000);
+ 
