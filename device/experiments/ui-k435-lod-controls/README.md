@@ -37,3 +37,18 @@ compositor pass. If both paths fail, use the texture-slot/sampler results to
 choose between descriptor/view plumbing and opcode lowering; do not infer a
 specific fault from completion alone. The separate Store failure must remain
 visible and cannot be counted as a pass.
+
+### K435 hardware result and K436 preparation
+
+See the [exact K435 hardware matrix and K436 success criteria](K435-result.md).
+Build the paired test-only K436 candidate in a new output directory:
+
+    o=artifacts/.gpu-k436-centered-lods-rebuild
+    bash device/experiments/ui-k435-lod-controls/build.sh "$o" --center-controls
+    python3 -B device/experiments/ui-k435-lod-controls/test-native.py "$o"
+    python3 -B device/experiments/ui-k435-lod-controls/package.py "$o" --center-controls
+    (cd "$o" && sha256sum -c SHA256SUMS)
+
+No production change is needed to apply the centered test. Keep the corner
+variants so their predicted quarter-weight result remains visible alongside
+interior and calibrated center measurements.

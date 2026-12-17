@@ -252,3 +252,19 @@ criteria](experiments/ui-k435-lod-controls/README.md). Hardware K435 results
 are pending. Keep the integer fetch defect, intermittent BGRA8 Store
 failure, and stale CoreAnimation surfaces separate until a live trace ties
 them together.
+
+## K435 capture and K436 controlled experiment
+
+See the [complete K435 process and pixel matrix](experiments/ui-k435-lod-controls/K435-result.md).
+The complete local SWEETLOG is the 20261217T141531Z capture in the
+K435 installation run directory. Stock boot_a was restored and independently
+verified over the full partition. The permissive sampler fixes integer mip
+selection in the slot-0 control; the normalized filtered path does not
+show the same mip-0 collapse. Its first pixel was at the clamp-to-zero
+corner, where measured values are exactly one-quarter of the correctly
+selected/blended texel. There is no compiler correction to carry forward.
+K436 holds the renderer constant, keeps all controls, and adds a centered
+comparison with three sample positions logged. It is verified locally,
+not flashed. Separately, the capture shows Home hit-testing with continued
+GPU completions and alternating near-black producer content, but no
+evidence of a SpringBoard or BackBoard restart during unlock.

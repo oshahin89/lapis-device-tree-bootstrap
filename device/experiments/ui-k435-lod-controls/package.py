@@ -16,6 +16,7 @@ import mkpayload
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("output", type=Path)
+parser.add_argument("--center-controls", action="store_true")
 options = parser.parse_args()
 out = options.output.resolve()
 k431 = Path(Path("artifacts/.gpu-k431-charge-build-latest").read_text().strip())
@@ -88,7 +89,7 @@ combined = raw[:payload_offset] + new + bytes(android_offset - payload_offset - 
 image = boot.assemble(baseline, lz4.compress(combined))
 assert len(image) == len(stock) == 67108864
 assert lz4.decompress(boot.verify_layout(stock, image)["kernel"]) == combined
-name = "k435-lod-controlsa.img"
+name = "k436-centered-lodsa.img" if options.center_controls else "k435-lod-controlsa.img"
 (out / name).write_bytes(image)
 (out / "SHA256SUMS").write_text(f"{digest(image)}  {name}\n")
 print(f"Verified boot image, reconstructed {baseline_name}, verified ADT configuration, boot arguments and Android tail")
