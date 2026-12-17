@@ -1,0 +1,101 @@
+--- a/lapis_hakios_metal.c
++++ b/lapis_hakios_metal.c
+@@ -1358,6 +1358,8 @@
+ extern void lapis_gpu_tex_free(struct lapis_gpu *gpu, struct lapis_gpu_tex *tex);
+ extern int lapis_gpu_tex_read(struct lapis_gpu *gpu, struct lapis_gpu_tex *tex, unsigned x, unsigned y, unsigned w, unsigned h,
+     void *dst, size_t dst_stride);
++extern int lapis_gpu_tex_read_level(struct lapis_gpu *gpu, struct lapis_gpu_tex *tex, unsigned level,
++    unsigned x, unsigned y, unsigned w, unsigned h, void *dst, size_t dst_stride);
+ extern int lapis_gpu_tex_write(struct lapis_gpu *gpu, struct lapis_gpu_tex *tex, unsigned x, unsigned y, unsigned w, unsigned h,
+     const void *src, size_t src_stride);
+ extern void lapis_gpu_gen_mipmaps(struct lapis_gpu *gpu, struct lapis_gpu_tex *tex);
+@@ -1742,12 +1744,15 @@
+ 		fail("no texture");
+ 		return 0;
+ 	}
+-	if (level != 0) {
+-		fail("mip level %u from the processor: level 0 is served on the Mali so far", level);
++	if (level >= t->levels || level >= 32) {
++		fail("mip level %u outside %u levels", level, t->levels);
+ 		return 0;
+ 	}
+-	if (!w || !h || x > t->width || w > t->width - x || y > t->height || h > t->height - y) {
+-		fail("region %u,%u %ux%u outside the %ux%u texture", x, y, w, h, t->width, t->height);
++	unsigned width = t->width >> level, height = t->height >> level;
++	width = width ? width : 1;
++	height = height ? height : 1;
++	if (!w || !h || x > width || w > width - x || y > height || h > height - y) {
++		fail("region %u,%u %ux%u outside mip %u (%ux%u)", x, y, w, h, level, width, height);
+ 		return 0;
+ 	}
+ 	unsigned side = format_block_side(t->format);
+@@ -1762,9 +1767,13 @@
+ hakios_metal_texture_replace_level(hakios_metal_texture *t, unsigned level, unsigned x, unsigned y, unsigned w, unsigned h,
+     const void *bytes, uint64_t bytes_per_row)
+ {
+-	if (!region_ok(t, level, x, y, w, h, bytes_per_row))
++	if (!bytes || !region_ok(t, level, x, y, w, h, bytes_per_row))
+ 		return -1;
+-	if (lapis_gpu_tex_write(t->device->gpu, t->t, x, y, w, h, bytes, (size_t)bytes_per_row) != 0) {
++	int result = level == 0 ?
++	    lapis_gpu_tex_write(t->device->gpu, t->t, x, y, w, h, bytes, (size_t)bytes_per_row) :
++	    lapis_gpu_tex_write3(t->device->gpu, t->t, level, x, y, 0, w, h, 1, bytes,
++	        (size_t)bytes_per_row, 0);
++	if (result != 0) {
+ 		fail("panfrost refused the write");
+ 		return -1;
+ 	}
+@@ -1775,9 +1784,9 @@
+ hakios_metal_texture_read_level(hakios_metal_texture *t, unsigned level, unsigned x, unsigned y, unsigned w, unsigned h,
+     void *bytes, uint64_t bytes_per_row)
+ {
+-	if (!region_ok(t, level, x, y, w, h, bytes_per_row))
++	if (!bytes || !region_ok(t, level, x, y, w, h, bytes_per_row))
+ 		return -1;
+-	if (lapis_gpu_tex_read(t->device->gpu, t->t, x, y, w, h, bytes, (size_t)bytes_per_row) != 0) {
++	if (lapis_gpu_tex_read_level(t->device->gpu, t->t, level, x, y, w, h, bytes, (size_t)bytes_per_row) != 0) {
+ 		fail("panfrost could not map the texture");
+ 		return -1;
+ 	}
+@@ -2755,7 +2764,7 @@
+ 	if (!mode || !lapis_content_context || !lapis_content_resource)
+ 		return false;
+ 	uint64_t time = target_us();
+-	const bool startup = mode == 1 && time >= 76000000 && time < 85000000;
++	const bool startup = mode == 1 && time >= 72000000 && time < 85000000;
+ 	if ((startup ? startup_selected >= 8 : selected >= 12) ||
+ 	    (mode != 2 && ((!startup && (time < 105000000 || time > 145000000)) ||
+ 	    time - last < 1000000)))
+@@ -2768,7 +2777,7 @@
+ 				startup_selected++;
+ 			else
+ 				selected++;
+-			content_read = mode == 3;
++			content_read = mode == 3 || startup;
+ 			content_reads = 0;
+ 			content_ops = 0;
+ 			content_test = mode == 2;
+@@ -2842,14 +2851,19 @@
+ 				content_seen[prior] = true;
+ 				content_reads++;
+ 				uint8_t tile[4 * 4 * 8];
+-				unsigned x = t->width / 2 - 2, y = t->height / 2 - 2;
+-				int result = lapis_gpu_tex_read(t->device->gpu, t->t, x, y, 4, 4, tile, 4 * t->bpp);
++				unsigned level = producer->levels[0];
++				unsigned w = t->width >> level, h = t->height >> level;
++				if (w < 4 || h < 4)
++					break;
++				unsigned x = w / 2 - 2, y = h / 2 - 2;
++				int result = lapis_gpu_tex_read_level(t->device->gpu, t->t, level,
++				    x, y, 4, 4, tile, 4 * t->bpp);
+ 				uint32_t tag = 2166136261u;
+ 				if (!result)
+ 					for (unsigned j = 0; j < 16 * t->bpp; ++j)
+ 						tag = (tag ^ tile[j]) * 16777619u;
+-				fprintf(stderr, "content read c %llu producer %u consumer %u slot %u resource %p result %d tag %08x\n",
+-				    (unsigned long long)cb->target_commit_us, prior, index, i - 31, res,
++				fprintf(stderr, "content read c %llu producer %u consumer %u slot %u resource %p mip %u result %d tag %08x\n",
++				    (unsigned long long)cb->target_commit_us, prior, index, i - 31, res, level,
+ 				    result, result ? 0 : tag);
+ 				break;
+ 			}

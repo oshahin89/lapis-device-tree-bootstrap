@@ -108,7 +108,7 @@ diff -ruN a/src/gallium/meson.build b/src/gallium/meson.build
 diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis/lapis_target.c
 --- a/src/gallium/targets/lapis/lapis_target.c
 +++ b/src/gallium/targets/lapis/lapis_target.c
-@@ -0,0 +1,2849 @@
+@@ -0,0 +1,2867 @@
 +/*
 + * Copyright 2026 the lapis port authors
 + * SPDX-License-Identifier: MIT
@@ -1512,23 +1512,41 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +   return 0;
 +}
 +
-+/* the CPU's copy of a region; waits for the GPU work that writes it */
++/* CPU transfer of a specific mip, after the resource's writer completes. */
++PUBLIC int lapis_gpu_tex_read_level(struct lapis_gpu *gpu, struct lapis_gpu_tex *tex,
++                                    unsigned level, unsigned x, unsigned y, unsigned w,
++                                    unsigned h, void *dst, size_t dst_stride);
++
 +PUBLIC int
-+lapis_gpu_tex_read(struct lapis_gpu *gpu, struct lapis_gpu_tex *tex, unsigned x, unsigned y, unsigned w,
-+                   unsigned h, void *dst, size_t dst_stride)
++lapis_gpu_tex_read_level(struct lapis_gpu *gpu, struct lapis_gpu_tex *tex, unsigned level,
++                         unsigned x, unsigned y, unsigned w, unsigned h, void *dst, size_t dst_stride)
 +{
-+   if (!tex || !w || !h || x + w > tex->width || y + h > tex->height)
++   if (!tex || !dst || !w || !h || level > tex->res->last_level)
++      return -1;
++   const unsigned width = u_minify(tex->width, level), height = u_minify(tex->height, level);
++   const enum pipe_format format = tex->res->format;
++   const size_t row_bytes = util_format_get_stride(format, w);
++   if (x > width || w > width - x || y > height || h > height - y ||
++       x % util_format_get_blockwidth(format) || y % util_format_get_blockheight(format) ||
++       dst_stride < row_bytes)
 +      return -1;
 +   struct pipe_transfer *xfer = NULL;
 +   lapis_lock(gpu, __func__);
-+   const uint8_t *map = pipe_texture_map(gpu->ctx, tex->res, 0, 0, PIPE_MAP_READ, x, y, w, h, &xfer);
++   const uint8_t *map = pipe_texture_map(gpu->ctx, tex->res, level, 0, PIPE_MAP_READ, x, y, w, h, &xfer);
 +   if (map) {
-+      for (unsigned r = 0; r < h; r++)
-+         memcpy((uint8_t *)dst + r * dst_stride, map + r * xfer->stride, (size_t)w * tex->bpp);
++      for (unsigned r = 0; r < util_format_get_nblocksy(format, h); r++)
++         memcpy((uint8_t *)dst + r * dst_stride, map + r * xfer->stride, row_bytes);
 +      pipe_texture_unmap(gpu->ctx, xfer);
 +   }
 +   lapis_unlock(gpu);
 +   return map ? 0 : -1;
++}
++
++PUBLIC int
++lapis_gpu_tex_read(struct lapis_gpu *gpu, struct lapis_gpu_tex *tex, unsigned x, unsigned y, unsigned w,
++                   unsigned h, void *dst, size_t dst_stride)
++{
++   return lapis_gpu_tex_read_level(gpu, tex, 0, x, y, w, h, dst, dst_stride);
 +}
 +
 +PUBLIC int
