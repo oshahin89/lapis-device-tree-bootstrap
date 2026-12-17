@@ -475,3 +475,24 @@ for K441. No phone-side state was changed during development. After
 hardware testing, check the unassisted masks and MRT/Store/native
 regressions before interpreting the live appearance. The exact live
 variable-blur / glass producer and sampled mip/layer remain open.
+
+## K441 validated renderer baseline and K442 live subresource evidence
+
+The [K441 capture verification](experiments/ui-k442-live-views/K441-result.md)
+confirms all 19 isolated exits, eight corrected matrix cases,
+unassisted fetch mask 7, unassisted chain mask f, all five centered
+controls and native/Store/MRT regressions. Preserve the Valhall
+table-7 samplerless fetch correction. Stale physical UI and
+touch-driven Home Screen activity coexist in the raw capture.
+
+[K442](experiments/ui-k442-live-views/README.md) adds bounded
+BackBoard view/BO-generation and attachment metadata using the
+existing command/op trace keys. It adds isolated 13-tap half-float
+filtered rebasing and partial mip-chain controls. The live
+trace performs no GPU readbacks or added waits. The eight matrix
+cases remain callable; the new fixed slots prioritize live
+witnesses and masks. Capture the owner-observed lock/unlock/swipe
+timing and return the fresh SWEETLOG after using the
+[mobile commands](experiments/ui-k442-live-views/mobile.md).
+Do not infer actual sampled LOD from the view range. The first
+incorrect live operation remains unresolved pending K442 hardware.

@@ -23,6 +23,7 @@ mode.add_argument("--matrix-base", type=Path, metavar="K437_DIRECTORY")
 mode.add_argument("--retention-base", type=Path, metavar="K438_DIRECTORY")
 mode.add_argument("--fetch-base", type=Path, metavar="K439_DIRECTORY")
 mode.add_argument("--txf-base", type=Path, metavar="K440_DIRECTORY")
+mode.add_argument("--live-base", type=Path, metavar="K441_DIRECTORY")
 parser.add_argument("--pattern", action="store_true")
 options = parser.parse_args()
 if options.pattern and not options.fetch_base:
@@ -52,10 +53,14 @@ if options.txf_base:
     old = options.txf_base
     baseline_name = "k440-explicit-fetch-a.img"
     baseline_hash = "7f168c20d553450c95b3679da3e4dd347794068ebe067cd457f70340419538f2"
+if options.live_base:
+    old = options.live_base
+    baseline_name = "k441-valhall-txf-a.img"
+    baseline_hash = "0b7d9aaad6c7ffd0d75606f75e1d8a7080ed323ddd7c604e8adab1fb9e0976ee"
 audit = Path("artifacts/.gpu-content-audit")
 new_root = out / "root"
 paths = {"/bin/lapis_content_test": out / "out/lapis_content_test"}
-if options.txf_base:
+if options.txf_base or options.live_base:
     paths["/lib/liblapis_gallium.dylib"] = out / "liblapis_gallium.dylib"
 
 
@@ -111,7 +116,7 @@ def payload(rd, kernel):
                            str(audit / "k414-ramdisk0.apfs"), str(rd))[0]
 
 
-old_kernel_dir = (Path("artifacts/.gpu-k439-display.4V7UOy") if options.txf_base else
+old_kernel_dir = (Path("artifacts/.gpu-k439-display.4V7UOy") if (options.txf_base or options.live_base) else
                   old if options.fetch_base else k431)
 old_kernel = old_kernel_dir / "kernel.macho"
 base = payload(old / "root.apfs", old_kernel)
@@ -124,7 +129,8 @@ combined = raw[:payload_offset] + new + bytes(android_offset - payload_offset - 
 image = boot.assemble(baseline, lz4.compress(combined))
 assert len(image) == len(stock) == 67108864
 assert lz4.decompress(boot.verify_layout(stock, image)["kernel"]) == combined
-name = ("k441-valhall-txf-a.img" if options.txf_base else
+name = ("k442-live-views-a.img" if options.live_base else
+        "k441-valhall-txf-a.img" if options.txf_base else
         "k440-presentation-a.img" if options.pattern else
         "k440-explicit-fetch-a.img" if options.fetch_base else
         "k439-display-retentiona.img" if options.retention_base else
