@@ -27,14 +27,22 @@ PRECHECK log is not a K436 result.
 
 ## Termux on the phone
 
-Define these four variables and run the **read-only** checks first:
+Termux can export LD_PRELOAD and LD_LIBRARY_PATH for its own binaries.
+Before invoking Android's Magisk su, remove both for that invocation only.
+Direct su failed on the phone when Android's linker rejected
+libtermux-exec-ld-preload.so. The owner verified root, check-device.sh,
+and flash-test.sh --dry-run with the cleanup below on Android 17,
+OS4.0.11.0.XPPMIXM, slot _a: both image hashes matched and the dry run
+printed `Preflight OK; NO WRITE`. No experimental flash or reboot followed.
+
+Define these variables and run the **read-only** checks first:
 
     S="$HOME/.lapislab-v1"
     I=/sdcard/Download/LapisLab/images/k436-centered-lodsa.img
     K=2b645108399d37942600a04cf7abeb1c302ca67c64d99cde4656d5ad1b787159
-    SU=/product/bin/su
-    "$SU" -c "/system/bin/sh '$S/check-device.sh'"
-    "$SU" -c "/system/bin/sh '$S/flash-test.sh' --dry-run '$I' '$K'"
+    env -u LD_PRELOAD -u LD_LIBRARY_PATH /product/bin/su -c id
+    env -u LD_PRELOAD -u LD_LIBRARY_PATH /product/bin/su -c "/system/bin/sh '$S/check-device.sh'"
+    env -u LD_PRELOAD -u LD_LIBRARY_PATH /product/bin/su -c "/system/bin/sh '$S/flash-test.sh' --dry-run '$I' '$K'"
 
 Only once the owner authorizes, a separately verified recovery host is
 available, and those checks pass, run the following from interactive
@@ -42,22 +50,22 @@ Termux. It requires typing FLASH-BOOT-A-WITH-RECOVERY; it does not reboot.
 The script hashes all 64 MiB after the write. Independently hash it again
 and compare against K before attempting the usual physical iOS boot:
 
-    "$SU" -c "/system/bin/sh '$S/flash-test.sh' '$I' '$K'"
-    "$SU" -c "sha256sum /dev/block/by-name/boot_a"
+    env -u LD_PRELOAD -u LD_LIBRARY_PATH /product/bin/su -c "/system/bin/sh '$S/flash-test.sh' '$I' '$K'"
+    env -u LD_PRELOAD -u LD_LIBRARY_PATH /product/bin/su -c "sha256sum /dev/block/by-name/boot_a"
 
 During iOS, record approximate times relative to boot for the first visible
 Lock Screen, attempted unlock/swipes, any flicker/Apple-logo recurrence and
 return to Android. Note usable Home Screen/Settings and charger state. Once
-back in Android, reopen Termux, define S/I/K/SU again, and capture the new
+back in Android, reopen Termux, define S/I/K again, and capture the new
 log before restoring. The read-only extraction is exactly 1025 consecutive
 4096-byte blocks starting at block 26213375 of /dev/block/sdc92. The script
 requires the SWEETLOG header and exact size and prints a unique filename and
 SHA-256. Use that fresh filename for the report. Do not confuse it with
 the existing PRECHECK file.
 
-    "$SU" -c "/system/bin/sh '$S/collect-sweetlog.sh' K436"
-    "$SU" -c "/system/bin/sh '$S/restore-stock.sh' '$K'"
-    "$SU" -c "/system/bin/sh '$S/check-device.sh'"
+    env -u LD_PRELOAD -u LD_LIBRARY_PATH /product/bin/su -c "/system/bin/sh '$S/collect-sweetlog.sh' K436"
+    env -u LD_PRELOAD -u LD_LIBRARY_PATH /product/bin/su -c "/system/bin/sh '$S/restore-stock.sh' '$K'"
+    env -u LD_PRELOAD -u LD_LIBRARY_PATH /product/bin/su -c "/system/bin/sh '$S/check-device.sh'"
 
 Restore requires typing RESTORE-STOCK-BOOT-A if the expected test is
 installed. Verify boot_a returns 93887bd142c3e272eed9678a93b79ec348582c0f661c90abb80c3b1d68831e90.
@@ -65,7 +73,7 @@ Unexpected boot hashes, ROMs, slots or changed mappings abort rather than
 guess. Never use a different partition or switch slots for this kit.
 
     LOG='/sdcard/Download/LapisLab/logs/REPLACE-WITH-NEW-K436-FILENAME.bin'
-    "$SU" -c "/system/bin/sh '$S/collect-report.sh' K436 '$I' '$K' '$LOG'"
+    env -u LD_PRELOAD -u LD_LIBRARY_PATH /product/bin/su -c "/system/bin/sh '$S/collect-report.sh' K436 '$I' '$K' '$LOG'"
 
 Attach the new log and report in the owner's private Dot chat only. The
 raw file is under the mobile 5 MiB document limit. If the attachment picker

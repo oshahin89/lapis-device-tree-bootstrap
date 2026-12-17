@@ -280,3 +280,21 @@ capture/report and bad-digest/noninteractive rejection were exercised.
 Stock Android and boot_a were left verified; K436 was not flashed.
 If Android does not start, the phone's own Termux is not a recovery
 option. No independently tested off-site fastboot or OTG rescue is assumed.
+
+### Termux preflight verified on the phone
+
+Use environment cleanup on **every** Termux-to-Android Magisk invocation,
+including the read-only checks, flash, full readback, SWEETLOG capture,
+stock restoration, and report commands in the kit. Direct su may inherit
+Termux's LD_PRELOAD and LD_LIBRARY_PATH, causing Android's linker to reject
+libtermux-exec-ld-preload.so. Use the `S`, `I`, and `K` variables from the
+[Termux kit](experiments/mobile-lab/README.md#termux-on-the-phone):
+
+    env -u LD_PRELOAD -u LD_LIBRARY_PATH /product/bin/su -c id
+    env -u LD_PRELOAD -u LD_LIBRARY_PATH /product/bin/su -c "/system/bin/sh '$S/check-device.sh'"
+    env -u LD_PRELOAD -u LD_LIBRARY_PATH /product/bin/su -c "/system/bin/sh '$S/flash-test.sh' --dry-run '$I' '$K'"
+
+The owner ran these successfully on lapis, Android 17,
+OS4.0.11.0.XPPMIXM, slot _a. Stock boot_a and K436 image SHA-256 both
+matched, and the last line was `Preflight OK; NO WRITE`. K436 remains
+unflashed; no reboot or device write was requested.
