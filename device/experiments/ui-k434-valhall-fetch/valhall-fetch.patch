@@ -1,0 +1,9 @@
+--- a/src/panfrost/compiler/pan_nir_lower_tex.c
++++ b/src/panfrost/compiler/pan_nir_lower_tex.c
+@@ -940 +940,5 @@
+-         if (arch >= 11 && nir_scalar_is_const(comps[3])) {
++         /* On G615 (v11), the narrow form reads mip zero for
++          * nonzero constant TXF LODs. Carry those in the same
++          * staging register as a dynamic LOD. */
++         if (arch >= 11 && nir_scalar_is_const(comps[3]) &&
++             (arch != 11 || nir_scalar_is_zero(comps[3]))) {

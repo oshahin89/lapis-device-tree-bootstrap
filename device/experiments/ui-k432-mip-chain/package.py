@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package the K432 mip experiment or the K433 control."""
+"""Package one of the LAPIS mip experiments."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -16,7 +16,9 @@ import mkpayload
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("output", type=Path)
-parser.add_argument("--control", action="store_true")
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--control", action="store_true")
+mode.add_argument("--valhall-fetch", action="store_true")
 options = parser.parse_args()
 out = options.output.resolve()
 k431 = Path(Path("artifacts/.gpu-k431-charge-build-latest").read_text().strip())
@@ -30,7 +32,12 @@ paths = {
     "/bin/lapis_content_test": out / "out/lapis_content_test",
     "/lib/HakiosMetal.bundle/HakiosMetal": out / "out/HakiosMetal.bundle/HakiosMetal",
 }
-if not options.control:
+if options.valhall_fetch:
+    old = Path(Path("artifacts/.gpu-k433-mip-build-latest").read_text().strip())
+    baseline_name = "k433-mip-controla.img"
+    baseline_hash = "103b1aead9ec18bf56fcde8e8f75b9ddab35518feb92637c4afdc8a0d3e40f86"
+    paths = {"/lib/liblapis_gallium.dylib": out / "liblapis_gallium.dylib"}
+elif not options.control:
     paths["/lib/liblapis_gallium.dylib"] = out / "gallium/liblapis_gallium.dylib"
 
 
@@ -95,7 +102,8 @@ combined = raw[:payload_offset] + new + bytes(android_offset - payload_offset - 
 image = boot.assemble(baseline, lz4.compress(combined))
 assert len(image) == len(stock) == 67108864
 assert lz4.decompress(boot.verify_layout(stock, image)["kernel"]) == combined
-name = "k433-mip-controla.img" if options.control else "k432-mip-chaina.img"
+name = ("k434-valhall-fetcha.img" if options.valhall_fetch else
+        "k433-mip-controla.img" if options.control else "k432-mip-chaina.img")
 (out / name).write_bytes(image)
 (out / "SHA256SUMS").write_text(f"{digest(image)}  {name}\n")
 print(f"Verified boot image, reconstructed {baseline_name}, verified ADT configuration, boot arguments and Android tail")
