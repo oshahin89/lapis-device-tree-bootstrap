@@ -97,3 +97,11 @@ Verified warm-state inventory, generation 369: 1,490 serialized NIR files
 native stage files, no links in those families. The v1 files remain on
 disk but cannot satisfy the current v2 key and on-load header check.
 Their presence doesn't mean the old compiler inputs have been reused.
+
+Both private rollback slots were copied read-only and verified by the
+archive CRC. Generation 368 and 369 cache-family inventory hashes match
+for all three allowlisted families (including file and entry metadata).
+Other runtime state differs; generation 367's cache bytes are unavailable
+in those two slots. Warm replay therefore controls the image exactly and
+uses the same observed persistent shader cache baseline as K426/K427,
+without claiming to restore the first K425 boot's complete state.
