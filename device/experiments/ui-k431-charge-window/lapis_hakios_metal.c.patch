@@ -1,0 +1,51 @@
+--- a/lapis_hakios_metal.c
++++ b/lapis_hakios_metal.c
+@@ -2737,7 +2737,7 @@
+ content_begin(hakios_metal_cb *cb)
+ {
+ 	static int mode = -1;
+-	static unsigned selected;
++	static unsigned selected, startup_selected;
+ 	static uint64_t last;
+ 	if (mode < 0) {
+ 		char args[1024] = "";
+@@ -2752,16 +2752,22 @@
+ 			mode = 3;
+ 	}
+ 	content_commit = 0;
+-	if (!mode || !lapis_content_context || !lapis_content_resource || selected >= 12)
++	if (!mode || !lapis_content_context || !lapis_content_resource)
+ 		return false;
+ 	uint64_t time = target_us();
+-	if (mode != 2 && (time < 105000000 || time > 145000000 || time - last < 1000000))
++	const bool startup = mode == 1 && time >= 76000000 && time < 85000000;
++	if ((startup ? startup_selected >= 8 : selected >= 12) ||
++	    (mode != 2 && ((!startup && (time < 105000000 || time > 145000000)) ||
++	    time - last < 1000000)))
+ 		return false;
+ 	for (unsigned i = 0; i < cb->num_ops; ++i) {
+ 		const struct draw *d = cb->ops[i].draw;
+ 		if (d && d->target->surface &&
+ 		    (mode == 2 || (d->target->width == 1242 && d->target->height == 2688))) {
+-			selected++;
++			if (startup)
++				startup_selected++;
++			else
++				selected++;
+ 			content_read = mode == 3;
+ 			content_reads = 0;
+ 			content_ops = 0;
+@@ -3015,10 +3021,11 @@
+ 	static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+ 	static uint64_t last;
+ 	uint64_t at = target_us();
+-	if (at < 82000000)
++	if (at < 55000000)
+ 		return;
++	const uint64_t interval = at >= 65000000 && at < 90000000 ? 250000 : 1000000;
+ 	pthread_mutex_lock(&lock);
+-	bool allow = !last || (at > last && at - last >= 1000000);
++	bool allow = !last || (at > last && at - last >= interval);
+ 	if (allow)
+ 		last = at;
+ 	pthread_mutex_unlock(&lock);

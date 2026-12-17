@@ -1,0 +1,24 @@
+--- a/MiniIOMobileFramebuffer.cpp
++++ b/MiniIOMobileFramebuffer.cpp
+@@ -1874,6 +1874,8 @@
+ 	return tag;
+ }
+ 
++extern "C" uint64_t lapis_battery_power_edge_us(void);
++
+ /* A swap's surfaces onto the panel, once the GPU is done with them. */
+ void
+ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+@@ -1921,7 +1923,11 @@
+ 	static uint64_t lastDiagnostic;
+ 	const uint64_t at = micros(mach_absolute_time());
+ 	uint32_t diagnosticSwap = 0, diagnosticLayer = 0, diagnosticConverted = 0;
+-	if (gContentDiagnostic && at >= 82000000 && at - lastDiagnostic >= 2000000) {
++	const uint64_t edge = gContentDiagnostic ? lapis_battery_power_edge_us() : 0;
++	const bool burst = (at >= 65000000 && at < 90000000) ||
++	    (edge != 0 && at >= edge && at - edge < 8000000);
++	if (gContentDiagnostic && (at >= 55000000 || burst) &&
++	    at - lastDiagnostic >= (burst ? 250000 : 2000000)) {
+ 		diagnosticSwap = swapWord(swap, SWAP_ID);
+ 		lastDiagnostic = at;
+ 	}

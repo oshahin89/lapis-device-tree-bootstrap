@@ -1,0 +1,42 @@
+--- a/lapis_battery.c
++++ b/lapis_battery.c
+@@ -277,12 +277,24 @@
+ /* the battery's temperature in 0.01 C, the last reading (-100000: none yet): lapis_cpufreq.c steps the big cores down by it */
+ int lapis_battery_temp_c100 = -100000;
+ static int lb_sleep_chan;
++static uint64_t lb_power_edge_us;
++
++uint64_t lapis_battery_power_edge_us(void);
++
++uint64_t
++lapis_battery_power_edge_us(void)
++{
++	return __atomic_load_n(&lb_power_edge_us, __ATOMIC_RELAXED);
++}
+ 
+ static void
+ lb_thread(void *arg, wait_result_t wr)
+ {
+ 	struct lapis_battery_sample s;
+ 	unsigned failures = 0, logged = 0;
++	int previous_vbus = -1;
++	int diagnostic = 0;
++	(void)PE_parse_boot_argn("metal_diag", &diagnostic, sizeof(diagnostic));
+ 	(void)arg; (void)wr;
+ 
+ 	if (lapis_battery_init() != 0) {
+@@ -306,6 +318,14 @@
+ 			b.cycles = (int32_t)s.cycles;
+ 			b.usb_type = external ? 2 : 0;
+ 			b.minutes_to_empty = b.minutes_to_full = -1;
++			if (diagnostic && s.vbus >= 0 && s.vbus != previous_vbus) {
++				uint64_t ns;
++				absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
++				__atomic_store_n(&lb_power_edge_us, ns / 1000, __ATOMIC_RELAXED);
++				printf("content power at %llu old %d new %d status %d\n",
++				    (unsigned long long)(ns / 1000), previous_vbus, s.vbus, b.status);
++				previous_vbus = s.vbus;
++			}
+ 			hakios_battery_report(&b);
+ 			lapis_battery_temp_c100 = s.temp_c100;   /* (for lapis_cpufreq.c's heat steps) */
+ 			failures = 0;
