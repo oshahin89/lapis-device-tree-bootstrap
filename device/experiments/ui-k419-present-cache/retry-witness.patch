@@ -1,0 +1,54 @@
+--- a/iokit/Kernel/MiniIOMobileFramebuffer.cpp
++++ b/iokit/Kernel/MiniIOMobileFramebuffer.cpp
+@@ -1693,7 +1693,7 @@
+ {
+ 	if (s->info.width != 1242 || s->info.height != 2688 ||
+ 	    s->info.pixelFormat != FOURCC('&', 'w', '4', 'a') ||
+-	    s->info.planeCount != 0 || s->client != NULL) {
++	    s->client != NULL) {
+ 		return;
+ 	}
+ 	const uint64_t at = micros(mach_absolute_time());
+@@ -1704,15 +1704,28 @@
+ 	}
+ 	uint64_t ctr;
+ 	__asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
+-	if (((ctr >> 16) & 15) != 4) { /* DminLine = 4 words in log2 units, i.e. 64 bytes */
+-		return;
++	const unsigned shift = (ctr >> 16) & 15;
++	const unsigned lineBytes = 4u << shift;
++	static bool reported;
++	if (!reported) {
++		reported = true;
++		printf("xr cache gate sid %u at %llu plane %u line %u stride %u offset %u alloc %llu\n",
++		    s->sid, at, s->info.planeCount, lineBytes, s->info.bytesPerRow,
++		    s->info.offset, (unsigned long long)s->info.allocSize);
+ 	}
++	if (lineBytes < 16 || lineBytes > 128) return;
++	const uintptr_t mask = lineBytes - 1;
+ 	const uint32_t stride = s->info.bytesPerRow;
+ 	const uint64_t span = 2687ull * stride + 1242 * 8;
+ 	const uint8_t *base = s->pixels();
+-	if (!base || ((uintptr_t)base & 63) || ((uintptr_t)s->kpixels & 63) ||
+-	    stride < 1242 * 8 || (stride & 63) || span > UINT64_MAX - 63 ||
+-	    !s->holds(0, (span + 63) & ~63ull)) {
++	static bool badLayoutReported;
++	if (!base || ((uintptr_t)base & mask) || ((uintptr_t)s->kpixels & mask) ||
++	    stride < 1242 * 8 || (stride & mask) || span > UINT64_MAX - mask ||
++	    !s->holds(0, (span + mask) & ~(uint64_t)mask)) {
++		if (!badLayoutReported) {
++			badLayoutReported = true;
++			printf("xr cache gate rejected bounds or alignment\n");
++		}
+ 		return;
+ 	}
+ 	last = at;
+@@ -1727,7 +1740,7 @@
+ 	for (unsigned y = 0; y < 12; ++y) {
+ 		const uint8_t *row = base + (2688 * (2 * y + 1) / 24) * stride;
+ 		for (unsigned x = 0; x < 12; ++x) {
+-			const uintptr_t line = (uintptr_t)(row + (1242 * (2 * x + 1) / 24) * 8) & ~(uintptr_t)63;
++			const uintptr_t line = (uintptr_t)(row + (1242 * (2 * x + 1) / 24) * 8) & ~mask;
+ 			__asm__ volatile("dc civac, %0" :: "r"(line) : "memory");
+ 		}
+ 	}
