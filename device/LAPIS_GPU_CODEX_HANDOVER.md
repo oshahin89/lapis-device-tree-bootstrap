@@ -298,3 +298,29 @@ The owner ran these successfully on lapis, Android 17,
 OS4.0.11.0.XPPMIXM, slot _a. Stock boot_a and K436 image SHA-256 both
 matched, and the last line was `Preflight OK; NO WRITE`. K436 remains
 unflashed; no reboot or device write was requested.
+
+## K436 mobile result, K437 isolation and iDroid reference
+
+[Verified K436 capture](experiments/ui-k435-lod-controls/K436-result.md):
+mobile-only installation, collection and stock restoration were reported
+successful, and the uploaded complete log matched its independently reported
+hash. First integer control passed; second died after the pipeline link
+message with no usable user PC and before verified second-case output. The
+centered controls did not run. Preserve K436 and all production state.
+
+[K437 offline candidate and full mobile commands](experiments/ui-k437-isolated-lods/README.md):
+only /bin/lapis_content_test differs from K436; 17 isolated LOD children
+with the five centered ones first, original eight regressions, scoped stage
+markers and optional signal context. Supervisor stress tests and compilation
+passed offline. No phone contact, reboot or flash during K437 prep. Exact
+candidate SHA-256:
+93935c70c5a5531a8990a01d273bbcd6b64cac1c00c9f51342780d87f65eb3fb.
+
+[iDroid technical comparison](research/idroid/TECHNICAL_COMPARISON.md):
+pinned public compatibility kernel, renderer and dependencies; adjacent
+Android Vulkan failures distinguished from native Lapis behavior. Relevant
+test patterns are plain level fetch vs sampler-conditioned sampling, exact
+subresource identity, and CoreAnimation-shaped in-place/attachment load-store
+checks. The added independent arithmetic oracle validates first/center/last
+and every 16x16 filtered reference pixel. No direct fix established and no
+production source imported or altered.

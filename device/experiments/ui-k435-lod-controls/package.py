@@ -16,13 +16,19 @@ import mkpayload
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("output", type=Path)
-parser.add_argument("--center-controls", action="store_true")
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--center-controls", action="store_true")
+mode.add_argument("--isolated-base", type=Path, metavar="K436_DIRECTORY")
 options = parser.parse_args()
 out = options.output.resolve()
 k431 = Path(Path("artifacts/.gpu-k431-charge-build-latest").read_text().strip())
 old = Path(Path("artifacts/.gpu-k433-mip-build-latest").read_text().strip())
 baseline_name = "k433-mip-controla.img"
 baseline_hash = "103b1aead9ec18bf56fcde8e8f75b9ddab35518feb92637c4afdc8a0d3e40f86"
+if options.isolated_base:
+    old = options.isolated_base
+    baseline_name = "k436-centered-lodsa.img"
+    baseline_hash = "2b645108399d37942600a04cf7abeb1c302ca67c64d99cde4656d5ad1b787159"
 audit = Path("artifacts/.gpu-content-audit")
 new_root = out / "root"
 paths = {"/bin/lapis_content_test": out / "out/lapis_content_test"}
@@ -89,7 +95,8 @@ combined = raw[:payload_offset] + new + bytes(android_offset - payload_offset - 
 image = boot.assemble(baseline, lz4.compress(combined))
 assert len(image) == len(stock) == 67108864
 assert lz4.decompress(boot.verify_layout(stock, image)["kernel"]) == combined
-name = "k436-centered-lodsa.img" if options.center_controls else "k435-lod-controlsa.img"
+name = ("k437-isolated-lodsa.img" if options.isolated_base else
+        "k436-centered-lodsa.img" if options.center_controls else "k435-lod-controlsa.img")
 (out / name).write_bytes(image)
 (out / "SHA256SUMS").write_text(f"{digest(image)}  {name}\n")
 print(f"Verified boot image, reconstructed {baseline_name}, verified ADT configuration, boot arguments and Android tail")

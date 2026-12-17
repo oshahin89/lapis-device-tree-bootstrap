@@ -7,10 +7,11 @@ export PYTHONDONTWRITEBYTECODE=1
 test ! -e "$o/lapis_content_test.m"
 python3 "$d/make-air.py" "$o"
 center=${2:-}
-test -z "$center" || test "$center" = --center-controls
+case "$center" in ""|--center-controls|--isolated-controls) ;; *) exit 2 ;; esac
 b=$(cat artifacts/.gpu-k433-mip-build-latest)
 python3 "$d/stage.py" "$b" "$o"
 if [[ -n "$center" ]]; then python3 "$d/add-centered.py" "$o"; fi
+if [[ "$center" = --isolated-controls ]]; then python3 device/experiments/ui-k437-isolated-lods/isolate.py "$o"; fi
 a=$(cat artifacts/.gpu-k432-mip-build-latest)
 cp "$a"/{lapis_test_air.h,r32-oracle.h,rt0_write.ll,rt2_write.ll,rt2_fetch.ll} "$o/"
 cp device/experiments/ui-k433-mip-control/mip_read*.ll "$o/"
