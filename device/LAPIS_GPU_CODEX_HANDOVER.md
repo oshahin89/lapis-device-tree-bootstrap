@@ -268,3 +268,15 @@ comparison with three sample positions logged. It is verified locally,
 not flashed. Separately, the capture shows Home hit-testing with continued
 GPU completions and alternating near-black producer content, but no
 evidence of a SpringBoard or BackBoard restart during unlock.
+
+## Mobile-only hardware workflow
+
+The [Termux kit](experiments/mobile-lab/README.md) documents exact K436/stock
+hashes, phone and host recovery prerequisites, independent boot readback,
+private artifact transfer, SWEETLOG commands and the hardware matrix.
+Both 64 MiB images were copied to the phone and validated by on-device
+hash and size. Termux root and private script checks passed; read-only
+capture/report and bad-digest/noninteractive rejection were exercised.
+Stock Android and boot_a were left verified; K436 was not flashed.
+If Android does not start, the phone's own Termux is not a recovery
+option. No independently tested off-site fastboot or OTG rescue is assumed.
