@@ -1,0 +1,146 @@
+--- a/iokit/Kernel/MiniIOSurface.cpp
++++ b/iokit/Kernel/MiniIOSurface.cpp
+@@ -88,6 +88,7 @@
+ };
+ 
+ #define kSurfaceLockReadOnly    1u
++#define kSurfaceLockAvoidSync   2u
+ 
+ #define MINISURF_TABLE_SIZE     16384
+ #define MINISURF_MAX_DIMENSION  16384
+@@ -99,6 +100,7 @@
+ 
+ static IOLock *         gSurfaceLock;
+ static MiniIOSurface *  gSurfaceTable[MINISURF_TABLE_SIZE];     /* index = surface number; [0] unused */
++static bool gLapisImported[MINISURF_TABLE_SIZE];               /* guarded by gSurfaceLock */
+ static uint32_t         gSurfaceNext = 1;
+ static uint32_t         gSurfaceCount;
+ static uint64_t         gSurfaceBytes;
+@@ -796,6 +798,7 @@
+ 	s->holders = 1;
+ 	info->sid = sid;
+ 	info->traceID = sid;
++	gLapisImported[sid] = false;            /* a new lifetime may reuse a surface number */
+ 	gSurfaceTable[sid] = s;                 /* the table owns the object until the last holder goes */
+ 	gSurfaceCount++;
+ 	gSurfaceBytes += alloc;
+@@ -828,9 +831,25 @@
+ 		return;
+ 	}
+ 	gSurfaceTable[s->sid] = NULL;
++	gLapisImported[s->sid] = false;
+ 	gSurfaceCount--;
+ 	gSurfaceBytes -= s->info.allocSize;
+ 	s->release();
++}
++
++/* Mark a kernel-owned surface when LapisGPU first imports its pixels.
++ * Keep the marker through the lifetime: a CPU read may happen after the
++ * importer releases its handle. A reused SID is a new lifetime. */
++void MiniIOSurfaceMarkLapisImported(MiniIOSurface *surface);
++void
++MiniIOSurfaceMarkLapisImported(MiniIOSurface *surface)
++{
++	IOLockLock(gSurfaceLock);
++	const uint32_t sid = surface->sid;
++	if (sid && sid < MINISURF_TABLE_SIZE && gSurfaceTable[sid] == surface) {
++		gLapisImported[sid] = true;
++	}
++	IOLockUnlock(gSurfaceLock);
+ }
+ 
+ MiniIOSurface *
+@@ -1164,7 +1183,7 @@
+ 	IOReturn methodEventRemoveListener(IOExternalMethodArguments * args);
+ 	void forgetEventWaits(void);
+ 	static void eventTell(MiniSharedEvent * event, uint64_t value);
+-	IOReturn lockCommon(uint32_t sid, uint32_t options, user_addr_t seedOut);
++	IOReturn lockCommon(uint32_t sid, uint32_t options, user_addr_t seedOut, bool entering);
+ 	IOReturn useCountCommon(uint32_t sid, uint32_t category, int delta);
+ 
+ public:
+@@ -2602,14 +2621,26 @@
+ 	return useCountCommon((uint32_t) (uintptr_t) p1, (uint32_t) (uintptr_t) p2, -1);
+ }
+ 
++static bool
++lapisSurfaceCPUReadSync(bool entering, unsigned options, bool imported)
++{
++	return entering && imported &&
++	    (options & (kSurfaceLockReadOnly | kSurfaceLockAvoidSync)) == kSurfaceLockReadOnly;
++}
++
+ /*
+  * Lock and unlock do not exclude anybody: the memory is shared and always mapped.
+  * What matters is the seed, which tells readers that the pixels may have changed.
++ * A LapisGPU client hands off completed work with its existing fence. A CPU
++ * reader requesting a regular read lock must then see those bytes, not cached
++ * data from a previous use of these pages. AvoidSync remains a true opt-out.
++ * No extra GPU wait is introduced here; lock is not an ownership fence.
+  */
+ IOReturn
+-IOSurfaceRootUserClient::lockCommon(uint32_t sid, uint32_t options, user_addr_t seedOut)
++IOSurfaceRootUserClient::lockCommon(uint32_t sid, uint32_t options, user_addr_t seedOut, bool entering)
+ {
+ 	struct minisurf_client_ref * ref;
++	MiniIOSurface *readSurface = NULL;
+ 	uint32_t seed = 0;
+ 
+ 	IOLockLock(gSurfaceLock);
+@@ -2621,11 +2652,21 @@
+ 			sh->seed++;
+ 		}
+ 		seed = sh->seed;
++		if (lapisSurfaceCPUReadSync(entering, options, gLapisImported[ref->surface->sid])) {
++			readSurface = ref->surface;
++			readSurface->retain();
++		}
+ 	}
+ 	IOLockUnlock(gSurfaceLock);
+ 	if (ref == NULL) {
+ 		return kIOReturnNotFound;
+ 	}
++	if (readSurface != NULL) {
++		/* Exactly this surface's pixel allocation; not its shared header.
++		 * The object retains the backing memory outside the table lock. */
++		surfaceMemoryWriteBack(readSurface->kpixels, readSurface->info.allocSize);
++		readSurface->release();
++	}
+ 	if (seedOut != 0) {
+ 		copyout(&seed, seedOut, sizeof(seed));
+ 	}
+@@ -2635,13 +2676,13 @@
+ IOReturn
+ IOSurfaceRootUserClient::trapLock(void * p1, void * p2, void * p3, void * p4, void * p5, void * p6)
+ {
+-	return lockCommon((uint32_t) (uintptr_t) p1, (uint32_t) (uintptr_t) p2, (user_addr_t) (uintptr_t) p3);
++	return lockCommon((uint32_t) (uintptr_t) p1, (uint32_t) (uintptr_t) p2, (user_addr_t) (uintptr_t) p3, true);
+ }
+ 
+ IOReturn
+ IOSurfaceRootUserClient::trapUnlock(void * p1, void * p2, void * p3, void * p4, void * p5, void * p6)
+ {
+-	return lockCommon((uint32_t) (uintptr_t) p1, (uint32_t) (uintptr_t) p2, (user_addr_t) (uintptr_t) p3);
++	return lockCommon((uint32_t) (uintptr_t) p1, (uint32_t) (uintptr_t) p2, (user_addr_t) (uintptr_t) p3, false);
+ }
+ 
+ /*
+--- a/iokit/Kernel/LapisGPU.cpp
++++ b/iokit/Kernel/LapisGPU.cpp
+@@ -655,6 +655,8 @@
+  * this client, as hakios's BoardGPU surfaceBuffer() makes one: the surface held until the buffer is closed, the same
+  * handle again while it is open. Mesa imports it (lapis-drm's prime fd) as a linear texture over those rows.
+  */
++extern void MiniIOSurfaceMarkLapisImported(MiniIOSurface *surface);
++
+ IOReturn
+ LapisGPUUserClient::surfaceBuffer(struct lapis_surface * r)
+ {
+@@ -705,6 +707,7 @@
+ 	b->size = size;
+ 	b->kva = s->kbase + PAGE_SIZE;
+ 	b->surface = s;
++	MiniIOSurfaceMarkLapisImported(s);
+ 	fNextBuffer = handle;
+ 	r->handle = handle;
+ 	if (said++ < 20) {
