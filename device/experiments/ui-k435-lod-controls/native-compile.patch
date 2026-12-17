@@ -1,0 +1,20 @@
+--- a/test-fetch.c
++++ b/test-fetch.c
+@@ -22,14 +22,14 @@
+ bind_fetch(nir_builder *b, nir_tex_instr *tex, UNUSED void *data)
+ {
+    /* The K433 regression uses texture 0; Gallium assigns these two tables. */
+-   assert(tex->op == nir_texop_txf && tex->texture_index == 0);
++   assert(tex->op == nir_texop_txf || tex->op == nir_texop_txl);
+    b->cursor = nir_before_instr(&tex->instr);
+    nir_tex_instr_add_src(tex, nir_tex_src_texture_handle,
+-                        pan_nir_res_handle(b, 4, 0, NULL));
++                        pan_nir_res_handle(b, 4, tex->texture_index, NULL));
+    nir_tex_instr_add_src(tex, nir_tex_src_sampler_handle,
+-                        pan_nir_res_handle(b, 3, 0, NULL));
++                        pan_nir_res_handle(b, 3, tex->sampler_index, NULL));
+    return true;
+ }
+
+ int
+ main(int argc, char **argv)

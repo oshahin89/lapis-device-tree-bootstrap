@@ -239,3 +239,16 @@ No stash, reset, clean, or overwrite of these paths or the ignored
 reference source. Built candidates used staged sources. Continue with
 explicit path staging and normal fast-forward pushes only; never
 upload raw logs, binaries, private cache/state, credentials or backups.
+
+## K434 capture and K435 diagnostic checkpoint
+
+K434 integer mip fetch remains broken with the experimental Valhall staging
+change. Stock boot was restored with a full readback match. See the
+[sanitized capture and full process matrix](experiments/ui-k435-lod-controls/K434-result.md).
+The complete K434 SWEETLOG remains in the local K434 Valhall capture artifact
+directory, under timestamp 20261217T135526Z. K435 stages a test-only update
+on the validated K433 baseline; see [build, validation, and decision
+criteria](experiments/ui-k435-lod-controls/README.md). Hardware K435 results
+are pending. Keep the integer fetch defect, intermittent BGRA8 Store
+failure, and stale CoreAnimation surfaces separate until a live trace ties
+them together.
