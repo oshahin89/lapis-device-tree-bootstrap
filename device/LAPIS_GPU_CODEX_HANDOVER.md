@@ -324,3 +324,18 @@ subresource identity, and CoreAnimation-shaped in-place/attachment load-store
 checks. The added independent arithmetic oracle validates first/center/last
 and every 16x16 filtered reference pixel. No direct fix established and no
 production source imported or altered.
+
+## K437 private delivery and offline blur follow-up
+
+[Owner-only transfer instructions](experiments/mobile-lab/PRIVATE_TRANSFER.md)
+record the unchanged K437 size and SHA-256, verified local availability,
+the Drive sign-in/explicit one-file approval blockers, and read-only Android
+verification. No artifact upload, network service change, phone write,
+or reboot was initiated.
+
+[Offline K436 blur witness](research/idroid/LIVE_BLUR_TRACE.md) identifies
+one live command where same-wrapper output advances RT0 levels 0/1/2.
+The code's identity check is wrapper equality only; there is no sampled
+view/level confirmation or matched producer pixel. A batch labeled with
+the current glass op can be a flush from the earlier blur writer.
+`audit-blur-trace.py` publishes aggregate trace coverage only.
