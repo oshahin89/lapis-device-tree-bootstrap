@@ -1,0 +1,323 @@
+--- a/lapis_content_test.m
++++ b/lapis_content_test.m
+@@ -6,6 +6,7 @@
+ #import <dlfcn.h>
+ #import <dispatch/dispatch.h>
+ #include <math.h>
++#include <time.h>
+ #include <stdio.h>
+ #include <string.h>
+ #include <unistd.h>
+@@ -18,10 +19,12 @@
+ #include "tri_flat_vs_bc.h"
+ #include "tri_flat_fs_bc.h"
+ #include "content_copy_fs_bc.h"
++#include "rt0_write_bc.h"
+ #include "rt2_write_bc.h"
++#include "r32-oracle.h"
+ #include "rt2_fetch_bc.h"
+ 
+-enum { side = 64 };
++enum { side = r32_side };
+ 
+ static id<MTLRenderPipelineState>
+ pipeline(id<MTLDevice> device, id<MTLLibrary> library, NSString *fragment, MTLPixelFormat format)
+@@ -366,82 +369,216 @@
+ 	return true;
+ }
+ 
++struct r32_layout {
++	const char *name;
++	unsigned bound, slot;
++};
++
+ static id<MTLRenderPipelineState>
+-rt2_pipe(id<MTLDevice> dev, id<MTLLibrary> lib, NSString *frag, MTLPixelFormat fmt)
++r32_pipeline(id<MTLDevice> dev, id<MTLLibrary> lib, NSString *fragment,
++    const struct r32_layout *layout, MTLPixelFormat color)
+ {
+ 	MTLRenderPipelineDescriptor *p = [[[MTLRenderPipelineDescriptor alloc] init] autorelease];
+ 	p.vertexFunction = [[lib newFunctionWithName:@"tri_flat_vs"] autorelease];
+-	p.fragmentFunction = [[lib newFunctionWithName:frag] autorelease];
+-	p.colorAttachments[0].pixelFormat = fmt;
+-	p.colorAttachments[2].pixelFormat = MTLPixelFormatR32Float;
+-	NSError *err = nil;
+-	id res = [[dev newRenderPipelineStateWithDescriptor:p error:&err] autorelease];
+-	if (!res) fprintf(stderr, "RT2 pipeline %s refused: %s\n", frag.UTF8String, err.description.UTF8String ?: "unknown");
+-	return res;
++	p.fragmentFunction = [[lib newFunctionWithName:fragment] autorelease];
++	for (unsigned i = 0; i < 3; ++i) {
++		if (layout->bound & (1u << i)) {
++			p.colorAttachments[i].pixelFormat = i == layout->slot ? MTLPixelFormatR32Float :
++			    i == 0 ? color : MTLPixelFormatRGBA16Float;
++			p.colorAttachments[i].writeMask = i == layout->slot ? MTLColorWriteMaskRed :
++			    MTLColorWriteMaskAll;
++		}
++	}
++	NSError *error = nil;
++	id result = [[dev newRenderPipelineStateWithDescriptor:p error:&error] autorelease];
++	if (!result)
++		fprintf(stderr, "R32 PIPELINE layout=%s shader=%s error=%s\n", layout->name,
++		    fragment.UTF8String, error.description.UTF8String ?: "unknown");
++	return result;
++}
++
++static id<MTLTexture>
++r32_texture(id<MTLDevice> dev, MTLPixelFormat format)
++{
++	MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
++	    width:side height:side mipmapped:NO];
++	d.storageMode = MTLStorageModePrivate;
++	d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
++	return [[dev newTextureWithDescriptor:d] autorelease];
+ }
+ 
+ static bool
+-rt2_control(id<MTLDevice> dev, id<MTLLibrary> lib, bool xr)
++r32_read(id<MTLTexture> mask, const char *stage, uint32_t background, bool drawn, unsigned phase)
++{
++	/* A refused getBytes call must fail even for the all-zero test. */
++	uint32_t words[side * side];
++	memset(words, 0xa5, sizeof(words));
++	[mask getBytes:words bytesPerRow:side * sizeof(words[0])
++	    fromRegion:MTLRegionMake2D(0, 0, side, side) mipmapLevel:0];
++	struct r32_mismatch bad;
++	if (!r32_check(words, side, background, drawn, phase, &bad)) {
++		printf("R32 RAW FAIL stage=%s phase=%u pixel=%u,%u actual=0x%08x expected=0x%08x\n",
++		    stage, phase, bad.x, bad.y, bad.actual, bad.expected);
++		return false;
++	}
++	printf("R32 RAW PASS stage=%s phase=%u outside=0x%08x covered=0x%08x\n",
++	    stage, phase, background, drawn ? (uint32_t)R32_HALF : background);
++	return true;
++}
++
++static BOOL
++r32_pass(id<MTLCommandQueue> q, id<MTLTexture> targets[3], unsigned slot, double background,
++    id<MTLRenderPipelineState> writer, id<MTLRenderPipelineState> fetch, unsigned phase, const char *stage)
++{
++	MTLRenderPassDescriptor *p = [MTLRenderPassDescriptor renderPassDescriptor];
++	for (unsigned i = 0; i < 3; ++i) {
++		if (targets[i]) {
++			p.colorAttachments[i].texture = targets[i];
++			p.colorAttachments[i].loadAction = MTLLoadActionClear;
++			p.colorAttachments[i].storeAction = MTLStoreActionStore;
++			p.colorAttachments[i].clearColor = MTLClearColorMake(i == slot ? background : 0, 0, 0, 1);
++		}
++	}
++	id<MTLCommandBuffer> cb = [q commandBuffer];
++	id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:p];
++	printf("R32 PASS stage=%s phase=%u cb=%p slot=%u fmt=%lu texture=%p attachments=0x%x clear=%.2f store=Store\n",
++	    stage, phase, (void *)cb, slot, (unsigned long)targets[slot].pixelFormat, (void *)targets[slot],
++	    (targets[2] ? 4u : 0u) | (targets[1] ? 2u : 0u) | (targets[0] ? 1u : 0u), background);
++	if (!e) {
++		printf("R32 ENCODER REFUSED stage=%s slot=%u\n", stage, slot);
++		return NO;
++	}
++	if (writer) {
++		[e setRenderPipelineState:writer];
++		[e setScissorRect:(MTLScissorRect){0, phase * r32_half, r32_half, r32_half}];
++		[e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
++	}
++	if (fetch) {
++		[e setRenderPipelineState:fetch];
++		[e setScissorRect:(MTLScissorRect){0, 0, side, side}];
++		[e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
++	}
++	[e endEncoding];
++	const uint64_t begin = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000;
++	const bool ok = completed(cb, stage);
++	printf("R32 SUBMISSION cb=%p begin=%llu end=%llu result=%s\n", (void *)cb,
++	    (unsigned long long)begin, (unsigned long long)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000),
++	    ok ? "complete" : "failed");
++	return ok;
++}
++
++static bool
++r32_sample(id<MTLCommandQueue> q, id<MTLTexture> mask, id<MTLTexture> witness,
++    id<MTLRenderPipelineState> pipeline, bool drawn, unsigned phase)
++{
++	id<MTLCommandBuffer> cb = [q commandBuffer];
++	printf("R32 SAMPLE phase=%u drawn=%u cb=%p src=%p dst=%p\n",
++	    phase, drawn, (void *)cb, (void *)mask, (void *)witness);
++	if (!draw(cb, witness, mask, pipeline, MTLStoreActionStore, phase) ||
++	    !completed(cb, "R32 sample"))
++		return false;
++
++	uint8_t pixels[side * side * 4];
++	memset(pixels, 0xa5, sizeof(pixels));
++	[witness getBytes:pixels bytesPerRow:side * 4 fromRegion:MTLRegionMake2D(0, 0, side, side)
++	    mipmapLevel:0];
++	for (unsigned y = 0; y < side; ++y)
++		for (unsigned x = 0; x < side; ++x) {
++			unsigned expected = drawn && r32_covered(x, y, phase) ? 128 : 64;
++			unsigned actual = pixels[(y * side + x) * 4 + 2];
++			/* Allow both representations of a UNORM half-way tie. */
++			if (actual != expected && (expected != 128 || actual != 127)) {
++				printf("R32 SAMPLE FAIL phase=%u pixel=%u,%u red=0x%02x expected=0x%02x%s\n",
++				    phase, x, y, actual, expected, expected == 128 ? " or 0x7f" : "");
++				return false;
++			}
++		}
++	printf("R32 SAMPLE PASS phase=%u drawn=%u\n", phase, drawn);
++	return true;
++}
++
++static bool
++r32_case(id<MTLDevice> dev, id<MTLLibrary> lib, bool xr, const struct r32_layout *layout)
+ {
+ 	const MTLPixelFormat fmt = xr ? MTLPixelFormatBGRA10_XR : MTLPixelFormatBGRA8Unorm;
+-	MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:fmt width:side height:side mipmapped:NO];
++	const unsigned slot = layout->slot;
++	IOSurfaceRef surface = slot == 2 && (layout->bound & 1) ? surface_create(xr) : NULL;
++	MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:fmt
++	    width:side height:side mipmapped:NO];
+ 	d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+-	IOSurfaceRef a = surface_create(xr), b = surface_create(false);
+-	id<MTLTexture> fetch = a ? [[dev newTextureWithDescriptor:d iosurface:a plane:0] autorelease] : nil;
+-	d.pixelFormat = MTLPixelFormatBGRA8Unorm;
+-	id<MTLTexture> witness = b ? [[dev newTextureWithDescriptor:d iosurface:b plane:0] autorelease] : nil;
+-	d.pixelFormat = MTLPixelFormatR32Float;
+-	d.storageMode = MTLStorageModePrivate;
+-	id<MTLTexture> mask = [[dev newTextureWithDescriptor:d] autorelease];
++	d.storageMode = MTLStorageModeShared;
++	id<MTLTexture> color = surface ? [[dev newTextureWithDescriptor:d iosurface:surface plane:0] autorelease] : nil;
++	id<MTLTexture> mask = r32_texture(dev, MTLPixelFormatR32Float);
++	id<MTLTexture> witness = r32_texture(dev, MTLPixelFormatBGRA8Unorm);
++	id<MTLTexture> aux = layout->bound & 2 ? r32_texture(dev, MTLPixelFormatRGBA16Float) : nil;
++	id<MTLTexture> targets[3] = { slot == 0 ? mask : color, aux, slot == 2 ? mask : nil };
+ 	id<MTLCommandQueue> q = [[dev newCommandQueue] autorelease];
+-	id<MTLRenderPipelineState> wr = rt2_pipe(dev, lib, @"rt2_write", fmt);
+-	id<MTLRenderPipelineState> rd = rt2_pipe(dev, lib, @"rt2_fetch", fmt);
+-	id<MTLRenderPipelineState> copy = pipeline(dev, lib, @"content_copy_fs", MTLPixelFormatBGRA8Unorm);
+-	bool ok = q && fetch && witness && mask && wr && rd && copy && [fetch iosurface] && [witness iosurface] &&
+-	    IOSurfaceGetID(a) == IOSurfaceGetID([fetch iosurface]) && IOSurfaceGetID(b) == IOSurfaceGetID([witness iosurface]);
+-	const char *name = xr ? "XR10" : "BGRA8";
+-	printf("RT2 %s setup %s\n", name, ok ? "OK" : "FAIL");
+-	for (unsigned phase = 0; ok && phase < 2; ++phase) {
+-		id<MTLCommandBuffer> cb = [q commandBuffer];
+-		MTLRenderPassDescriptor *p = [MTLRenderPassDescriptor renderPassDescriptor];
+-		p.colorAttachments[0].texture = fetch;
+-		p.colorAttachments[0].loadAction = MTLLoadActionClear;
+-		p.colorAttachments[0].storeAction = MTLStoreActionStore;
+-		p.colorAttachments[0].clearColor = MTLClearColorMake(0,0,0,1);
+-		p.colorAttachments[2].texture = mask;
+-		p.colorAttachments[2].loadAction = MTLLoadActionClear;
+-		p.colorAttachments[2].storeAction = MTLStoreActionStore;
+-		p.colorAttachments[2].clearColor = MTLClearColorMake(0,0,0,0);
+-		id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:p];
+-		if (!e) { ok = false; break; }
+-		[e setRenderPipelineState:wr];
+-		[e setScissorRect:(MTLScissorRect){0,phase*32,32,32}];
+-		[e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
+-		[e setRenderPipelineState:rd];
+-		[e setScissorRect:(MTLScissorRect){0,0,side,side}];
+-		[e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
+-		[e endEncoding];
+-		bool submitted = completed(cb, "RT2 same pass");
+-		bool fetched = submitted && check_surface(a, xr, phase, "RT2 fetch", true, NULL);
+-		cb = [q commandBuffer];
+-		bool sampled = submitted && draw(cb, witness, mask, copy, MTLStoreActionStore, phase) && completed(cb, "RT2 sample");
+-		if (sampled && IOSurfaceLock(b, kIOSurfaceLockReadOnly, NULL) == kIOReturnSuccess) {
+-			const uint8_t *base = IOSurfaceGetBaseAddress(b);
+-			const size_t row = IOSurfaceGetBytesPerRow(b);
+-			sampled = base && row >= side*4;
+-			for (unsigned y = 0; sampled && y < side; ++y)
+-				for (unsigned x = 0; sampled && x < side; ++x) {
+-					const uint8_t v = base[y*row+x*4+2];  /* R32 sampled red, stored in BGRA */
+-					const bool covered = x < 32 && (y >= 32) == (phase != 0);
+-					sampled = covered ? v == 127 || v == 128 : v == 0;
+-				}
+-			sampled = IOSurfaceUnlock(b, kIOSurfaceLockReadOnly, NULL) == kIOReturnSuccess && sampled;
+-		} else sampled = false;
+-		printf("RT2 %s phase %u independent-mask %s same-pass-fetch %s\n", name, phase, sampled ? "PASS" : "FAIL", fetched ? "PASS" : "FAIL");
+-		ok = sampled && fetched;
++	id<MTLRenderPipelineState> writer = r32_pipeline(dev, lib, slot == 0 ? @"rt0_write" : @"rt2_write", layout, fmt);
++	id<MTLRenderPipelineState> fetch = color ? r32_pipeline(dev, lib, @"rt2_fetch", layout, fmt) : nil;
++	id<MTLRenderPipelineState> sample = pipeline(dev, lib, @"content_copy_fs", MTLPixelFormatBGRA8Unorm);
++	const bool expects_color = slot == 2 && (layout->bound & 1);
++	const bool setup = q && mask && witness && writer && sample &&
++	    (!(layout->bound & 2) || aux) && (!expects_color || (surface && color && fetch && [color iosurface] &&
++	    IOSurfaceGetID(surface) == IOSurfaceGetID([color iosurface])));
++	printf("R32 CASE %s color=%s sid=%u setup=%s\n", layout->name, xr ? "XR10" : "BGRA8",
++	    surface ? IOSurfaceGetID(surface) : 0, setup ? "OK" : "FAIL");
++	if (!(layout->bound & 1)) {
++		return setup && r32_pass(q, targets, slot, 0.25, writer, nil, 0, "lone-rt2") &&
++		    r32_read(mask, "lone-rt2", R32_QUARTER, true, 0);
++	}
++	bool ok = setup;
++	if (setup) {
++		uint32_t upload[side * side];
++		for (unsigned y = 0; y < side; ++y)
++			for (unsigned x = 0; x < side; ++x)
++				upload[y * side + x] = r32_covered(x, y, 1) ? R32_HALF : R32_QUARTER;
++		[mask replaceRegion:MTLRegionMake2D(0, 0, side, side) mipmapLevel:0
++		    withBytes:upload bytesPerRow:side * sizeof(upload[0])];
++		bool calibrated_raw = r32_read(mask, "upload-pattern", R32_QUARTER, true, 1);
++		bool calibrated_sample = r32_sample(q, mask, witness, sample, true, 1);
++		bool zero_clear = r32_pass(q, targets, slot, 0, nil, nil, 0, "clear-zero");
++		bool zero_raw = zero_clear && r32_read(mask, "clear-zero", R32_ZERO, false, 0);
++		bool nonzero_clear = r32_pass(q, targets, slot, 0.25, nil, nil, 0, "clear-quarter");
++		bool nonzero_raw = nonzero_clear && r32_read(mask, "clear-quarter", R32_QUARTER, false, 0);
++		ok = calibrated_raw && calibrated_sample && zero_raw && nonzero_raw;
++		for (unsigned phase = 0; phase < 2; ++phase) {
++			bool written = r32_pass(q, targets, slot, 0.25, writer, nil, phase, "writer-only");
++			bool raw_match = written && r32_read(mask, "writer-only", R32_QUARTER, true, phase);
++			bool sample_match = written && r32_sample(q, mask, witness, sample, true, phase);
++			bool fetched = !expects_color;
++			if (expects_color && r32_pass(q, targets, slot, 0.25, writer, fetch, phase, "same-pass-fetch"))
++				fetched = check_surface(surface, xr, phase, "R32 fetch", true, NULL);
++			printf("R32 RESULT layout=%s phase=%u raw=%u sample=%u fetch=%s calibrated-raw=%u calibrated-sample=%u\n",
++			    layout->name, phase, raw_match, sample_match, !expects_color ? "n/a" : fetched ? "pass" : "fail",
++			    calibrated_raw, calibrated_sample);
++			ok = raw_match && sample_match && fetched && ok;
++		}
++	}
++	if (surface)
++		CFRelease(surface);
++	return ok;
++}
++
++static bool
++rt2_control(id<MTLDevice> dev, id<MTLLibrary> lib, bool xr)
++{
++	const struct r32_layout layouts[] = {
++		{ "rt0-only", 0x1, 0 },
++		{ "rt2-hole", 0x5, 2 },
++		{ "rt2-dense", 0x7, 2 },
++	};
++	bool ok = true;
++	for (unsigned i = 0; i < sizeof(layouts) / sizeof(layouts[0]); ++i)
++		@autoreleasepool { ok = r32_case(dev, lib, xr, &layouts[i]) && ok; }
++	/* Panfrost's LAPIS pass entry rejects a missing RT0. Expose that as a
++	 * capability boundary independently of the real writer-only tests. */
++	if (!xr) {
++		const struct r32_layout lone = { "rt2-only-capability", 0x4, 2 };
++		@autoreleasepool {
++			bool supported = r32_case(dev, lib, false, &lone);
++			printf("R32 optional RT2-only %s\n", supported ? "PASS" : "not validated");
++		}
+ 	}
+-	if (a) CFRelease(a);
+-	if (b) CFRelease(b);
+ 	return ok;
+ }
+ 
+@@ -470,6 +607,7 @@
+ 			{ "tri_flat_vs", 0, tri_flat_vs_bc, sizeof(tri_flat_vs_bc) },
+ 			{ "tri_flat_fs", 1, tri_flat_fs_bc, sizeof(tri_flat_fs_bc) },
+ 			{ "content_copy_fs", 1, content_copy_fs_bc, sizeof(content_copy_fs_bc) },
++			{ "rt0_write", 1, rt0_write_bc, sizeof(rt0_write_bc) },
+ 			{ "rt2_write", 1, rt2_write_bc, sizeof(rt2_write_bc) },
+ 			{ "rt2_fetch", 1, rt2_fetch_bc, sizeof(rt2_fetch_bc) },
+ 		};
+@@ -497,7 +635,8 @@
+ 				return 1;
+ 			}
+ 		}
+-		printf("LAPIS CONTENT TEST library ready (%lu bytes, 5 functions)\n", (unsigned long)bytes.length);
++		printf("LAPIS CONTENT TEST library ready (%lu bytes, %zu functions)\n", (unsigned long)bytes.length,
++		    sizeof(functions) / sizeof(functions[0]));
+ 		if (strcmp(mode, "--live-draw") == 0)
+ 			return live_buffer_input(device, library, false) ? 0 : 1;
+ 		if (strcmp(mode, "--live-blit") == 0)

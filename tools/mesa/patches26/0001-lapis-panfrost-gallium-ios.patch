@@ -108,7 +108,7 @@ diff -ruN a/src/gallium/meson.build b/src/gallium/meson.build
 diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis/lapis_target.c
 --- a/src/gallium/targets/lapis/lapis_target.c
 +++ b/src/gallium/targets/lapis/lapis_target.c
-@@ -0,0 +1,2848 @@
+@@ -0,0 +1,2849 @@
 +/*
 + * Copyright 2026 the lapis port authors
 + * SPDX-License-Identifier: MIT
@@ -2520,7 +2520,8 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +   if (desc && desc->num_rt) {
 +      /* every attachment its own; one the fragment function does not write is left as it is (Metal's rule) */
 +      r->blend.independent_blend_enable = 1;
-+      for (unsigned i = 0; i < 8; i++) {
++      r->blend.max_rt = MIN2(desc->num_rt, ARRAY_SIZE(r->blend.rt)) - 1;
++      for (unsigned i = 0; i <= r->blend.max_rt; i++) {
 +         unsigned m = desc->rt[i].write_mask;
 +         struct pipe_rt_blend_state *b = &r->blend.rt[i];
 +         b->colormask = (r->fs.color_writes & (1u << i)) ?
