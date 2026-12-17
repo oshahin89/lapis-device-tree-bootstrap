@@ -1,0 +1,97 @@
+--- a/iokit/Kernel/MiniIOMobileFramebuffer.cpp
++++ b/iokit/Kernel/MiniIOMobileFramebuffer.cpp
+@@ -1666,6 +1666,84 @@
+  * Metal; on the Mali liblapis_gallium keeps that format as 16-bit unorm, R G B A, plain 0..1 colours: what is read
+  * here, each channel's top byte.
+  */
++
++/* Bounded diagnostic for the exact kernel alias read by the presenter.
++ * Only touch the already-cleaned lines in the sample, and never wait,
++ * invalidate dirty-only, or publish an unverified GPU completion. */
++extern "C" uint32_t lapis_gpu_group_seq(int n);
++
++static uint32_t
++lapisXRCacheTag(const uint8_t *base, uint32_t stride)
++{
++	uint32_t tag = 2166136261u;
++	for (unsigned y = 0; y < 12; y++) {
++		const volatile uint64_t *row = (const volatile uint64_t *)
++		    (base + (2688 * (2 * y + 1) / 24) * stride);
++		for (unsigned x = 0; x < 12; x++) {
++			uint64_t value = row[1242 * (2 * x + 1) / 24];
++			tag = (tag ^ (uint32_t)value) * 16777619u;
++			tag = (tag ^ (uint32_t)(value >> 32)) * 16777619u;
++		}
++	}
++	return tag;
++}
++
++static void
++lapisXRCacheWitness(MiniIOSurface *s, uint32_t swap)
++{
++	if (s->info.width != 1242 || s->info.height != 2688 ||
++	    s->info.pixelFormat != FOURCC('&', 'w', '4', 'a') ||
++	    s->info.planeCount != 0 || s->client != NULL) {
++		return;
++	}
++	const uint64_t at = micros(mach_absolute_time());
++	static uint64_t last;
++	static unsigned samples;
++	if (at < 70000000 || at > 175000000 || samples >= 125 || at - last < 800000) {
++		return;
++	}
++	uint64_t ctr;
++	__asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
++	if (((ctr >> 16) & 15) != 4) { /* DminLine = 4 words in log2 units, i.e. 64 bytes */
++		return;
++	}
++	const uint32_t stride = s->info.bytesPerRow;
++	const uint64_t span = 2687ull * stride + 1242 * 8;
++	const uint8_t *base = s->pixels();
++	if (!base || ((uintptr_t)base & 63) || ((uintptr_t)s->kpixels & 63) ||
++	    stride < 1242 * 8 || (stride & 63) || span > UINT64_MAX - 63 ||
++	    !s->holds(0, (span + 63) & ~63ull)) {
++		return;
++	}
++	last = at;
++	++samples;
++	uint32_t seq[7];
++	for (int i = 1; i < 8; ++i) {
++		seq[i - 1] = lapis_gpu_group_seq(i);
++	}
++	const uint32_t seed = s->shared()->seed;
++	const uint32_t a = lapisXRCacheTag(base, stride);
++	const uint32_t repeat = lapisXRCacheTag(base, stride);
++	for (unsigned y = 0; y < 12; ++y) {
++		const uint8_t *row = base + (2688 * (2 * y + 1) / 24) * stride;
++		for (unsigned x = 0; x < 12; ++x) {
++			const uintptr_t line = (uintptr_t)(row + (1242 * (2 * x + 1) / 24) * 8) & ~(uintptr_t)63;
++			__asm__ volatile("dc civac, %0" :: "r"(line) : "memory");
++		}
++	}
++	__asm__ volatile("dsb sy" ::: "memory");
++	const uint32_t b = lapisXRCacheTag(base, stride);
++	const uint32_t again = lapisXRCacheTag(base, stride);
++	unsigned changed = 0;
++	for (int i = 1; i < 8; ++i) {
++		if (seq[i - 1] != lapis_gpu_group_seq(i))
++			changed |= 1u << i;
++	}
++	printf("xr cache pair swap %u sid %u at %llu end %llu pitch %u off %u seed %u/%u groupchanged %x tags %08x/%08x %08x/%08x\n",
++	    swap, s->sid, at, micros(mach_absolute_time()), stride, s->info.offset,
++	    seed, s->shared()->seed, changed, a, repeat, b, again);
++}
++
+ static MiniIOSurface * gLapisXR;
+ static uint8_t gLapisXRLevel[65536];
+ static bool gLapisXRLevelMade;
+@@ -1998,6 +2076,9 @@
+ 					    diagnosticSwap, s->sid, layer, micros(mach_absolute_time()), s->info.pixelFormat, tag);
+ 				}
+ 			}
++			if (layer == 0) {
++				lapisXRCacheWitness(s, swapWord(swap, SWAP_ID));
++			}
+ 			MiniIOSurface * xr = lapisXRLayer(s);
+ 
+ 			if (xr != NULL) {
