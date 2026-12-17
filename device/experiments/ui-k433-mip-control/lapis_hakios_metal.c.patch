@@ -1,0 +1,5 @@
+--- a/lapis_hakios_metal.c
++++ b/lapis_hakios_metal.c
+@@ -2780 +2780 @@
+-			content_read = mode == 3 || startup;
++			content_read = mode == 3;

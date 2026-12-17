@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Package K431 with exact-mip Gallium, adapter and regression."""
+"""Package the K432 mip experiment or the K433 control."""
+import argparse
 import hashlib
 from pathlib import Path
 import shutil
@@ -13,15 +14,24 @@ import lapis_boot_pack as boot
 import lapis_lz4 as lz4
 import mkpayload
 
-out = Path(sys.argv[1]).resolve()
-old = Path(Path("artifacts/.gpu-k431-charge-build-latest").read_text().strip())
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("output", type=Path)
+parser.add_argument("--control", action="store_true")
+options = parser.parse_args()
+out = options.output.resolve()
+k431 = Path(Path("artifacts/.gpu-k431-charge-build-latest").read_text().strip())
+old = Path(Path("artifacts/.gpu-k432-mip-build-latest").read_text().strip()) if options.control else k431
+baseline_name = "k432-mip-chaina.img" if options.control else "k431-charge-windowa.img"
+baseline_hash = ("5db60df1c5224466a02245e9e11128664ad161e62626092676b0940785a5b4c4" if options.control
+                 else "375d267c2e310774e653432c3fb6290a3f4f6ae53449c875d74cf24c2eb5b4b8")
 audit = Path("artifacts/.gpu-content-audit")
 new_root = out / "root"
 paths = {
-    "/lib/liblapis_gallium.dylib": out / "gallium/liblapis_gallium.dylib",
     "/bin/lapis_content_test": out / "out/lapis_content_test",
     "/lib/HakiosMetal.bundle/HakiosMetal": out / "out/HakiosMetal.bundle/HakiosMetal",
 }
+if not options.control:
+    paths["/lib/liblapis_gallium.dylib"] = out / "gallium/liblapis_gallium.dylib"
 
 
 def digest(data):
@@ -54,12 +64,12 @@ assert a.keys() == b.keys()
 assert {p for p in a if a[p] != b[p]} == paths.keys()
 for p, path in paths.items():
     assert a[p][0] == b[p][0] and b[p][1] == digest(path.read_bytes())
-print(f"Verified APFS inventory ({len(a)} entries): only Gallium, the adapter and the standalone test changed")
+print(f"Verified APFS inventory ({len(a)} entries). Changed paths: {', '.join(sorted(paths))}")
 
 stock = Path("device/os4011_readback/boot.img").read_bytes()
-baseline = (old / "k431-charge-windowa.img").read_bytes()
+baseline = (old / baseline_name).read_bytes()
 assert digest(stock) == "93887bd142c3e272eed9678a93b79ec348582c0f661c90abb80c3b1d68831e90"
-assert digest(baseline) == "375d267c2e310774e653432c3fb6290a3f4f6ae53449c875d74cf24c2eb5b4b8"
+assert digest(baseline) == baseline_hash
 raw = lz4.decompress(boot.verify_layout(stock, baseline)["kernel"])
 payload_offset = raw.index(b"SWEETXNU\x01\0\0\0")
 android_offset, = struct.unpack_from("<Q", raw, 0x20)
@@ -76,8 +86,8 @@ def payload(rd, kernel):
                            str(audit / "k414-ramdisk0.apfs"), str(rd))[0]
 
 
-base = payload(old / "root.apfs", old / "kernel.macho")
-new = payload(out / "root.apfs", old / "kernel.macho")
+base = payload(old / "root.apfs", k431 / "kernel.macho")
+new = payload(out / "root.apfs", k431 / "kernel.macho")
 assert raw[payload_offset:payload_offset + len(base)] == base
 assert payload_offset + max(len(base), len(new)) <= android_offset
 assert not any(raw[payload_offset + len(base):android_offset])
@@ -85,8 +95,8 @@ combined = raw[:payload_offset] + new + bytes(android_offset - payload_offset - 
 image = boot.assemble(baseline, lz4.compress(combined))
 assert len(image) == len(stock) == 67108864
 assert lz4.decompress(boot.verify_layout(stock, image)["kernel"]) == combined
-name = "k432-mip-chaina.img"
+name = "k433-mip-controla.img" if options.control else "k432-mip-chaina.img"
 (out / name).write_bytes(image)
 (out / "SHA256SUMS").write_text(f"{digest(image)}  {name}\n")
-print("Verified boot image, reconstructed K431 baseline, verified ADT configuration, boot arguments and Android tail")
+print(f"Verified boot image, reconstructed {baseline_name}, verified ADT configuration, boot arguments and Android tail")
 print(digest(image), name)
