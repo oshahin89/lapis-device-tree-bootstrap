@@ -1,0 +1,198 @@
+--- a/tools/lapis_metal/lapis_hakios_metal.c
++++ b/tools/lapis_metal/lapis_hakios_metal.c
+@@ -607,6 +607,7 @@
+ struct op;
+ static void content_end(void);
+ static void content_fingerprint(const hakios_metal_cb *cb);
++static void live_graph_probe(const hakios_metal_cb *cb);
+ static bool content_begin(hakios_metal_cb *cb);
+ static void content_op(const hakios_metal_cb *cb, const struct op *o, unsigned index);
+ static int run_draw(struct lapis_gpu *gpu, enum op_kind kind, struct draw *d, char *error, size_t error_size);
+@@ -824,8 +825,10 @@
+ 		int64_t wait_end = now_ns();
+ 		if (cb->content_trace)
+ 			lapis_content_context(0, 0);
+-		if (cb->content_trace && cb->fence && !r && !cb->failed)
++		if (cb->content_trace && cb->fence && !r && !cb->failed) {
+ 			content_fingerprint(cb);
++			live_graph_probe(cb);
++		}
+ 		if (cb->content_trace)
+ 			fprintf(stderr, "content done c %llu at %llu result %d failed %u fence %u\n",
+ 			    (unsigned long long)cb->target_commit_us, (unsigned long long)target_us(), r,
+@@ -2992,6 +2995,175 @@
+ 	CFRelease(surface);
+ }
+ 
++
++/* Match the packed 12-by-12 scratch layout: 3x3 independent 4x4 tiles. */
++static bool
++live_cpu_tag(const hakios_metal_texture *target, uint32_t *tag)
++{
++	IOSurfaceRef ref = IOSurfaceLookup(target->surface);
++	if (!ref)
++		return false;
++	const IOSurfaceLockOptions opts = kIOSurfaceLockReadOnly | kIOSurfaceLockAvoidSync;
++	uint32_t a = 0, b = 0;
++	bool ok = false;
++	*tag = 2166136261u;
++	if (IOSurfaceLock(ref, opts, &a) == kIOSurfaceSuccess) {
++		const bool planar = IOSurfaceGetPlaneCount(ref) == 1;
++		const uint8_t *base = IOSurfaceGetBaseAddress(ref);
++		const uint8_t *pixels = planar ? IOSurfaceGetBaseAddressOfPlane(ref, 0) : base;
++		const size_t row = planar ? IOSurfaceGetBytesPerRowOfPlane(ref, 0) : IOSurfaceGetBytesPerRow(ref);
++		const size_t w = planar ? IOSurfaceGetWidthOfPlane(ref, 0) : IOSurfaceGetWidth(ref);
++		const size_t h = planar ? IOSurfaceGetHeightOfPlane(ref, 0) : IOSurfaceGetHeight(ref);
++		const size_t size = IOSurfaceGetAllocSize(ref);
++		const uintptr_t off = (uintptr_t)pixels - (uintptr_t)base;
++		if (base && pixels && (uintptr_t)pixels >= (uintptr_t)base && off < size &&
++		    w == 1242 && h == 2688 && row == target->pitch && row >= w*8 &&
++		    h <= (size-off)/row && IOSurfaceGetPixelFormat(ref) == 0x26773461u) {
++			for (unsigned y = 0; y < 12; ++y)
++				for (unsigned x = 0; x < 12; ++x) {
++					const volatile uint8_t *v = pixels + (h*(y/4+1)/4 - 2 + y%4)*row +
++					    (w*(x/4+1)/4 - 2 + x%4)*8;
++					for (unsigned k = 0; k < 8; ++k)
++						*tag = (*tag ^ v[k]) * 16777619u;
++				}
++			ok = true;
++		}
++		if (IOSurfaceUnlock(ref, opts, &b) || a != b)
++			ok = false;
++	}
++	CFRelease(ref);
++	return ok;
++}
++
++/* K420: test-only readback. Stable within this process's submit generation,
++ * not across other GPU clients. New GPU work is confined to two eligible
++ * display command buffers, never part of the normal renderer. */
++static void
++live_graph_probe(const hakios_metal_cb *cb)
++{
++	if (strcmp(getprogname(), "backboardd") || !cb->content_sid)
++		return;
++	static unsigned attempts, seen;
++	uint64_t at = target_us();
++	unsigned phase = at < 117000000 ? 1u : 2u;
++	if (at < 105000000 || at > 145000000 || pthread_mutex_trylock(&submit_lock))
++		return;
++	if (attempts >= 4 || (seen & phase)) {
++		pthread_mutex_unlock(&submit_lock);
++		return;
++	}
++	if (cb->xr_generation != submit_generation) {
++		fprintf(stderr, "k420 graph c %llu late-generation\n",
++		    (unsigned long long)cb->target_commit_us);
++		pthread_mutex_unlock(&submit_lock);
++		return;
++	}
++	const hakios_metal_texture *target = NULL, *input = NULL;
++	unsigned consumer = 0, slot = 0, finalop = 0;
++	for (unsigned n = cb->num_ops; n-- > 0;) {
++		const struct op *op = &cb->ops[n];
++		const struct draw *d = op->draw;
++		if (op->kind != OP_DRAW || !d || !d->target || d->target->surface != cb->content_sid ||
++		    d->target->backing_surface || d->target->width != 1242 || d->target->height != 2688 ||
++		    (d->target->format != 552 && d->target->format != 553))
++			continue;
++		if (!target) {
++			target = d->target;
++			finalop = n;
++		}
++		if (target != d->target)
++			continue;
++		for (unsigned j = 0; j < 31; ++j) {
++			const hakios_metal_texture *t = d->texs[31 + j];
++			if (!t || t == target || (t->surface && t->surface == target->surface) ||
++			    t->type != 2 || (t->bpp != 4 && t->bpp != 8) ||
++			    t->width < 8 || t->height < 8 ||
++			    lapis_content_resource(t->t) == lapis_content_resource(target->t))
++				continue;
++			if (!input || content_area(t) > content_area(input)) {
++				input = t;
++				consumer = n;
++				slot = j;
++			}
++		}
++	}
++	if (!target) {
++		fprintf(stderr, "k420 graph c %llu no-final-target\n", (unsigned long long)cb->target_commit_us);
++		pthread_mutex_unlock(&submit_lock);
++		return;
++	}
++	++attempts;
++	seen |= phase;
++	const hakios_metal_texture *sources[2] = { target, input };
++	unsigned level = 0, producer = UINT_MAX;
++	if (input) {
++		for (unsigned n = consumer; n-- > 0 && producer == UINT_MAX;) {
++			const struct draw *d = cb->ops[n].draw;
++			if (!d)
++				continue;
++			for (unsigned a = 0; a < 8; ++a) {
++				const hakios_metal_texture *t = a ? d->more[a-1] : d->target;
++				if (t && lapis_content_resource(t->t) == lapis_content_resource(input->t)) {
++					producer = n;
++					level = d->levels[a];
++					break;
++				}
++			}
++		}
++	}
++	struct lapis_gpu *gpu = target->device->gpu;
++	struct lapis_gpu_tex *scratch[2] = { 0 };
++	unsigned copy_ok[2] = { 0 }, tags[2] = { 0 }, valid[2] = { 0 };
++	uint32_t cpu_tag = 0;
++	const bool cpu_ok = live_cpu_tag(target, &cpu_tag);
++	unsigned seq0 = lapis_gpu_submits();
++	for (unsigned i = 0; i < 2; ++i) {
++		const hakios_metal_texture *t = sources[i];
++		if (!t)
++			continue;
++		unsigned mip = i ? level : 0;
++		if (mip >= 32 || mip >= t->levels) continue;
++		unsigned w = t->width >> mip, h = t->height >> mip;
++		if (w < 8 || h < 8)
++			continue;
++		scratch[i] = lapis_gpu_tex_new3(gpu, 12, 12, t->format, 1, 2);
++		if (!scratch[i])
++			continue;
++		for (unsigned y = 0; y < 3; ++y)
++			for (unsigned x = 0; x < 3; ++x)
++				copy_ok[i] += lapis_gpu_tex_copy(gpu, scratch[i], 0, 4*x, 4*y,
++				    t->t, mip, w*(x+1)/4 - 2, h*(y+1)/4 - 2, 4, 4) == 0;
++	}
++	void *fence = (copy_ok[0] || copy_ok[1]) ? lapis_gpu_flush(gpu) : NULL;
++	unsigned submissions = lapis_gpu_submits() - seq0;
++	int result = fence ? lapis_gpu_fence_wait(gpu, fence, 90ull * 1000000ull) : -1;
++	if (fence)
++		lapis_gpu_fence_free(gpu, fence);
++	for (unsigned i = 0; i < 2; ++i) {
++		const hakios_metal_texture *t = sources[i];
++		if (!t)
++			continue;
++		if (!result && submissions && copy_ok[i] == 9) {
++			uint8_t tile[12*12*8];
++			unsigned bytes = 12 * t->bpp;
++			if (!lapis_gpu_tex_read(gpu, scratch[i], 0, 0, 12, 12, tile, bytes)) {
++				tags[i] = 2166136261u;
++				for (unsigned j = 0; j < bytes*12; ++j)
++					tags[i] = (tags[i] ^ tile[j]) * 16777619u;
++				valid[i] = 1;
++			}
++		}
++		if (scratch[i])
++			lapis_gpu_tex_free(gpu, scratch[i]);
++	}
++	pthread_mutex_unlock(&submit_lock);
++	fprintf(stderr, "k420 graph c %llu at %llu sid %u final-op %u source-op %u slot %u producer %u size %ux%u mip %u input-sid %u fmt %u count %u/%u submits %u result %d valid %u/%u tags %08x/%08x cpu %u %08x\n",
++	    (unsigned long long)cb->target_commit_us, (unsigned long long)at, cb->content_sid,
++	    finalop, consumer, slot, producer, input ? input->width : 0, input ? input->height : 0,
++	    level, input ? input->surface : 0, input ? input->format : 0, copy_ok[0], copy_ok[1],
++	    submissions, result, valid[0], valid[1], tags[0], tags[1], (unsigned)cpu_ok, cpu_ok ? cpu_tag : 0);
++}
++
+ /* This observes the CPU alias: no GPU readback, forced cache sync, pixel
+  * dump, or promise that later GPU writes cannot race the two short reads. */
+ static void
