@@ -31,7 +31,7 @@ def group(path):
     return None
 
 
-def inventory(header, body):
+def inventory(header, body, versions=None):
     magic, version, slot, gen, n, entries, _, crc, hcrc = HEAD.unpack_from(header)
     if (len(header) != PAGE or magic != b"RDWVAR\0\0" or version != 1 or slot not in (0, 1)
             or not 0 < n < 2**31 - PAGE or len(body) != (n + PAGE - 1) // PAGE * PAGE
@@ -70,10 +70,14 @@ def inventory(header, body):
                 target = bytes(view[at:at+size])
                 if group(target) != family:
                     raise ValueError("hardlink crosses the allowed cache boundary")
+            data_at = at
             at = (at + size + 7) & ~7
             if at > n:
                 raise ValueError("bad entry padding")
             if family:
+                if versions is not None and family == "nir" and kind == 2 and path.endswith(b".nir") and size >= 8:
+                    magic, ver = struct.unpack_from("<II", view, data_at)
+                    versions[ver if magic == 0x4C535043 else "unknown"] += 1
                 counts[family] += kind == 2
                 sizes[family] += size
                 kinds[family, kind] += 1
@@ -123,9 +127,10 @@ if __name__ == "__main__":
         self_test()
         print("archive scope, CRC, offsets and cross-link checks pass")
     for base in args.base:
+        versions = Counter()
         with base.with_suffix(".body").open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as b:
-            slot, gen, count, size, kinds, tags, _ = inventory(base.with_suffix(".head").read_bytes(), b)
-        print("slot", slot, "generation", gen)
+            slot, gen, count, size, kinds, tags, _ = inventory(base.with_suffix(".head").read_bytes(), b, versions)
+        print("slot", slot, "generation", gen, "serialized NIR versions", dict(versions))
         for name in sorted(tags):
             print(name, "files", count[name], "bytes", size[name], "hash", tags[name][:16],
                   "links", kinds[name, 3] + kinds[name, 4])

@@ -91,3 +91,9 @@ do not establish no old Mesa binary was reused. Where existing logs do
 not independently measure a layer, report the limitation. Only validate
 live content with a known nonzero GPU control that passes on the same
 path first. Raw logs, cache archives and binaries remain local.
+
+Verified warm-state inventory, generation 369: 1,490 serialized NIR files
+(1,094 v1 and 396 v2), 696 files in Mesa's subtree, zero legacy Hakios
+native stage files, no links in those families. The v1 files remain on
+disk but cannot satisfy the current v2 key and on-load header check.
+Their presence doesn't mean the old compiler inputs have been reused.
