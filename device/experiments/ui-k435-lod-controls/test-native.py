@@ -25,18 +25,20 @@ run([x for a in args for x in ([exe] if a==tool else [obj,"src/compiler/air/liba
 fixtures = ["lod_fetch0","lod_fetch1","lod_filtered_const","lod_filtered_nearest","lod_filtered_linear"]
 if (out/"lod_center_const.ll").is_file():
     fixtures += ["lod_center_const","lod_center_nearest","lod_center_linear"]
+if (out/"lod_matrix_fetch1.ll").is_file():
+    fixtures.append("lod_matrix_fetch1")
 for name in fixtures:
     shader=out/(name+".bc")
     run([host/"usr/lib/llvm-20/bin/llvm-as",out/(name+".ll"),"-o",shader],native)
     iface=run([native/"src/compiler/air/air2nir","--interface",shader],native,capture_output=True,text=True).stdout
-    if name=="lod_fetch0":
+    if name in ("lod_fetch0", "lod_matrix_fetch1"):
         assert "kind=5\tindex=0" in iface, iface
     if not name.endswith("_const"):
         assert "index=0\tsize=4\tname=lod" in iface, iface
     asm=run([exe,11,shader],native,capture_output=True,text=True).stdout
     (out/(name+".asm")).write_text(asm)
     op=next(l for l in asm.splitlines() if re.search("TEX_(FETCH|SINGLE|SAMPLE)",l))
-    if name.startswith("lod_fetch"):
+    if name.startswith("lod_fetch") or name == "lod_matrix_fetch1":
         assert "TEX_FETCH" in op and ".texel_offset." in op
     else:
         assert "TEX_SINGLE" in op and ".explicit." in op

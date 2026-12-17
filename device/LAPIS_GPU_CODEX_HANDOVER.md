@@ -381,3 +381,28 @@ It remains to be confirmed on the owner's Android client. Use the
 host's Remote conversation for this path. Cloud and regular chat
 sessions have separate file access, so switching the session type
 does not establish access to the workstation archive.
+
+## K437 hardware and K438 matrix
+
+[K437 hardware result](experiments/ui-k437-isolated-lods/hardware-result.md)
+records a wrapped but complete 25-process window. All five centered
+cases passed. Default nonzero integer fetch returned mip 0. Slot-0
+permissive fetch selected the intended levels. Five late corner cases
+failed GPU initialization before validation. Native group error -4 is
+a backing-page allocation failure. The allocator recycles only single
+pages despite freeing multi-page groups page by page. Group-specific
+pool counters are still needed to distinguish the observed allocation
+failure's exact component and measure exit cleanup.
+
+Touch reached Home and Dock, and the live compositor continued
+submitting. Stable dark and black XR contents were present before
+conversion and persisted through touch-related redraws. K437 still
+has no calibrated live blur intermediates or actual sampled mip/layer.
+
+[K438](experiments/ui-k438-gpu-controls/README.md) is a test-only
+19-child schedule on exact K437. It varies the sampler clamp and mip
+filter at each texture slot using the same sampler slot, prioritizes
+the previously blocked cases, and explicitly reports skips after a
+failed GPU initialization. Use the separate live trace and calibrated
+pixel witness described there before pursuing a production rendering
+change.

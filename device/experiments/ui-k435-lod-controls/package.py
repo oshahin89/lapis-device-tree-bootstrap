@@ -19,6 +19,7 @@ parser.add_argument("output", type=Path)
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--center-controls", action="store_true")
 mode.add_argument("--isolated-base", type=Path, metavar="K436_DIRECTORY")
+mode.add_argument("--matrix-base", type=Path, metavar="K437_DIRECTORY")
 options = parser.parse_args()
 out = options.output.resolve()
 k431 = Path(Path("artifacts/.gpu-k431-charge-build-latest").read_text().strip())
@@ -29,6 +30,10 @@ if options.isolated_base:
     old = options.isolated_base
     baseline_name = "k436-centered-lodsa.img"
     baseline_hash = "2b645108399d37942600a04cf7abeb1c302ca67c64d99cde4656d5ad1b787159"
+if options.matrix_base:
+    old = options.matrix_base
+    baseline_name = "k437-isolated-lodsa.img"
+    baseline_hash = "93935c70c5a5531a8990a01d273bbcd6b64cac1c00c9f51342780d87f65eb3fb"
 audit = Path("artifacts/.gpu-content-audit")
 new_root = out / "root"
 paths = {"/bin/lapis_content_test": out / "out/lapis_content_test"}
@@ -95,7 +100,8 @@ combined = raw[:payload_offset] + new + bytes(android_offset - payload_offset - 
 image = boot.assemble(baseline, lz4.compress(combined))
 assert len(image) == len(stock) == 67108864
 assert lz4.decompress(boot.verify_layout(stock, image)["kernel"]) == combined
-name = ("k437-isolated-lodsa.img" if options.isolated_base else
+name = ("k438-sampler-matrix-v2a.img" if options.matrix_base else
+        "k437-isolated-lodsa.img" if options.isolated_base else
         "k436-centered-lodsa.img" if options.center_controls else "k435-lod-controlsa.img")
 (out / name).write_bytes(image)
 (out / "SHA256SUMS").write_text(f"{digest(image)}  {name}\n")
