@@ -1,0 +1,82 @@
+--- a/tools/lapis_metal/lapis_hakios_metal.c
++++ b/tools/lapis_metal/lapis_hakios_metal.c
+@@ -744,7 +744,7 @@
+ }
+ extern uint32_t lapis_gpu_submits(void);
+ extern void lapis_gpu_discard(struct lapis_gpu *gpu, struct lapis_gpu_tex *t);
+-static struct draw *pass_first_draw(struct draw *last, struct draw *d);
++static void pass_submit_load_actions(const struct draw *last, struct draw *d, uint64_t commit, unsigned op);
+ static void say_flushes(hakios_metal_cb *cb, const uint16_t *flushed, uint32_t total);
+ 
+ static void
+@@ -1190,7 +1190,8 @@
+ 			}
+ 			case OP_DRAW:
+ 			case OP_CLEAR: {
+-				last_pass = pass_first_draw(last_pass, o->draw);
++				pass_submit_load_actions(last_pass, o->draw, cb->target_commit_us, i);
++				last_pass = o->draw;
+ 				int draw_result = run_draw(gpu, o->kind, o->draw, cb->error, sizeof(cb->error));
+ 				if (handoff_role || cb->content_trace)
+ 					handoff_op(cb, o, draw_result, i);
+@@ -3940,22 +3941,21 @@
+ 	return on != 0;
+ }
+ 
+-static struct draw *
+-pass_first_draw(struct draw *last, struct draw *d)
+-{
+-	if (!d)
+-		return last;
+-	bool first = !last || last->target != d->target || memcmp(last->more, d->more, sizeof(d->more)) != 0 ||
+-	    memcmp(last->levels, d->levels, sizeof(d->levels)) != 0;
+-	if (first && d->dontcare_load && !keep_all()) {
+-		d->clear |= d->dontcare_load;
+-		if (d->dontcare_load & 1)
+-			memset(d->clear_color, 0, sizeof(d->clear_color));
+-		for (unsigned k = 0; k < 7; k++)
+-			if (d->dontcare_load >> (k + 1) & 1)
+-				memset(d->more_clear[k], 0, sizeof(d->more_clear[k]));
+-	}
+-	return d;
++/* The encoder spends its load actions after recording the first draw
++ * (or its pending clear). A nonzero DontCare mask therefore belongs to
++ * this operation, even if a previous encoder used exactly these textures.
++ * In particular do not leak an old framebuffer-fetch mask into a new pass. */
++static void
++pass_apply_load_actions(struct draw *d)
++{
++	if (!d->dontcare_load || keep_all())
++		return;
++	d->clear |= d->dontcare_load;
++	if (d->dontcare_load & 1)
++		memset(d->clear_color, 0, sizeof(d->clear_color));
++	for (unsigned k = 0; k < 7; k++)
++		if (d->dontcare_load & (2u << k))
++			memset(d->more_clear[k], 0, sizeof(d->more_clear[k]));
+ }
+ 
+ static bool
+@@ -3968,6 +3968,22 @@
+ 		on = sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && strstr(args, "metal_keep_all=1") != NULL;
+ 	}
+ 	return on != 0;
++}
++
++/* Bounded evidence for passes the old attachment-identity heuristic mistook
++ * for continuations. No pixels, mapped addresses, or additional GPU work. */
++static void
++pass_submit_load_actions(const struct draw *last, struct draw *d, uint64_t commit, unsigned op)
++{
++	static unsigned told;
++	if (d->dontcare_load & 4 && commit && told < 12 && last &&
++	    last->target == d->target && !memcmp(last->more, d->more, sizeof(d->more)) &&
++	    !memcmp(last->levels, d->levels, sizeof(d->levels)) && !keep_all()) {
++		++told;
++		fprintf(stderr, "coverage RT2: new encoder reusing attachments c %llu op %u loads %#x primary format %u\n",
++		    (unsigned long long)commit, op, d->dontcare_load, d->target->format);
++	}
++	pass_apply_load_actions(d);
+ }
+ 
+ static int
