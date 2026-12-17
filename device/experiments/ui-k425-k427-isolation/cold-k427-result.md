@@ -76,3 +76,16 @@ match original generation 370, and all non-cache record bytes match
 generation 374. Generation 374 was left intact as the alternate slot;
 full stock boot_a still reads back exactly. No device reboot was needed
 to install the state, and no new iOS image has been flashed.
+
+Cold captures now establish an actual RT2 fetch on both builds. In K427
+commit 116529739 (black at swap 105), Metal recorded fbfetch mask 04 on
+ops 12/20/28, with the same full-size level-0 R32Float coverage resource
+and XR target as op 0. The matching final GPU submit used group 1,
+sequence 135; the batch reported all three attachments in writeback.
+K425 cold also has three RT2 fetch records for its paired frame. Offline,
+the installed QuartzCore path-blit AIR translated to a coherent
+FRAG_RESULT_DATA2 fetch. This verifies that the use exists, not that the
+tile reads the correct data. Next useful discriminator: independently
+calibrated nonzero readback of the coverage resource before the path
+consumer and of the actual XR output after it. The current private input
+zero-equivalent samples still lack a valid positive control.
