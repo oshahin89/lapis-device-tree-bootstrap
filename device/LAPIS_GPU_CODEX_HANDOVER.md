@@ -406,3 +406,22 @@ the previously blocked cases, and explicitly reports skips after a
 failed GPU initialization. Use the separate live trace and calibrated
 pixel witness described there before pursuing a production rendering
 change.
+
+## K438 interaction evidence and K439 display diagnostics
+
+The owner reached Home and answered a working call by touch while
+the physical display showed the dim, flickering Lock Screen. The
+[K438 result](experiments/ui-k438-gpu-controls/hardware-result.md)
+joins 400 waits, swaps and framebuffer readbacks, all falling into
+two repeating input/output tuples. No distinct correct call frame
+was measured. The matrix results are missing from the wrapped ring.
+
+[K439](experiments/ui-k439-display/README.md) stores bounded matrix,
+process and allocator records in existing SWEETLOG header padding.
+It adds address and swap identity to the existing display sampling.
+The kernel changes are confined to three diagnostic objects and the
+ramdisk change to the test executable. The verified K438 baseline
+and native renderer are kept for comparison. Separate calibrated
+CPU/GPU pattern and live-blur readbacks remain follow-ups. Use a
+fresh K439 capture and the fixed-record reader before repeating
+the sampler matrix again.
