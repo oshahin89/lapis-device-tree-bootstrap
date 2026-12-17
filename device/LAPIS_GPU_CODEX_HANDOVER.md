@@ -425,3 +425,33 @@ and native renderer are kept for comparison. Separate calibrated
 CPU/GPU pattern and live-blur readbacks remain follow-ups. Use a
 fresh K439 capture and the fixed-record reader before repeating
 the sampler matrix again.
+
+## K439 hardware evidence and K440 diagnostic images
+
+Codex continues development on main. Deliver boot images privately
+through Codex Remote workspace-file downloads. Full gzip and four
+ZIP-wrapped parts remain local. Keep captures and boot artifacts out
+of Git.
+
+The [K439 hardware report](experiments/ui-k440-fetch/K439-result.md)
+verifies eight matrix cases and 19 child exits from fixed retained
+records after a ring wrap. NEAREST restores tested Metal integer
+fetch at LOD 1 across both texture indices and both clamp ranges.
+Home interaction and answered call remain functional with stale,
+dim visible output. Two late XR and framebuffer tuples recur, without
+a calibrated visual identity or known physical scanout address.
+K439 recorded no group allocation failure or firmware retirement.
+The allocator can reuse returned pages for single-page requests;
+multi-page group requests still depend on the bump tail.
+
+[K440](experiments/ui-k440-fetch/README.md) uses identical integer
+fetch instruction streams and test-only NEAREST bindings to compare
+the original failing fetch and chain controls. A separate presentation
+image submits known CPU and GPU BGRA sources into the native queue.
+Run the fetch image first and restore stock before running the
+presentation variant. Bring the two SWEETLOG captures back privately.
+[K440 mobile commands](experiments/ui-k440-fetch/mobile.md) include
+read-only checks, flash dry-run, full boot partition verification and
+recovery prerequisites. Reopening live QuartzCore analysis requires
+the exact first incorrect view/subresource, with readbacks separated
+from trace-only evidence.

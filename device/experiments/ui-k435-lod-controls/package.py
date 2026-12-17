@@ -21,7 +21,11 @@ mode.add_argument("--center-controls", action="store_true")
 mode.add_argument("--isolated-base", type=Path, metavar="K436_DIRECTORY")
 mode.add_argument("--matrix-base", type=Path, metavar="K437_DIRECTORY")
 mode.add_argument("--retention-base", type=Path, metavar="K438_DIRECTORY")
+mode.add_argument("--fetch-base", type=Path, metavar="K439_DIRECTORY")
+parser.add_argument("--pattern", action="store_true")
 options = parser.parse_args()
+if options.pattern and not options.fetch_base:
+    parser.error("--pattern requires --fetch-base")
 out = options.output.resolve()
 k431 = Path(Path("artifacts/.gpu-k431-charge-build-latest").read_text().strip())
 old = Path(Path("artifacts/.gpu-k433-mip-build-latest").read_text().strip())
@@ -39,6 +43,10 @@ if options.retention_base:
     old = options.retention_base
     baseline_name = "k438-sampler-matrix-v2a.img"
     baseline_hash = "a9525e5f1386fa8d0c98f0dc82aa29d57f8e558e73353f6d87c49d77ebba6ea1"
+if options.fetch_base:
+    old = options.fetch_base
+    baseline_name = "k439-display-retentiona.img"
+    baseline_hash = "49eae65647220d5d03c08ebc0e59ba8a6fc8ffc46705c1c7084da8965fe0337f"
 audit = Path("artifacts/.gpu-content-audit")
 new_root = out / "root"
 paths = {"/bin/lapis_content_test": out / "out/lapis_content_test"}
@@ -96,8 +104,9 @@ def payload(rd, kernel):
                            str(audit / "k414-ramdisk0.apfs"), str(rd))[0]
 
 
-base = payload(old / "root.apfs", k431 / "kernel.macho")
-new_kernel = out / "kernel.macho" if options.retention_base else k431 / "kernel.macho"
+old_kernel = (old if options.fetch_base else k431) / "kernel.macho"
+base = payload(old / "root.apfs", old_kernel)
+new_kernel = out / "kernel.macho" if options.retention_base else old_kernel
 new = payload(out / "root.apfs", new_kernel)
 assert raw[payload_offset:payload_offset + len(base)] == base
 assert payload_offset + max(len(base), len(new)) <= android_offset
@@ -106,7 +115,9 @@ combined = raw[:payload_offset] + new + bytes(android_offset - payload_offset - 
 image = boot.assemble(baseline, lz4.compress(combined))
 assert len(image) == len(stock) == 67108864
 assert lz4.decompress(boot.verify_layout(stock, image)["kernel"]) == combined
-name = ("k439-display-retentiona.img" if options.retention_base else
+name = ("k440-presentation-a.img" if options.pattern else
+        "k440-explicit-fetch-a.img" if options.fetch_base else
+        "k439-display-retentiona.img" if options.retention_base else
         "k438-sampler-matrix-v2a.img" if options.matrix_base else
         "k437-isolated-lodsa.img" if options.isolated_base else
         "k436-centered-lodsa.img" if options.center_controls else "k435-lod-controlsa.img")
