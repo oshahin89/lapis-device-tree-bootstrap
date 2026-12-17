@@ -1,0 +1,87 @@
+--- a/tools/lapis_metal/lapis_hakios_metal.c
++++ b/tools/lapis_metal/lapis_hakios_metal.c
+@@ -745,6 +745,7 @@
+ extern uint32_t lapis_gpu_submits(void);
+ extern void lapis_gpu_discard(struct lapis_gpu *gpu, struct lapis_gpu_tex *t);
+ static struct draw *pass_first_draw(struct draw *last, struct draw *d);
++static void texture_refresh_buffer_input(hakios_metal_texture *t);
+ static void say_flushes(hakios_metal_cb *cb, const uint16_t *flushed, uint32_t total);
+ 
+ static void
+@@ -1199,6 +1200,7 @@
+ 				break;
+ 			}
+ 			case OP_BLIT:
++				texture_refresh_buffer_input(o->ta);
+ 				if (lapis_gpu_tex_copy(gpu, tex_of(o->tb), o->rect[5], o->rect[6], o->rect[7], tex_of(o->ta), o->rect[0], o->rect[1],
+ 				    o->rect[2], o->rect[3], o->rect[4]) != 0) {
+ 					cb->failed = true;
+@@ -1592,7 +1594,7 @@
+ 	return texture_layered(d, type, f, w, h, layers, levels, u);
+ }
+ 
+-/* a texture with backing memory brought up to date with it (at a draw that binds it) */
++/* A texture with backing memory brought up to date before it is read. */
+ static unsigned long long refreshes, refresh_skips, refresh_ns;
+ 
+ static void
+@@ -1641,6 +1643,16 @@
+ 		if (k > 0)
+ 			(void)!write(2, line, (size_t)k);
+ 	}
++}
++
++/* Buffer-backed textures are shadows, not snapshots. Validate their bytes
++ * when the recorded work is submitted, after legal CPU writes made before
++ * commit. IOSurface-shadow refresh and its seed/locking policy are separate. */
++static void
++texture_refresh_buffer_input(hakios_metal_texture *t)
++{
++	if (t && t->backing)
++		texture_refresh(t, NULL);
+ }
+ 
+ /* -[MTLBuffer newTextureWithDescriptor:offset:bytesPerRow:]: a texture of its own filled from the buffer's bytes */
+@@ -3717,7 +3729,8 @@
+ 	if (!sw || !sh || sx > fw || sw > fw - sx || sy > fh || sh > fh - sy || dx > tw || dw > tw - dx || dy > th ||
+ 	    dh > th - dy)
+ 		return refuse(cb, "a blit outside a texture");
+-	texture_refresh(from, NULL);
++	if (from->backing_surface)
++		texture_refresh(from, NULL);
+ 	struct op *o = op_add(cb, OP_BLIT);
+ 	o->ta = texture_ref(from);
+ 	o->tb = texture_ref(to);
+@@ -3850,14 +3863,16 @@
+ 	}
+ 	for (unsigned i = 0; i < 31; i++) {
+ 		if (cb->vtex[i]) {
+-			texture_refresh(cb->vtex[i], NULL);
++			if (cb->vtex[i]->backing_surface)
++				texture_refresh(cb->vtex[i], NULL);
+ 			d->texs[i] = texture_ref(cb->vtex[i]);
+ 			a->vtex[i] = cb->vtex[i]->t;
+ 		}
+ 	}
+ 	for (unsigned i = 0; i < fs_texture_count; i++) {
+ 		if (fs_textures[i]) {
+-			texture_refresh(fs_textures[i], handoff_role ? &d->handoff_fseed[i] : NULL);
++			if (fs_textures[i]->backing_surface)
++				texture_refresh(fs_textures[i], handoff_role ? &d->handoff_fseed[i] : NULL);
+ 			d->texs[31 + i] = texture_ref(fs_textures[i]);
+ 			a->ftex[i] = fs_textures[i]->t;
+ 		}
+@@ -3979,6 +3994,13 @@
+ 	for (unsigned i = 0; i < 7; i++) {
+ 		targets[i + 1] = d->more[i] ? d->more[i]->t : NULL;
+ 		memcpy(colors[i + 1], d->more_clear[i], sizeof(colors[i + 1]));
++	}
++	if (kind == OP_DRAW) {
++		/* Before opening/clearing this pass: transfers can end an older batch.
++		 * Skip native textures, null bindings, and the separate IOSurface
++		 * shadow path. Buffer comparison still avoids redundant uploads. */
++		for (unsigned i = 0; i < 62; i++)
++			texture_refresh_buffer_input(d->texs[i]);
+ 	}
+ 	if (lapis_gpu_pass_begin3(gpu, targets, d->levels, d->clear, colors) != 0) {
+ 		snprintf(error, error_size, "the pass did not begin");

@@ -28,17 +28,20 @@ static int calls, scenario;
 static int64_t now;
 static int64_t now_ns(void) { return now; }
 static int pthread_cond_timedwait_relative_np(int *cond, int *lock, struct timespec *t) {
-    assert(cond == &p.spec_changed && lock == &p.lock && t->tv_sec == 0 && t->tv_nsec > 0);
+    assert(cond == &p.spec_changed && lock == &p.lock);
+    assert(t->tv_sec >= 0 && t->tv_nsec >= 0 && t->tv_nsec < 1000000000LL);
+    const int64_t wait_ns = (int64_t)t->tv_sec * 1000000000LL + t->tv_nsec;
+    assert(wait_ns > 0);
     calls++;
     switch (scenario) {
     case 1: p.specs[0].render = &ready; return 0;
     case 2: p.gen++; p.specs[0].render = &ready; return 0;
     case 3: p.num_specs = 0; return 0;
-    case 4: now += t->tv_nsec / 2 + 1; return 0; /* spurious wake */
+    case 4: now += wait_ns / 2 + 1; return 0; /* spurious wake */
     case 5: return EINVAL;
     case 6: p.specs[1] = p.specs[0]; p.specs[1].render = &ready;
             p.specs[0].key[0] = 2; p.num_specs = 2; return 0;
-    default: now += t->tv_nsec; return ETIMEDOUT;
+    default: now += wait_ns; return ETIMEDOUT;
     }
 }
 '''
