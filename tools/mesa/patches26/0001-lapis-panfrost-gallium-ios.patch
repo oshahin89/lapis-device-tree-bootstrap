@@ -108,7 +108,7 @@ diff -ruN a/src/gallium/meson.build b/src/gallium/meson.build
 diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis/lapis_target.c
 --- a/src/gallium/targets/lapis/lapis_target.c
 +++ b/src/gallium/targets/lapis/lapis_target.c
-@@ -0,0 +1,2821 @@
+@@ -0,0 +1,2848 @@
 +/*
 + * Copyright 2026 the lapis port authors
 + * SPDX-License-Identifier: MIT
@@ -1870,21 +1870,47 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +#include "compiler/nir/nir_serialize.h"
 +#include "util/blob.h"
 +#include "util/mesa-blake3.h"
++#include "util/build_id.h"
 +
 +#define LAPIS_SPEC_DIR    "/private/var/mobile/Library/LapisShaders"
 +#define LAPIS_SPEC_MAGIC  0x4c535043u   /* 'LSPC' */
-+#define LAPIS_SPEC_VER    1u
++#define LAPIS_SPEC_VER    2u
 +
 +static unsigned lapis_spec_hits, lapis_spec_misses, lapis_spec_saved;
 +
++/* NIR blobs contain compiler-defined layouts. An earlier Mesa build
++ * must not provide shaders for this compiler even if AIR and constants match. */
++#if HAVE_BUILD_ID
++static pthread_once_t spec_build_once = PTHREAD_ONCE_INIT;
++static const struct build_id_note *spec_build_note;
++
 +static void
++spec_init_build(void)
++{
++   spec_build_note = build_id_find_nhdr_for_addr(&spec_build_once);
++}
++#endif
++
++static bool
 +spec_key(blake3_hash sha, mesa_shader_stage want, const void *bc, size_t size,
 +         const struct lapis_gpu_render_desc *consts_desc, const struct lapis_known *known)
 +{
 +   struct mesa_blake3 c;
 +   uint32_t v = LAPIS_SPEC_VER, st = (uint32_t)want;
++#if HAVE_BUILD_ID
++   pthread_once(&spec_build_once, spec_init_build);
++   if (!spec_build_note || !build_id_length(spec_build_note))
++      return false;
++#else
++   return false;
++#endif
 +   _mesa_blake3_init(&c);
 +   _mesa_blake3_update(&c, "lapis-spec", 10);
++#if HAVE_BUILD_ID
++   uint32_t build_len = build_id_length(spec_build_note);
++   _mesa_blake3_update(&c, &build_len, sizeof(build_len));
++   _mesa_blake3_update(&c, build_id_data(spec_build_note), build_len);
++#endif
 +   _mesa_blake3_update(&c, &v, sizeof(v));
 +   _mesa_blake3_update(&c, &st, sizeof(st));
 +   _mesa_blake3_update(&c, bc, size);
@@ -1917,6 +1943,7 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +      }
 +   }
 +   _mesa_blake3_final(&c, sha);
++   return true;
 +}
 +
 +static void
@@ -2037,8 +2064,8 @@ diff -ruN a/src/gallium/targets/lapis/lapis_target.c b/src/gallium/targets/lapis
 +   /* k208: from disk, for the programs hakios_metal.h makes (no entry name: bitcode alone) */
 +   bool spec_on = !entry && consts_desc && getenv("LAPIS_SPEC_NOCACHE") == NULL, from_disk = false;
 +   blake3_hash spec_sha;
++   spec_on = spec_on && spec_key(spec_sha, want, bc, size, consts_desc, known);
 +   if (spec_on) {
-+      spec_key(spec_sha, want, bc, size, consts_desc, known);
 +      nir = spec_load(mem, gpu, want, spec_sha, &info);
 +      from_disk = nir != NULL;
 +      unsigned h = from_disk ? __atomic_add_fetch(&lapis_spec_hits, 1, __ATOMIC_RELAXED) : lapis_spec_hits;
