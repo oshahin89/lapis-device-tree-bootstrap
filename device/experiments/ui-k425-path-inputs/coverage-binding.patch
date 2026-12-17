@@ -1,0 +1,103 @@
+--- a/components/metal/plugin/plugin/HakiosMetalCA.m
++++ b/components/metal/plugin/plugin/HakiosMetalCA.m
+@@ -1410,6 +1410,7 @@
+ 	HakiosMetalBuffer *_fsBuffers[HM_MAX_BUFFERS];
+ 	uint64_t _vsOffsets[HM_MAX_BUFFERS], _fsOffsets[HM_MAX_BUFFERS];
+ 	unsigned _vsHighest, _fsHighest;            /* one past the highest index bound, per stage */
++	uint32_t _vsSnapshots;                     /* bindings backed by our setVertexBytes copies */
+ 	HakiosMetalTexture *_fsTextures[HM_MAX_TEXTURES];         /* the fragment stage's [[texture(n)]], retained */
+ 	HakiosMetalSamplerState *_fsSamplers[HM_MAX_SAMPLERS];    /* ... and [[sampler(n)]] */
+ 	unsigned _fsHighestTexture, _fsHighestSampler;
+@@ -8863,6 +8864,9 @@
+ 
+ - (void)setVertexBuffer:(id)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index
+ {
++	if (index < HM_MAX_BUFFERS) {
++		_vsSnapshots &= ~(1u << index);
++	}
+ 	[self hakiosBind:buffer offset:offset atIndex:index stage:"vertex" table:_vsBuffers offsets:_vsOffsets highest:&_vsHighest];
+ }
+ 
+@@ -8876,6 +8880,7 @@
+ {
+ 	if (index < HM_MAX_BUFFERS && _vsBuffers[index] != nil) {
+ 		_vsOffsets[index] = offset;
++		_vsSnapshots &= ~(1u << index);    /* not necessarily within the copied slice now */
+ 	}
+ }
+ 
+@@ -8933,6 +8938,9 @@
+ 
+ 	if (buffer != nil) {
+ 		[self setVertexBuffer:buffer offset:offset atIndex:index];
++		if (index < HM_MAX_BUFFERS && _vsBuffers[index] == buffer) {
++			_vsSnapshots |= 1u << index;
++		}
+ 	}
+ }
+ 
+@@ -9525,6 +9533,18 @@
+ 	if (began != 0) hm_fps.lastTpidr = tpidr;
+ }
+ 
++/* Metal buffers remain live until GPU execution. The coverage tracker
++ * may only reason from encoder-owned copies that the client cannot update. */
++static bool
++hm_path_snapshot_ok(unsigned role, uint32_t snapshots)
++{
++	uint32_t need = (1u << 1) | (1u << 2);   /* geometry and transform */
++	if (role == CA_PATH_RECT || role == CA_PATH_CUBIC) {
++		need |= 1u << 5;                     /* edge padding */
++	}
++	return (snapshots & need) == need;
++}
++
+ /* A draw of CoreAnimation's path renderer, or one that writes its mask, against the map (ca_paths.h): YES when it has
+  * been drawn here (path_blit and path_clear, cut to the map, or not at all), NO when it is to be drawn as it is (the map
+  * brought up to date with it first) */
+@@ -9550,6 +9570,13 @@
+ 	/* (metal_gmem_off's 2048, a measurement: the path renderer's draws left out, to time the pass without them) */
+ 	if ((hm_gmem_off() & 2048) != 0) {
+ 		return YES;
++	}
++	if (!hm_path_snapshot_ok(role, _vsSnapshots)) {
++		/* A later CPU or GPU write can change the original edges before
++		 * execution. Do not turn an encoding-time view into a clipped
++		 * draw, or use it to infer which pixels are now clear. */
++		ca_paths_fill(&_mask);
++		return NO;
+ 	}
+ 	const float *m = hm_vs_bytes(vs, _vsOffsets, _vsHighest, 2, 64);
+ 	if (role == CA_PATH_RECT || role == CA_PATH_CUBIC) {
+@@ -9577,11 +9604,13 @@
+ 	if (n > 0) {
+ 		HakiosMetalBuffer *old = [_vsBuffers[1] retain];
+ 		const uint64_t oldOffset = _vsOffsets[1];
++		const uint32_t snapshots = _vsSnapshots;
+ 
+ 		[self setVertexBytes:cut length:(NSUInteger)n * 24 atIndex:1];
+ 		[self hakiosDrawOnce:primitive vertexStart:start vertexCount:count instanceCount:(NSUInteger)n indexBuffer:nil indexType:MTLIndexTypeUInt16
+ 			 indexOffset:0 baseVertex:0 baseInstance:0];
+ 		[self setVertexBuffer:old offset:oldOffset atIndex:1];
++		_vsSnapshots = snapshots;
+ 		[old release];
+ 	} else if (n < 0) {
+ 		[self hakiosDrawOnce:primitive vertexStart:start vertexCount:count instanceCount:instances indexBuffer:nil indexType:MTLIndexTypeUInt16
+@@ -9618,9 +9647,14 @@
+ 	   indexBuffer:(id)indexBuffer indexType:(MTLIndexType)indexType indexOffset:(NSUInteger)indexOffset baseVertex:(NSInteger)baseVertex
+ 	  baseInstance:(NSUInteger)baseInstance
+ {
+-	if (_mask.bands != 0 && !_inPathDraw && _pipeline != nil && indexBuffer == nil && _indirectArgs == nil && _refused[0] == '\0' &&
+-	    [self hakiosPathDraw:primitive vertexStart:start vertexCount:count instanceCount:instances baseInstance:baseInstance]) {
+-		return;
++	if (_mask.bands != 0 && !_inPathDraw && _pipeline != nil && _refused[0] == '\0') {
++		if (indexBuffer != nil || _indirectArgs != nil) {
++			if (([_pipeline hakiosColorWrites] >> CA_PATHS_MASK) & 1) {
++				ca_paths_fill(&_mask);   /* not modeled by the path optimizer */
++			}
++		} else if ([self hakiosPathDraw:primitive vertexStart:start vertexCount:count instanceCount:instances baseInstance:baseInstance]) {
++			return;
++		}
+ 	}
+ 	hakios_metal_cb *cb = [self hakiosCb];
+ 	int drawn;
