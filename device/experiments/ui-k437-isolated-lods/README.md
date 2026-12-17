@@ -73,12 +73,38 @@ equate passing K437 centered cases or fences with healthy compositor output.
 verified fastboot recovery host plus the exact off-phone stock image and
 working cable are available.** Termux cannot help if Android fails to boot.
 See [recovery and private transfer guidance](../mobile-lab/README.md).
-Transfer the image through an owner-only authenticated private file store
-(no public link, no GitHub attachment) and put it under
+The preferred delivery is a private compressed file attachment in the
+owner's Codex conversation. The locally verified archive is
+`k437-isolated-lodsa.img.gz`, 26,923,551 bytes, SHA-256
+`c7fa123e83c4a44a3b2a762085ab24de1875ccddf86187202a9f4721efcd0f52`.
+The Codex takeover session had no chat file upload tool. The archive
+was retained on the development host.
+
+Once the archive is present in Downloads, verify it and expand it to
 `/sdcard/Download/LapisLab/images/k437-isolated-lodsa.img`.
 The exact verified image is `k437-isolated-lodsa.img`, 67,108,864 bytes,
 SHA-256 `93935c70c5a5531a8990a01d273bbcd6b64cac1c00c9f51342780d87f65eb3fb`.
 These commands do not rely on environment variables retained after reboot.
+
+```sh
+(
+  set -eu
+  cd /sdcard/Download
+  printf '%s  %s\n' c7fa123e83c4a44a3b2a762085ab24de1875ccddf86187202a9f4721efcd0f52 k437-isolated-lodsa.img.gz | sha256sum -c -
+  mkdir -p LapisLab/images
+  image=LapisLab/images/k437-isolated-lodsa.img
+  if [ ! -e "$image" ]; then
+    tmp=$(mktemp LapisLab/images/.k437.XXXXXX)
+    trap 'rm -f "$tmp"' EXIT
+    gzip -dc k437-isolated-lodsa.img.gz > "$tmp"
+    test "$(stat -c %s "$tmp")" = 67108864
+    printf '%s  %s\n' 93935c70c5a5531a8990a01d273bbcd6b64cac1c00c9f51342780d87f65eb3fb "$tmp" | sha256sum -c -
+    mv -n "$tmp" "$image"
+  fi
+  test "$(stat -c %s "$image")" = 67108864
+  printf '%s  %s\n' 93935c70c5a5531a8990a01d273bbcd6b64cac1c00c9f51342780d87f65eb3fb "$image" | sha256sum -c -
+)
+```
 
 Read-only preflight:
 
@@ -112,13 +138,15 @@ owner's private conversation; do not upload logs to GitHub. Include visual
 behavior, approximate gesture time, whether the display flickered or showed
 a logo, and whether iOS stayed long enough for all child results.
 
-No image upload or external share was initiated by Dot. The verified image
-remains on the build host under
+The verified image remains on the build host under
 `artifacts/.gpu-k437-isolated-lods.T9OWbD/k437-isolated-lodsa.img`.
-For off-site transfer, the owner may use an existing authenticated,
-owner-only file store with no sharing link, or copy directly over an existing
-trusted private connection to the build host (no new public service).
-Verify the full hash on the handset, not just the downloaded file's name.
-No off-site download was tested. The private SWEETLOG return path was
-exercised with K436. See the [verified K436 findings](../ui-k435-lod-controls/K436-result.md)
-and [independent reference](../../research/idroid/TECHNICAL_COMPARISON.md).
+
+## Analyze the returned capture
+
+Run `python3 -B device/experiments/ui-k437-isolated-lods/summarize-k437.py PRIVATE_SWEETLOG`.
+The report enumerates the 25 expected processes, retaining missing starts,
+incomplete outcomes and timeout/SIGKILL pairs. For each LOD case it reports
+the last checkpoint and spatial oracle when present. The output records the
+presence of private fault context without printing its addresses. The
+defined Store results stay grouped by format and split/shared mode. A
+wrapped or partial trace can have missing markers.

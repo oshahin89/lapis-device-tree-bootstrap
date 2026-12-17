@@ -63,3 +63,48 @@ load/writeback first. If all intermediates match but XR differs, only
 then move the witness to the isolated final blend/conversion. Keep the
 intermittent BGRA8 Store check independent. No speculative fix, storage
 change, or new image is part of this audit.
+
+## Codex source follow-up
+
+The staged K433 adapter and K432 Gallium target shipped through K437
+provide distinct places to observe destination and source identity.
+The CoreAnimation adapter captures the requested attachment level and
+slice. K433's `pass_refusal` rejects a nonzero destination slice, and
+`draw_pass` forwards accepted levels to `lapis_gpu_pass_begin3`, which
+sets the Gallium surface level with one framebuffer layer. Record
+the requested slice, acceptance result and effective destination.
+Successful destination validation leaves the sampled level and layer open.
+
+`tex_view` caches the default sampler view over the resource.
+`bind_stage` selects inline, explicit or fallback sampler state for
+declared sampler slots and fills holes for the bound texture views.
+Record the source view and sampler separately at this bind. The
+fallback's zero-initialized LOD clamps and mip filter NONE are coupled in
+K437's default control. A later diagnostic can vary the clamp and mip
+filter independently with the same integer shader and texture.
+
+The adapter has two kinds of mip producers. Explicit render draws
+carry their attachment level. `OP_MIPMAPS` calls `util_gen_mipmap` over
+level 0 through the last level for layer 0, using the linear filter.
+Label these producers separately. Calibrate readback with nonzero
+markers before interpreting a zero at the written mip and rectangle.
+
+`pass_first_draw` infers a load boundary from attachment wrappers and
+levels. A witness can log the original encoder generation when two
+encoders reuse those attachments. For a permitted DontCare store, K433
+calls `lapis_gpu_discard` with a resource. The local Mesa Panfrost
+`invalidate_resource` clears resolve bits for active attachments with
+the matching resource. Record the per-slot resolve bits and both
+attachment levels before testing whether discarding one slot affects
+writeback at another level of the same resource. K436's captured masks
+leave both hypotheses open.
+
+If K437 centered controls pass, scope the first witness to the
+RGBA16Float downsample and its first variable-blur consumer. Compare
+same-resource different-mip and distinct-resource operations with
+the same regions, attachment actions and submission order. Check
+consumer color and preserved coverage before following glass into
+format 552 and joining that write to the XR presenter. Use a separate
+same-subresource attachment-fetch fixture. A readback can perturb
+batching, so compare a trace-only execution with matching commands.
+The first incorrect XR producer remains a hardware question.

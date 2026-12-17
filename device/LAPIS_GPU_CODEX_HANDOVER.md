@@ -339,3 +339,27 @@ The code's identity check is wrapper equality only; there is no sampled
 view/level confirmation or matched producer pixel. A batch labeled with
 the current glass op can be a flush from the earlier blur writer.
 `audit-blur-trace.py` publishes aggregate trace coverage only.
+
+## Codex takeover after Dot
+
+Codex resumed primary development from independently matching local
+and remote `main` at `63a362cec49a9fac6f56760770b95806ec84a333`.
+K436 remains the latest hardware result. K437 is the prepared experiment.
+Existing tracked work in progress and local artifacts stayed in place.
+
+Private compressed attachments in the owner's Codex conversation are
+the preferred artifact delivery workflow. The current chat attachment
+actions accept pull requests and worktrees. File-byte delivery is
+unavailable through those actions. K437 was verified and packaged
+locally with byte-for-byte decompression verification. The
+[K437 mobile procedure](experiments/ui-k437-isolated-lods/README.md#mobile-workflow)
+records the archive digest, full boot readback, SWEETLOG collection
+and independent recovery prerequisites.
+
+The [offline source follow-up](research/idroid/LIVE_BLUR_TRACE.md#codex-source-follow-up)
+identifies concrete observation points for attachment slices, sampler
+views, mip producers, load boundaries and discard. Use the K437
+per-process SWEETLOG summary on the next capture. If centered controls
+pass, prioritize exact subresource identity and calibrated pixels from
+the first blur edge through glass to XR. Keep BGRA8 Store and cross-case
+SIGSEGV reproduction independent.
