@@ -1,0 +1,150 @@
+--- a/lapis_content_test.m
++++ b/lapis_content_test.m
+@@ -243,32 +243,88 @@
+ /* Compile a draw and a texture blit separately so neither can mask the
+  * other's missing refresh. Both controls first read an unchanged nonzero
+  * pattern, then encode another command and update the buffer before commit. */
++/* Native allocation -> GPU write -> independent GPU blit -> new IOSurface.
++ * This validates the exact same format and the pixel oracle on two patterns
++ * before any buffer-backed draw can crash or taint later observations. */
++static bool
++known_native_copy(id<MTLDevice> device, id<MTLLibrary> library, bool xr)
++{
++	MTLPixelFormat fmt = xr ? MTLPixelFormatBGRA10_XR : MTLPixelFormatBGRA8Unorm;
++	MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:fmt
++	    width:side height:side mipmapped:NO];
++	d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
++	d.storageMode = MTLStorageModePrivate;
++	id<MTLTexture> src = [[device newTextureWithDescriptor:d] autorelease];
++	d.storageMode = MTLStorageModeShared;
++	IOSurfaceRef a = surface_create(xr), b = surface_create(xr);
++	id<MTLTexture> x = a ? [[device newTextureWithDescriptor:d iosurface:a plane:0] autorelease] : nil;
++	id<MTLTexture> y = b ? [[device newTextureWithDescriptor:d iosurface:b plane:0] autorelease] : nil;
++	id<MTLCommandQueue> q = [[device newCommandQueue] autorelease];
++	id<MTLRenderPipelineState> ps = pipeline(device, library, @"tri_flat_fs", fmt);
++	const char *kind = xr ? "XR10" : "BGRA8";
++	bool ok = src && x && y && q && ps && [x iosurface] && [y iosurface] &&
++	    IOSurfaceGetID([x iosurface]) == IOSurfaceGetID(a) &&
++	    IOSurfaceGetID([y iosurface]) == IOSurfaceGetID(b) && IOSurfaceGetID(a) != IOSurfaceGetID(b);
++	printf("CONTROL native %s setup %s\n", kind, ok ? "OK" : "FAIL");
++	for (unsigned phase = 0; ok && phase < 2; ++phase) {
++		id<MTLCommandBuffer> cb = [q commandBuffer];
++		printf("CONTROL native %s phase %u producer\n", kind, phase);
++		ok = draw(cb, src, nil, ps, MTLStoreActionStore, phase) && completed(cb, "native producer");
++		if (!ok) break;
++		cb = [q commandBuffer];
++		id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
++		if (!blit) { ok = false; break; }
++		[blit copyFromTexture:src sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
++		    sourceSize:MTLSizeMake(side, side, 1) toTexture:(phase ? y : x) destinationSlice:0 destinationLevel:0
++		    destinationOrigin:MTLOriginMake(0, 0, 0)];
++		[blit endEncoding];
++		printf("CONTROL native %s phase %u copy submitted\n", kind, phase);
++		// First-read requirement: any recovery from the old diagnostic cache path
++		// still fails this control; check_surface returns the initial match.
++		ok = completed(cb, "native GPU blit") &&
++		    check_surface(phase ? b : a, xr, phase, "native-copy-first-read", true, NULL);
++		if (ok && phase)
++			ok = check_surface(a, xr, 0, "native-copy-other-surface-preserved", true, NULL);
++	}
++	printf("CONTROL native %s %s\n", kind, ok ? "PASS" : "FAIL");
++	if (a) CFRelease(a);
++	if (b) CFRelease(b);
++	return ok;
++}
++
+ static bool
+ live_buffer_input(id<MTLDevice> device, id<MTLLibrary> library, bool use_blit)
+ {
++	const char *name = use_blit ? "blit" : "draw";
+ 	const size_t stride = side * 4;
++	const NSUInteger alignment = [device minimumLinearTextureAlignmentForPixelFormat:MTLPixelFormatBGRA8Unorm];
++	printf("CHECKPOINT live %s start stride %zu alignment %lu\n", name, stride, (unsigned long)alignment);
++	if (!alignment || stride % alignment) return false;
+ 	MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+ 	    width:side height:side mipmapped:NO];
+ 	desc.usage = MTLTextureUsageShaderRead;
+ 	id<MTLBuffer> backing = [[device newBufferWithLength:stride * side options:MTLResourceStorageModeShared] autorelease];
+ 	uint8_t *map = [backing contents];
++	printf("CHECKPOINT live %s buffer mapping\n", name);
+ 	if (!map) {
+ 		puts("FAIL buffer input map");
+ 		return false;
+ 	}
+ 	memset(map, 0x31, stride * side);
+ 	id<MTLTexture> input = [[backing newTextureWithDescriptor:desc offset:0 bytesPerRow:stride] autorelease];
++	printf("CHECKPOINT live %s input created\n", name);
+ 	desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+ 	id<MTLTexture> output = [[device newTextureWithDescriptor:desc] autorelease];
+ 	id<MTLCommandQueue> queue = [[device newCommandQueue] autorelease];
+ 	id<MTLRenderPipelineState> ps = use_blit ? nil : pipeline(device, library, @"content_copy_fs", MTLPixelFormatBGRA8Unorm);
+-	const char *name = use_blit ? "blit" : "draw";
++	printf("CHECKPOINT live %s pipeline returned\n", name);
+ 	if (!input || !output || !queue || (!use_blit && !ps)) {
+ 		printf("FAIL buffer input %s setup\n", name);
+ 		return false;
+ 	}
+ 	for (unsigned i = 0; i < 2; i++) {
+ 		const uint8_t value = i ? 0x96 : 0x31;
++		printf("CHECKPOINT live %s phase %u encoding\n", name, i);
+ 		id<MTLCommandBuffer> cb = [queue commandBuffer];
+ 		if (use_blit) {
+ 			id<MTLBlitCommandEncoder> enc = [cb blitCommandEncoder];
+@@ -284,11 +340,15 @@
+ 			puts("FAIL buffer input draw encoder");
+ 			return false;
+ 		}
++		printf("CHECKPOINT live %s phase %u encoded\n", name, i);
+ 		memset(map, value, stride * side);  /* written after encoding, before commit */
++		printf("CHECKPOINT live %s phase %u CPU write complete\n", name, i);
+ 		if (!completed(cb, name))
+ 			return false;
++		printf("CHECKPOINT live %s phase %u GPU complete\n", name, i);
+ 		uint8_t out[side * side * 4] = {0};
+ 		[output getBytes:out bytesPerRow:stride fromRegion:MTLRegionMake2D(0, 0, side, side) mipmapLevel:0];
++		printf("CHECKPOINT live %s phase %u read returned\n", name, i);
+ 		for (size_t j = 0; j < sizeof(out); ++j) {
+ 			if (out[j] != value) {
+ 				printf("FAIL buffer input %s phase %u byte %zu actual %#x expected %#x\n", name, i, j, out[j], value);
+@@ -301,7 +361,7 @@
+ }
+ 
+ static int
+-run_suite(void)
++run_suite(const char *mode)
+ {
+ 	@autoreleasepool {
+ 		void *bundle = dlopen("/hakios/lib/HakiosMetal.bundle/HakiosMetal", RTLD_NOW);
+@@ -351,6 +411,15 @@
+ 			}
+ 		}
+ 		printf("LAPIS CONTENT TEST library ready (%lu bytes, 3 functions)\n", (unsigned long)bytes.length);
++		if (strcmp(mode, "--live-draw") == 0)
++			return live_buffer_input(device, library, false) ? 0 : 1;
++		if (strcmp(mode, "--live-blit") == 0)
++			return live_buffer_input(device, library, true) ? 0 : 1;
++		if (strcmp(mode, "--native-control") == 0) {
++			bool a = known_native_copy(device, library, false);
++			bool b = known_native_copy(device, library, true);
++			return a && b ? 0 : 1;
++		}
+ 		bool ok = true;
+ 		for (unsigned fmt = 0; fmt < 2; ++fmt)
+ 			for (int keep = 1; keep >= 0; --keep)
+@@ -371,12 +440,13 @@
+ 		unsigned remaining = 60;
+ 		while (remaining)
+ 			remaining = sleep(remaining);
+-	} else if (argc != 1) {
+-		fprintf(stderr, "usage: lapis_content_test [--boot-run]\n");
++	} else if (argc != 1 && (argc != 2 || (strcmp(argv[1], "--live-draw") &&
++	    strcmp(argv[1], "--live-blit") && strcmp(argv[1], "--native-control")))) {
++		fprintf(stderr, "usage: lapis_content_test [--boot-run|--live-draw|--live-blit|--native-control]\n");
+ 		return 2;
+ 	}
+ 	puts("LAPIS CONTENT TEST BEGIN");
+-	int status = run_suite();
++	int status = run_suite(argc == 2 ? argv[1] : "");
+ 	printf("LAPIS CONTENT TEST EXIT %d\n", status);
+ 	return status;
+ }

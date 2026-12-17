@@ -34,6 +34,9 @@ def analyze(log):
     out["command_buffer_outcomes"] = Counter((f,r,b,m) for c,f,r,b,_,_,m in ks)
     out["last_command_seconds"] = ks[-1][0]/1e6 if ks else None
     out["store_read_matches"] = len(re.findall(r"MATCH consumer phase [0-3](?! \()", log))
+    out["live_input_matches"] = Counter(re.findall(r"MATCH buffer input (draw|blit) (nonzero control|late CPU write)", log))
+    out["native_control_results"] = Counter(re.findall(r"CONTROL native (XR10|BGRA8) (PASS|FAIL)", log))
+    out["last_live_checkpoint"] = re.findall(r"CHECKPOINT live (?:draw|blit) [^\n]+", log)[-1:]
     out["standalone_exit"] = re.findall(r"LAPIS CONTENT TEST EXIT (\d+)", log)
     return out
 
@@ -44,12 +47,16 @@ def self_test():
                      "backlight: lapis: raw 3541 taken\n"
                      "BGRA surface 3 frame 300: 0 of 13104 samples not black, 13104 opaque; middle 0xff000000\n"
                      "MATCH consumer phase 0\nMATCH consumer phase 1 (contents undefined)\n"
+                     "MATCH buffer input blit nonzero control\n"
+                     "CHECKPOINT live draw phase 0 encoding\n"
                      "exec: lapis_content_test[46] ends by signal 11")
     assert result["nir_first_and_last_hits_made_saved"] == [(0,1,0), (9,5,5)]
     assert result["commanded_brightness_min_max_last"] == [3541]*3
     assert result["late_bgra_nonblack_and_center"] == {(0, "0xff000000"): 1}
     assert result["store_read_matches"] == 1 and result["standalone_exit"] == []
     assert result["selected_process_signal_exits"] == {("lapis_content_test", "11"): 1}
+    assert result["live_input_matches"] == {("blit", "nonzero control"): 1}
+    assert result["last_live_checkpoint"] == ["CHECKPOINT live draw phase 0 encoding"]
 
 
 if __name__ == "__main__":
