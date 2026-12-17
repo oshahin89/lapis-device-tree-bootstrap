@@ -39,3 +39,12 @@ filesystem, the modem, or a GPU cache. Later iOS may rotate its normal
 state saves, which is why both original archives are kept offline. Perform
 a separately verified cache-only restoration if isolation adds no value.
 Cold result and compile counters are hardware evidence still to collect.
+
+Verified setup: original generations 369 and 370 validated by full payload
+and header checksums. Staged generation 371 to the inactive reserved slot,
+omitting 2,186 cache files, then verified the complete body and finalized
+header by block readback. The warm slot header remained byte-identical.
+Reflashed and independently verified the exact K425 boot image. Android is
+still running; no cold iOS run or compiler result has been observed yet.
+No persisted K427 content-test crash report was found in generation 370;
+the console-only SIGSEGV cannot be attributed to a particular instruction.
