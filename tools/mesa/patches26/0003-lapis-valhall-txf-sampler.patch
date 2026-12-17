@@ -1,0 +1,144 @@
+--- /dev/null
++++ b/src/gallium/drivers/panfrost/pan_lapis_txf.h
+@@ -0,0 +1,10 @@
++/* SPDX-License-Identifier: MIT */
++#ifndef PAN_LAPIS_TXF_H
++#define PAN_LAPIS_TXF_H
++
++/* Lapis G615 uses a separate, draw-owned table for samplerless texel fetch.
++ * No slot in the Gallium sampler table is reserved or modified. */
++#define PAN_LAPIS_TXF_ARCH 11
++#define PAN_LAPIS_TXF_TABLE 7
++
++#endif
+--- a/src/gallium/drivers/panfrost/pan_nir_lower_res_indices.c
++++ b/src/gallium/drivers/panfrost/pan_nir_lower_res_indices.c
+@@ -6,6 +6,7 @@
+ #include "compiler/nir/nir_builder.h"
+ #include "genxml/gen_macros.h"
+ #include "pan_context.h"
++#include "pan_lapis_txf.h"
+ #include "pan_shader.h"
+ #include "pan_nir.h"
+ 
+@@ -122,7 +123,24 @@
+ }
+ 
+ static bool
+-va_lower_tex(nir_builder *b, nir_tex_instr *tex)
++lapis_txf_has_mips(const nir_tex_instr *tex)
++{
++   if (tex->op != nir_texop_txf)
++      return false;
++
++   switch (tex->sampler_dim) {
++   case GLSL_SAMPLER_DIM_1D:
++   case GLSL_SAMPLER_DIM_2D:
++   case GLSL_SAMPLER_DIM_3D:
++   case GLSL_SAMPLER_DIM_CUBE:
++      return true;
++   default:
++      return false;
++   }
++}
++
++static bool
++va_lower_tex(nir_builder *b, nir_tex_instr *tex, unsigned arch)
+ {
+    b->cursor = nir_before_instr(&tex->instr);
+ 
+@@ -139,7 +157,9 @@
+     */
+    nir_def *samp_handle;
+    if (!nir_tex_instr_need_sampler(tex)) {
+-      samp_handle = pan_nir_res_handle(b, PAN_TABLE_SAMPLER, 0, NULL);
++      const unsigned table = (arch == PAN_LAPIS_TXF_ARCH && lapis_txf_has_mips(tex))
++         ? PAN_LAPIS_TXF_TABLE : PAN_TABLE_SAMPLER;
++      samp_handle = pan_nir_res_handle(b, table, 0, NULL);
+    } else {
+       samp_handle = pan_nir_res_handle(b, PAN_TABLE_SAMPLER,
+                                        tex->sampler_index, samp_offset);
+@@ -239,7 +259,7 @@
+ {
+    switch (instr->type) {
+    case nir_instr_type_tex:
+-      return va_lower_tex(b, nir_instr_as_tex(instr));
++      return va_lower_tex(b, nir_instr_as_tex(instr), *(const unsigned *)data);
+    case nir_instr_type_intrinsic:
+       return va_lower_intrinsic(b, nir_instr_as_intrinsic(instr));
+    default:
+@@ -248,17 +268,17 @@
+ }
+ 
+ static bool
+-va_lower_res_indices(nir_shader *shader)
++va_lower_res_indices(nir_shader *shader, unsigned arch)
+ {
+    return nir_shader_instructions_pass(shader, va_lower_instr,
+-                                       nir_metadata_control_flow, NULL);
++                                       nir_metadata_control_flow, &arch);
+ }
+ 
+ bool
+ panfrost_nir_lower_res_indices(nir_shader *shader, unsigned arch)
+ {
+    if (arch >= 9)
+-      return va_lower_res_indices(shader);
++      return va_lower_res_indices(shader, arch);
+    else
+       return mid_lower_res_indices(shader, arch);
+ }
+--- a/src/gallium/drivers/panfrost/pan_cmdstream.h
++++ b/src/gallium/drivers/panfrost/pan_cmdstream.h
+@@ -15,6 +15,7 @@
+ #include "genxml/gen_macros.h"
+ 
+ #include "pan_context.h"
++#include "pan_lapis_txf.h"
+ #include "pan_job.h"
+ 
+ #include "pipe/p_defines.h"
+@@ -257,18 +258,38 @@
+ {
+    struct panfrost_context *ctx = batch->ctx;
+    struct pan_ptr T;
+-   unsigned nr_tables =
+-      ALIGN_POT(PAN_NUM_RESOURCE_TABLES, MALI_RESOURCE_TABLE_SIZE_ALIGNMENT);
++   const unsigned nr_tables = ALIGN_POT(
++      PAN_NUM_RESOURCE_TABLES + (PAN_ARCH == PAN_LAPIS_TXF_ARCH),
++      MALI_RESOURCE_TABLE_SIZE_ALIGNMENT);
++   const unsigned table_size = nr_tables * pan_size(RESOURCE);
++   const unsigned txf_size = PAN_ARCH == PAN_LAPIS_TXF_ARCH ? pan_size(SAMPLER) : 0;
+ 
+    /* Although individual resources need only 16 byte alignment, the
+     * resource table as a whole must be 64-byte aligned.
+     */
+-   T = pan_pool_alloc_aligned(&batch->pool.base, nr_tables * pan_size(RESOURCE),
+-                              64);
++   T = pan_pool_alloc_aligned(&batch->pool.base, table_size + txf_size, 64);
+    if (!T.cpu)
+       return 0;
+ 
+-   memset(T.cpu, 0, nr_tables * pan_size(RESOURCE));
++   memset(T.cpu, 0, table_size);
++
++#if PAN_ARCH == PAN_LAPIS_TXF_ARCH
++   static_assert(PAN_LAPIS_TXF_TABLE == PAN_NUM_RESOURCE_TABLES,
++                 "Lapis TXF table must follow the Gallium resource tables");
++   static_assert((MALI_RESOURCE_TABLE_SIZE_ALIGNMENT * pan_size(RESOURCE)) %
++                  MALI_SAMPLER_ALIGN == 0, "Lapis TXF sampler alignment");
++   /* The texture view still bounds the actual level range. Valhall integer
++    * fetch uses the mip mode even though the API has no sampler operand. */
++   pan_cast_and_pack((uint8_t *)T.cpu + table_size, SAMPLER, cfg) {
++      cfg.minify_nearest = true;
++      cfg.magnify_nearest = true;
++      cfg.round_to_nearest_even = false;
++      cfg.seamless_cube_map = false;
++      cfg.mipmap_mode = MALI_MIPMAP_MODE_NEAREST;
++      cfg.maximum_lod = 31;
++   }
++   pan_make_resource_table(T, PAN_LAPIS_TXF_TABLE, T.gpu + table_size, 1);
++#endif
+ 
+    pan_make_resource_table(T, PAN_TABLE_UBO, batch->uniform_buffers[stage],
+                            batch->nr_uniform_buffers[stage]);

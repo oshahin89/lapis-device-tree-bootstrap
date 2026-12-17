@@ -455,3 +455,23 @@ read-only checks, flash dry-run, full boot partition verification and
 recovery prerequisites. Reopening live QuartzCore analysis requires
 the exact first incorrect view/subresource, with readbacks separated
 from trace-only evidence.
+
+## K440 results and K441 production fetch correction
+
+Both unwrapped [K440 captures](experiments/ui-k441-txf/K440-result.md)
+are independently verified. Original integer fetch mask 1 and mip
+chain mask 0 improve to 7 and f with the isolated NEAREST test binding.
+The four calibrated BGRA phases were physically visible, and ten
+source/mapped fingerprint samples match. The normal UI still appeared
+stale in both runs. The presentation run carries no Home Screen scroll
+witness.
+
+[K441](experiments/ui-k441-txf/README.md) gives Valhall 11 samplerless
+mip-capable fetch a private descriptor in resource table 7. Texture
+view state and table 3 remain intact. The relink changes the Mach-O
+UUID used for machine-code cache separation. Keep the K440 binaries
+as baselines and use the [mobile commands](experiments/ui-k441-txf/mobile.md)
+for K441. No phone-side state was changed during development. After
+hardware testing, check the unassisted masks and MRT/Store/native
+regressions before interpreting the live appearance. The exact live
+variable-blur / glass producer and sampled mip/layer remain open.

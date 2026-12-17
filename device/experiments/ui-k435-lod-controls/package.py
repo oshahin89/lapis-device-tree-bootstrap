@@ -22,6 +22,7 @@ mode.add_argument("--isolated-base", type=Path, metavar="K436_DIRECTORY")
 mode.add_argument("--matrix-base", type=Path, metavar="K437_DIRECTORY")
 mode.add_argument("--retention-base", type=Path, metavar="K438_DIRECTORY")
 mode.add_argument("--fetch-base", type=Path, metavar="K439_DIRECTORY")
+mode.add_argument("--txf-base", type=Path, metavar="K440_DIRECTORY")
 parser.add_argument("--pattern", action="store_true")
 options = parser.parse_args()
 if options.pattern and not options.fetch_base:
@@ -47,9 +48,15 @@ if options.fetch_base:
     old = options.fetch_base
     baseline_name = "k439-display-retentiona.img"
     baseline_hash = "49eae65647220d5d03c08ebc0e59ba8a6fc8ffc46705c1c7084da8965fe0337f"
+if options.txf_base:
+    old = options.txf_base
+    baseline_name = "k440-explicit-fetch-a.img"
+    baseline_hash = "7f168c20d553450c95b3679da3e4dd347794068ebe067cd457f70340419538f2"
 audit = Path("artifacts/.gpu-content-audit")
 new_root = out / "root"
 paths = {"/bin/lapis_content_test": out / "out/lapis_content_test"}
+if options.txf_base:
+    paths["/lib/liblapis_gallium.dylib"] = out / "liblapis_gallium.dylib"
 
 
 def digest(data):
@@ -104,7 +111,9 @@ def payload(rd, kernel):
                            str(audit / "k414-ramdisk0.apfs"), str(rd))[0]
 
 
-old_kernel = (old if options.fetch_base else k431) / "kernel.macho"
+old_kernel_dir = (Path("artifacts/.gpu-k439-display.4V7UOy") if options.txf_base else
+                  old if options.fetch_base else k431)
+old_kernel = old_kernel_dir / "kernel.macho"
 base = payload(old / "root.apfs", old_kernel)
 new_kernel = out / "kernel.macho" if options.retention_base else old_kernel
 new = payload(out / "root.apfs", new_kernel)
@@ -115,7 +124,8 @@ combined = raw[:payload_offset] + new + bytes(android_offset - payload_offset - 
 image = boot.assemble(baseline, lz4.compress(combined))
 assert len(image) == len(stock) == 67108864
 assert lz4.decompress(boot.verify_layout(stock, image)["kernel"]) == combined
-name = ("k440-presentation-a.img" if options.pattern else
+name = ("k441-valhall-txf-a.img" if options.txf_base else
+        "k440-presentation-a.img" if options.pattern else
         "k440-explicit-fetch-a.img" if options.fetch_base else
         "k439-display-retentiona.img" if options.retention_base else
         "k438-sampler-matrix-v2a.img" if options.matrix_base else
