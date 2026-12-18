@@ -496,3 +496,23 @@ timing and return the fresh SWEETLOG after using the
 [mobile commands](experiments/ui-k442-live-views/mobile.md).
 Do not infer actual sampled LOD from the view range. The first
 incorrect live operation remains unresolved pending K442 hardware.
+
+## K442 result and K443 native texture views
+
+[K442 raw evidence](experiments/ui-k443-native-views/K442-result.md)
+confirms the first isolated LOD0 draw yielded zero while the
+other mip levels and original unassisted chain passed. The
+filtered children were blocked by the native new-view stub,
+before any filtered pixel oracle. BO 84 and BO 180 producer
+mip batches have completed fence witnesses, but the traced
+commits precede the first recorded UIKit touch at 124 seconds.
+
+[K443](experiments/ui-k443-native-views/README.md) keeps K441's
+Valhall table 7, implements scoped native same-format 2D mip
+and single-array-layer views, adds repeated/reversed first-use
+tests and a full-range 13-tap control. It records the known
+blur shader's CPU source-level word with the existing trace
+keys. The later window is 125–155 seconds to catch the owner
+gestures. The actual GPU-selected mip and first incorrect
+live pixel remain unknown. Apply the [Termux instructions](experiments/ui-k443-native-views/mobile.md)
+and return the fresh SWEETLOG after physical testing.
