@@ -665,3 +665,20 @@ normal brightness reads; no extra GPU transfers. Offline gate passed.
 Verified [mobile instructions](experiments/ui-k450-completion/PASSIVE-MOBILE.md)
 and [manifest](experiments/ui-k450-completion/ARTIFACTS.md).
 Active targeted readback build/validation is current next milestone.
+
+### K450 Active delivered; await hardware evidence
+
+Image 95d062c9e8630eb61234e9397417b797529edd5833f9705ec50e4a0541865e16
+in artifacts/.gpu-k450-active.iIendI. [Complete K450 manifest](experiments/ui-k450-completion/ARTIFACTS.md),
+[Active mobile procedure](experiments/ui-k450-completion/ACTIVE-MOBILE.md),
+[checkpoint](experiments/ui-k450-completion/CHECKPOINT.md). All three
+private packages delivered and exact reconstruction shell procedures
+verified. Active chooses one late valid actual Isrc-to-Ccl edge with two
+small producers and matching glass consumer; complete small/Ccl/mip
+data and targeted source/destination footprints, separate observation
+budgets. CPU oracle and 18 mock full payload records validated, hardware
+pixels and verified cold state pending. Same signed Gallium and native
+pre-launchd COLD mechanism in all variants; old allocator for both
+live variants. Future experimental images default COLD via reusable
+cache stage, WARM/RESTORE via verified mode repack. No device action.
+Next read owner logs, not another speculative build.

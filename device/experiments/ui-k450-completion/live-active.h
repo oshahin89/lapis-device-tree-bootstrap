@@ -46,13 +46,26 @@ static bool k450_find_chain(const hakios_metal_cb *cb,struct k450_chain *result)
             }
         }
         if(count!=2)continue;
+        bool intervening=false;
+        for(unsigned j=c.small[0];j<i&&!intervening;j++){
+            if(j==c.small[0]||j==c.small[1])continue;
+            const struct op *p=&cb->ops[j];
+            if(p->draw)for(unsigned a=0;a<8;a++){
+                const hakios_metal_texture *target=a?p->draw->more[a-1]:p->draw->target;
+                if(k450_same_level(target,p->draw->levels[a],src))intervening=true;
+            }
+            else if(p->kind==OP_BLIT&&k450_same_level(p->tb,p->rect[5],src))intervening=true;
+            else if(p->kind==OP_MIPMAPS&&p->ta&&k445_res(p->ta)==k445_res(src))intervening=true;
+        }
+        if(intervening)continue;
+        const hakios_metal_texture *small_xr=cb->ops[c.small[0]].draw->texs[34];
         /* The large Isrc producer is an independent witness, not assumed to
          * feed the small Ccl branch. */
         for(unsigned j=c.small[0];j>0;--j){
             const struct op *p=&cb->ops[j-1];
             if(!k450_isrc(p,false)||p->draw->args.count!=6)continue;
             const hakios_metal_texture *xr=p->draw->texs[34],*t=p->draw->target;
-            if(xr&&t&&(xr->format==552||xr->format==553)&&t->format==115&&
+            if(xr&&t&&small_xr&&k445_res(xr)==k445_res(small_xr)&&(xr->format==552||xr->format==553)&&t->format==115&&
                (uint64_t)t->width*t->height>65536){c.major=j-1;break;}
         }
         for(unsigned j=i+1;j<limit;j++){

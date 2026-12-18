@@ -100,3 +100,43 @@ native sequence evidence. Package source assertion corrected for unchanged
 test; resumed staged root. Active build compiled in
 artifacts/.gpu-k450-active.wkOXec but targeted readback host/oracle tests
 and packaging still pending; use new directory only if changes needed.
+
+## Milestone 4: all three variants delivered; awaiting hardware
+
+Last verified local/remote before final documentation commit:
+08b7218448aae85e7871e6da4c0be68581465d4a.
+Active final directory artifacts/.gpu-k450-active.iIendI; image
+95d062c9e8630eb61234e9397417b797529edd5833f9705ec50e4a0541865e16,
+gzip df3eed49fafdd1bad208a1e34d78c3c4ab29fb7e3ad43285df2299c7d9ed7ee3.
+All three have exact private SHA256SUMS and component manifest.
+All private links sent directly to owner. Original K449 images, cached
+compiler build inputs, partial intermediates, stock and unrelated
+dirty changes preserved. No device actions performed.
+
+Last validation: Active validation.log PASS; test-active actual
+selector/mock readbacks, all 18 complete compressed maps, test-phase,
+test-audit CPU oracle/retained boot ordering, actual v11 FBD pack/unpack,
+native completion and original K441/K444/K448/K449 tests. Exact mobile
+reconstruction shell blocks also executed and byte-for-byte verified for
+all three. Prior active.wkOXec before final dependency guard preserved
+as private intermediate. No running process/build.
+
+Current phase: wait for owner to test manually and return all three
+SWEETLOG files with SHA256 and physical observations. Do not build
+another variant automatically. Decode with
+python3 device/experiments/ui-k450-completion/audit-k450.py CAPTURE --sha256 SHA
+(using actual private file and digest); inspect COLD readiness and
+first persistent native/NIR lookup, compare repeated runs 0–9, full
+mismatch maps, completion-incarnation counters, FBD/RT/BO/VA and
+native submit/fence joins. For Passive compare actual six phase writer
+generation/brightness/frame witnesses; for Active correlate complete
+small, Ccl and mip outputs, matched footprint probes, glass views
+and XR swaps, distinguish active synchronization perturbation.
+Do not invent missing data after ring wrap. If COLD failed, preserve
+recoverable archive and inspect exact failure before reattempt;
+if material visual change, consider matched WARM or RESTORE control
+using repack-cache-mode.sh, same signed native components. Conditional
+C/D and separately calibrated GPU observer only after repeatability
+evidence. No new hardware artifact or stock restore until user returns
+results. Final commit verification is recorded in the private
+LATEST-CHECKPOINT after push and obtain Git revision via git log -1.

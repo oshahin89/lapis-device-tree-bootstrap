@@ -61,3 +61,55 @@ plus new helper. First packaging assertion incorrectly expected the
 unchanged test to have a different hash; corrected the exact changed
 path comparison and resumed from already validated ramdisk, with no
 unnecessary rebuild. Image/archives verified. [Mobile](PASSIVE-MOBILE.md).
+
+## Active — COLD requested
+
+Directory artifacts/.gpu-k450-active.iIendI. Exact K449 Active baseline,
+old allocator. Same live kernel as Passive and same common Gallium
+as both other variants.
+
+| File | Bytes | SHA-256 |
+|---|---:|---|
+| k450-active-a.img | 67108864 | 95d062c9e8630eb61234e9397417b797529edd5833f9705ec50e4a0541865e16 |
+| k450-active-a.img.gz | 26974107 | df3eed49fafdd1bad208a1e34d78c3c4ab29fb7e3ad43285df2299c7d9ed7ee3 |
+| k450-active-part-01.zip | 6743681 | 19ba43b5fb093f8822176d0e104afccde75f0590e170d1d2de67217028091d3f |
+| k450-active-part-02.zip | 6743681 | d6dab26fa01f949261da458121ef2f23bd30fe668153e318bd3bfa076f1effd7 |
+| k450-active-part-03.zip | 6743681 | 4efa1cd1af2f17d591960308f7201e3a71cde67ab0e4bfdefa70cfe4318c493d |
+| k450-active-part-04.zip | 6743680 | 1acd88a2b83cbcab241c7093d809c2baa468b0433e88ab1b28f314ac0c71e81f |
+
+Kernel 91082297c25f0011d6ce4ab0761f527c1ecebcc95147ac5c1851160840376ee5,
+ramdisk1 8bcd7df63c7c591e78055539ab59137e5b67dcb4971674d0bd3382bc909f4384,
+helper 7b77f1798905dc2e3ef3164dff97f21a2e94592bafbe510f27cbae31a9b54714,
+Metal c30a48a7a2c7f3c3e68118dcf84d9496e5164f8f3e5b94409b8b5ab807c9a3de,
+test a2a258ab75bd0207aa017d77faab11ae2010e7f3ba300c3e1281515cbe7d9c51
+identical to K449 Active. Exact K449 payload, Android tail, boot args,
+unchanged modem and original md0 verified. [Mobile](ACTIVE-MOBILE.md).
+All three exact Termux ZIP and gzip reconstruction blocks executed
+in temporary Linux directories and reconstructed each image exactly.
+
+## Staged source identities
+
+Source recipe milestone commits:
+- Isolated: 3dc9e827add223d39f94306bc677b91781ca22b7.
+- Passive: 08b7218448aae85e7871e6da4c0be68581465d4a.
+- Active: the final commit adding the Active mobile manifest and tests
+  (retrieve with git log -1 --format=%H -- device/experiments/ui-k450-completion/ACTIVE-MOBILE.md).
+
+| Exact staged source | SHA-256 |
+|---|---|
+| common lapis_target.c | 9fb346cfe9d448198d807e893e49bdc7ff5ca2ec8045f3925196b0ea2c0f959c |
+| common pan_shader.c | 68546840e3a4c278d6faa0634a2d67f9c620265d20e4f7729c9e099e36883a9f |
+| common pan_csf.c | 6954f894a34cca10eb5000cc5e5864a4c439b1da3fabf99dba94d7e7e0dbfc95 |
+| isolated lapis_gpu.c | aea3ac29e52968c9a7bdeee7f2b8c99bffac036bc1c82a005a582414c12bd841 |
+| live lapis_gpu.c | 74f147a1d4f4c36ba2a003bc4d14d09dacd3213106738dde0dee2349e9817961 |
+| all HakiosMetalCA.m | 50779c34b422e72f7891eae53dce0614556c5a06e9bef19c86b5adc7dba87ac6 |
+| isolated lapis_content_test.m | 246720b3045509cd51e0a0fdf3bbff20e2867c35a871bda9caddad2e201b54c3 |
+| isolated lapis_hakios_metal.c | 35cc83c8153ab20cb04e2b910557e14719bc95a037473e41fa130ecf7f54f8dc |
+| passive lapis_content_test.m | ac9e2ae59427dbecc15763bf5ecf92ccc070d634f72bdf0a902c9ad923cc9905 |
+| passive lapis_hakios_metal.c | 1dbf2f56a43a7dc1ce8179e37438dc3b4bc5dedc55f8439ae253c15d1276f6a1 |
+| active lapis_content_test.m | 64dc7961985f809ebad256923b2089bdfa982866f5a2ef6b47d6e3ed5a52724d |
+| active lapis_hakios_metal.c | de6b2d837cbcd81ec3559bf60b1cec7800898690718706971b54e6e46027e182 |
+
+Shared verified Mesa 26.3.1/compiler archive identities from K449 report.
+Artifacts contain private stage copies, exact build logs, filelists,
+signed component hashes and validation records. No binaries in Git.

@@ -115,3 +115,41 @@ with `bash device/experiments/shader-cache/build-helper.sh NEW_HELPER SIGNED_GAL
 Source policy for all future experimental images: use this stage and
 report actual cache state, explicitly choose WARM or RESTORE for
 comparisons. Never assume a cache initialization path fixes graphics.
+
+## K450 image-mode controls
+
+All three delivered K450 images request COLD. Same exact signed common
+Gallium, helper bound to its SHA, helper staged in each before launchd.
+A WARM or RESTORE experiment can use the same signed renderer/kernel and
+helper, changing only the requested mode in the small ramdisk and
+repackaging. No full recompilation. For example, while at the development
+workspace:
+
+```bash
+mkdir -p artifacts/.gpu-k450-isolated-warm-control
+bash device/experiments/ui-k450-completion/repack-cache-mode.sh \
+  artifacts/.gpu-k450-isolated.XIK2LJ \
+  artifacts/.gpu-k450-isolated-warm-control isolated WARM
+```
+
+For explicit RESTORE, select a validated snapshot ID returned by a
+prior saved hardware run, then provide it in a separate new directory:
+
+```bash
+mkdir -p artifacts/.gpu-k450-isolated-restore-control
+bash device/experiments/ui-k450-completion/repack-cache-mode.sh \
+  artifacts/.gpu-k450-isolated.XIK2LJ \
+  artifacts/.gpu-k450-isolated-restore-control isolated RESTORE \
+  --snapshot snap-<actual-32-hex-id>
+```
+
+Replace the placeholder with the actual snapshot ID (without angle
+brackets). The helper enforces same ABI and content manifest; both
+selected and current caches preserved. An initial K449 unknown-ABI
+snapshot is deliberately refused for automatic restore. A K449-compatible
+cold comparison would require a separately packaged K449-derived image
+with this same pre-launchd helper and matching ABI witness; do not
+modify archived or currently installed K449 images. No additional mode
+control image has been generated or scheduled. Future build templates
+must invoke the cache stage before mkapfs and validate the actual
+boot marker and first native persistent lookup before calling a run cold.
