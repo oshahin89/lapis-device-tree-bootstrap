@@ -640,3 +640,17 @@ cross-linked from exact verified K448 archive; signed helper bound to
 that binary. Private components preserved. No hardware cold
 verification, no K450 image yet. Resume at native completion and actual
 FBD/isolated diagnostic implementation; preserve prior dirty state.
+
+### K450 Isolated delivered
+
+[Artifact manifest](experiments/ui-k450-completion/ARTIFACTS.md) and
+[mobile instructions](experiments/ui-k450-completion/ISOLATED-MOBILE.md).
+K450 Isolated image SHA 1ac8a90fc6e27231e048cf18012120144e4c3c7ac4c949c204234651fff72eee,
+private verified gzip/four ZIPs in artifacts/.gpu-k450-isolated.XIK2LJ.
+Host audits passed. Original completion policy maintained;
+six independent group lifetimes then fresh/reuse pairs, actual FBD
+descriptor, BO/maps, group incarnation and cache clean observations.
+Automatic COLD is requested, hardware evidence pending.
+Resume from [checkpoint](experiments/ui-k450-completion/CHECKPOINT.md)
+for Passive and Active; reuse exact shared signed Gallium and verified
+live kernel, old allocator kept. No Codex phone actions.

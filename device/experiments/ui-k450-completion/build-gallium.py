@@ -39,10 +39,11 @@ replacements={
 def link(path):
     run([path if arg==target else replacements.get(arg,arg) for arg in outputs[target]])
 
-def compile_object(object_path,name):
-    dest=out/(name+".o")
+def compile_object(object_path,name,source=None,dest=None):
+    dest=dest or out/(name+".o")
+    source=source or out/name
     run([dest if a==object_path else str(dest)+".d" if a==object_path+".d"
-         else out/name if a.endswith("/"+name) else a for a in outputs[object_path]])
+         else source if a.endswith("/"+name) else a for a in outputs[object_path]])
     return dest
 
 link(out/"baseline.dylib")
@@ -57,6 +58,12 @@ run([host/"usr/lib/llvm-20/bin/llvm-ar","rD",archive,dest])
 replacements[common]=archive
 if (out/"pan_csf.c").exists():
     csf=driver+"/libpanfrost-v11.a"
+    original=compile_object(csf+".p/pan_csf.c.o","pan_csf.c",
+        repo/"artifacts/.gpu-k441-txf.jJJhyL/mesa/src/gallium/drivers/panfrost/pan_csf.c",
+        out/"baseline-pan_csf.c.o")
+    old=run([host/"usr/lib/llvm-20/bin/llvm-ar","p",prior/"libpanfrost-v11.a","pan_csf.c.o"],capture_output=True).stdout
+    assert original.read_bytes()==old,"Archived CSF source does not reproduce the deployed object"
+    print("Exact archived CSF source object verified",flush=True)
     dest=compile_object(csf+".p/pan_csf.c.o","pan_csf.c")
     archive=out/"libpanfrost-v11.a"
     shutil.copyfile(prior/"libpanfrost-v11.a",archive)

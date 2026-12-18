@@ -53,3 +53,34 @@ hardware artifacts. No running builds.
   bound to final signed Gallium; reuse exact archived K449 kernel
   filelists, do not modify original build dirs. Implement isolated
   scheduling before packaging. Do not mark variant complete yet.
+
+## Milestone 2: Isolated delivered
+
+Previous verified remote/local commit:
+59b8813538dac3bd946e20df5f129140e87ba933.
+Full shared Gallium artifacts/.gpu-k450-gallium-common.CxleQu,
+SHA 313b9f47a45cd662490835ed797518a6bb770777931a503f91066fa5105929f0.
+Exact raw relink and CSF original object verified. Superseded cache-only
+intermediate retained. Native kernel artifacts/.gpu-k450-isolated-kernel.8bFioQ
+and live kernel artifacts/.gpu-k450-live-kernel.uECQ82 relink verified.
+Isolated staged/compiled/signed image and package:
+artifacts/.gpu-k450-isolated.XIK2LJ. Original image SHA
+1ac8a90fc6e27231e048cf18012120144e4c3c7ac4c949c204234651fff72eee,
+gzip SHA 66c000f85660d1a5f35ce6348ce22c6da13e441daadd199a040b8e974afed657.
+See ARTIFACTS.md and ISOLATED-MOBILE.md. User notified with private
+workspace links after verifying each ZIP and reconstruction.
+Last validation log: isolated/validation.log, native K441 regression
+artifacts/.gpu-k450-native-regression.pli3gQ/retry2.log.
+Actual K450 hardware and cold verification pending.
+No builds running. Original installed image unchanged by Codex.
+Next: implement complete passive provenance and targeted active
+readback using exact archived K449 core, then compile each with
+shared Gallium above and live kernel above, bind helper to exact common
+Gallium SHA. Use stage-userland.py NEW_DIR passive|active COMMON_DYLIB
+then archived build-staged.sh with environment in K449 build.sh,
+build-helper.sh OUT/cache-init OUT/liblapis_gallium.dylib K450-Passive
+or K450-Active; validate.py OUT VARIANT COMMON_DIR NATIVE_LOG; package.py
+OUT VARIANT. Do not rebuild verified Isolated. Live staging prepared
+relative-time selection skeleton; further phase/active instrumentation
+still pending. Conditional isolated C/D and independent observer require
+a repeatable hardware failure in the primary A/B.

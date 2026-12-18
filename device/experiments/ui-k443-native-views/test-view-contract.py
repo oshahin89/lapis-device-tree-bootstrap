@@ -89,6 +89,14 @@ int main(void) {
     puts("PASS actual constructor nested ranges, layer identity, ownership, overflow and allocation failure");
 }
 """
+# Later validated renderers add a diagnostic witness ID without changing
+# resource lifetime. Mock only this observational callback when present.
+if "k445_created(t,parent->witness_id)" in body:
+    harness = harness.replace("#include <assert.h>", "#include <assert.h>\n#include <stdint.h>")
+    harness = harness.replace("unsigned width,height,bpp,mtl_format,view_levels,base_level,base_layer;",
+                              "unsigned width,height,bpp,mtl_format,view_levels,base_level,base_layer; uint64_t witness_id;")
+    harness = harness.replace("static unsigned locks, calls;",
+                              "static void k445_created(struct lapis_gpu_tex *t,uint64_t parent){t->witness_id=parent+1;}\nstatic unsigned locks, calls;")
 with tempfile.TemporaryDirectory() as tmp:
     c=Path(tmp)/"test.c"
     exe=Path(tmp)/"test"
