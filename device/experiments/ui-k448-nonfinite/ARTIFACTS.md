@@ -23,3 +23,18 @@ Both images are 67,108,864 bytes. Each gzip and ZIP part set reconstructs the co
 | `k448-early-readback-part-02.zip` | 6738786 | `72674628779707358b7b684069174e71a5cd195eddcb68c8dda4e86db3e2d6bd` |
 | `k448-early-readback-part-03.zip` | 6738786 | `f8478d329007cbed0289007046736b08091afe4d242b8ee9557bb94e7d902116` |
 | `k448-early-readback-part-04.zip` | 6738786 | `20fcc8f1b35190b775be4c06d0ad7e66351ff2ebbde26c4984742897f5c0f166` |
+
+## K429 original historical comparison
+
+Exact archived image associated with `043e2d03ebf89cea3177e8b1ddd6a9b3e8cce6a5`. Repacked for delivery only, with identical uncompressed bytes.
+
+| File | Bytes | SHA-256 |
+|---|---:|---|
+| `k429-r32floata.img` | 67108864 | `a99a16a8a2f7f2e0e018766adeb19235311592c2adea9d714ae73b66b080ec0e` |
+| `k429-r32floata.img.gz` | 26934985 | `dc6e376654833d4465c46854737028f4bcaa3434c60e30f99e8bcb7b63ec1eb9` |
+| `k429-baseline-part-01.zip` | 6733903 | `ee5fb4e503fe5dd130325e674949aa808a47e0d33beb007808a0638cc8f21b4e` |
+| `k429-baseline-part-02.zip` | 6733903 | `8bebdbc178ef2b9d8566cf85228deaee34b486d51a25d08da8202a54be53562c` |
+| `k429-baseline-part-03.zip` | 6733903 | `f7154a4ed357fd9a75ed947bb73464acad09793ebf368a11814e21f034747fb7` |
+| `k429-baseline-part-04.zip` | 6733900 | `36fad528754f83594fb1dc642aa8e68b66b03dab165ad6dcc470079439200927` |
+
+See [historical mobile instructions](historical-mobile.md). K448 primary and active image source is `adf8938144fb0c2965739f1614846d6cca7aa923` (staged from exact K447 baseline `95c5c76714b440d7ccab5f7170a3351033f01c72`).
