@@ -317,3 +317,7 @@ env -u LD_PRELOAD -u LD_LIBRARY_PATH /product/bin/su -c '/system/bin/sh /data/da
 
 Attach the fresh capture and physical observations through the private
 conversation.
+
+## Completed hardware state
+
+The owner successfully used the [verified direct transitions](../mobile-lab/TEST_TO_TEST.md) Late→Active→Allocator. All three tests have completed; the current expected boot_a hash is `851f6f6a5473136ad3c241b1179c254420e23f58bbfb8aa738fb982cdec9c934`. Android is running. The stock-only commands above describe the original individual test procedure. Use the explicit known previous hash and verified receipt for future direct transitions. Routine stock restoration between successful experiments is unnecessary; preserve stock rollback and independent fastboot recovery. No new image is ready.

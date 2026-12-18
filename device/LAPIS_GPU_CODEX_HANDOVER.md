@@ -10,7 +10,7 @@ handover commit's full SHA is obtained with
 git log -1 --format=%H -- device/LAPIS_GPU_CODEX_HANDOVER.md.
 Its remote tip is independently verified at transfer.
 
-**Android is running, not a test image.** ADB verified boot completed,
+**Historical K428 device state (superseded by the latest entry below).** ADB verified boot completed,
 product lapis, slot _a, OS4.0.11.0.XPPMIXM. Full 64 MiB boot_a readback:
 93887bd142c3e272eed9678a93b79ec348582c0f661c90abb80c3b1d68831e90,
 matching the local original. SIM LOADED,ABSENT and airplane mode off;
@@ -580,3 +580,51 @@ K448 primary/active build and the independent K447 audit were committed at `adf8
 ## K449 Late completed; mobile test-to-test update
 
 [Late capture result](experiments/ui-k449-provenance/K449-late-result.md) independently verifies raw size/hash, five selected commands, 723 exact PLAN/EXEC keys, 10 retained surface records whose writer/sample/newest generations match but two stable sampled XR fingerprints persist. Owner observed sudden dimming, flicker and frozen Lock Screen. 149 retained brightness records show auto1/user1000/power1/cap1000 and mapped/raw3800–4084 during the retained ~99.75–109.71s interval. Actual physical scanout and full trajectory remain unverified. The owner deliberately left K449 Late installed (expected boot_a `4fdf20597ae022af626cebc6a46bc0e02958a98dd13ff64a988005437ddc4034`); no Codex phone actions. New [test-to-test workflow](experiments/mobile-lab/TEST_TO_TEST.md) requires an explicitly known previous full hash, re-verifies before write, retains stock-only default and stock rollback on all failed writes/readbacks. Verified successful-write receipt enables future transitions. Stock and all target checks and interactive recovery confirmation unchanged. Current stopping point is manual script installation, dry-run Late→Active, independent boot_a verification, Active hardware capture, then verified Active→Allocator, final stock restoration. Existing K449 images were not rebuilt or modified. Consolidated diagnosis awaits the remaining two captures.
+
+## K449 consolidated result; K450 pre-build plan
+
+Latest device state (owner report): Android running on K449 Allocator,
+expected full boot_a SHA
+`851f6f6a5473136ad3c241b1179c254420e23f58bbfb8aa738fb982cdec9c934`.
+Both verified direct mobile transitions Late→Active→Allocator succeeded
+with full independent readbacks. Leave installed image unchanged. No routine
+stock restoration between successful experiments; retain previous-image
+receipt verification, stock recovery, and independent fastboot recovery.
+No automatic flash or reboot.
+
+Read the [consolidated K449 hardware result](experiments/ui-k449-provenance/K449-consolidated-result.md)
+and [K450 pre-build plan](experiments/ui-k449-provenance/K450-plan.md).
+Codex independently verified all three exact private SWEETLOG files,
+fixed records, 214 complete shader/buffer blobs and all 38 Allocator maps.
+All 19 Allocator children initialized/completed; 15 pass, four fail.
+Case2 retains all old upload pixels; case16 old upload 16032 pixels even
+with distinct clear sentinel (seed=0); case9 raw sample also retains
+old pixels. Every changed-to-expected pixel agrees with independent
+half oracle; failures are four-lane exact old data. X edges align to
+8 pixels, mixed predicted 32x32 tiles; actual FBD must be captured.
+Identical original native shader bytes in passing/failing processes.
+Allocator candidate resolves observed group-init exhaustion
+under this workload only; no confirmed causal link to visual freeze.
+
+Active actual command 165249276: op28 authentic indexed geometry
+covers 1242x2688 in destination, including 6210 measured output pixels;
+source sparse rows nonzero and target measured rows zero, but source
+rows don't match exact sampled texels. Ops38/39 cover 64x192 BO598 g3
+and feed op40 full 128x320 BO44 g6 all-zero output. Width gate excluded
+BO598 readback; actual op40 source unmeasured. Later glass edge remains
+incomplete. Late/Active matched all ten retained writer/sample/newest
+generations each, yet XR fingerprints stable per SID; actual physical
+scanout unverified. High retained DCS with dim/black content separates
+brightness ownership from content failure. No speculative fix.
+
+Source-level diagnostic lead: `lg_cleaned_seq` keyed by reused numeric
+group slot; equal new/old sequence skips clean; unconfirmed clean still
+advances sequence. Host decision model reproduced this ambiguity; no
+hardware correlation established. Next implement K450 conditional
+identical case2/16 repetitions, fresh/reuse and actual FBD/CSF plus
+group-incarnation clean confirmation tracing. Separate GPU observer and
+active live paired readbacks (including small BO598 analogue) from
+passive trace. No changes to renderer/kernel or hardware image built
+in this stage. Preserve K441–K444 validated fixes, allocator candidate,
+caches, original artifacts and preexisting dirty files. Use private
+workspace-file gzip/four-ZIP delivery for future approved images.

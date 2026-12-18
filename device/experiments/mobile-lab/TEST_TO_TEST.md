@@ -94,7 +94,7 @@ Manually select iOS after verified readback and reboot. Leave the phone running 
 env -u LD_PRELOAD -u LD_LIBRARY_PATH /product/bin/su -c '/system/bin/sh /data/data/com.termux/files/home/.lapislab-v1/collect-sweetlog.sh K449-ALLOCATOR'
 ```
 
-Restore stock at the end of this sequence. Paste interactive restore alone, confirm with `RESTORE-STOCK-BOOT-A`.
+Both direct transitions and full independent readbacks were verified by the owner during K449 hardware tests. Allocator remains installed in Android. For successful future experiments continue with the verified previous-image hash; stock restoration is optional when returning to the stock baseline. If intentionally restoring, paste interactive restore alone and confirm with `RESTORE-STOCK-BOOT-A`.
 
 ```bash
 env -u LD_PRELOAD -u LD_LIBRARY_PATH /product/bin/su -c '/system/bin/sh /data/data/com.termux/files/home/.lapislab-v1/restore-stock.sh 851f6f6a5473136ad3c241b1179c254420e23f58bbfb8aa738fb982cdec9c934'

@@ -34,3 +34,7 @@ All three uncompressed 64 MiB images verified against the exact K448 base; final
 | `k449-allocator-part-02.zip` | 6738998 | `fcce3c036c1acf3b51c26bcf020d10161e81c47a7fb792a28e56034aea79e3e5` |
 | `k449-allocator-part-03.zip` | 6738998 | `5bcf0bc838816745df21457001bf2b96f8b1c1cf40c2e52ab15ad99f31faf83b` |
 | `k449-allocator-part-04.zip` | 6738997 | `63108364ec1751b58342c06b05215a23b3e48abf0c2042a5fe36bf1ca2400068` |
+
+## Completed tests
+
+All three images physically tested. Direct transitions Late→Active and Active→Allocator and independent complete readbacks verified by owner. Allocator remains installed (expected hash in table). Capture integrity and result provenance in [consolidated result](K449-consolidated-result.md). No new image, archive or part generated for K450 planning.
