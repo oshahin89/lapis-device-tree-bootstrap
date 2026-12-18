@@ -34,3 +34,30 @@ the new helper. Exact original K449 payload reproduced before replacement;
 same Android tail/boot arguments, ADT input, md0, modem, CPU fallback.
 Archive and four ZIPs reconstructed and decompressed byte-for-byte.
 [Mobile procedure](ISOLATED-MOBILE.md). Cold and hardware results pending.
+
+## Passive — COLD requested
+
+Directory artifacts/.gpu-k450-passive.Pbikll; source exact K449 Late, old
+allocator. Same common Gallium and cache mechanism as Isolated. No
+automatic fixture sweep or extra GPU readback.
+
+| File | Bytes | SHA-256 |
+|---|---:|---|
+| k450-passive-a.img | 67108864 | aca20f609f2380864980bc0a5cd1a07d8331817a5cd6da79ac495e2ecd1ee675 |
+| k450-passive-a.img.gz | 26968640 | 4572c640dce4d68e5a01a05d598cc8d667d52e2d403c8c440efee2c70315e07c |
+| k450-passive-part-01.zip | 6742316 | 2f3e47be1eed8e4b63ac884660a3b4d6dec11d4b8c586a809bf9da3e090325ae |
+| k450-passive-part-02.zip | 6742316 | c86fb547fdba33ebcaac75b7456c14960d2dce723c0940fe9303384e95fc318c |
+| k450-passive-part-03.zip | 6742316 | 52b7744c409730263f9fdd2e077c3a67d5649b6285ee762a456f23dbb628549f |
+| k450-passive-part-04.zip | 6742316 | 75b274ad368957f95b4fdb10777fa1a69427d552b615e4123d4aa70adbecee4e |
+
+Kernel 91082297c25f0011d6ce4ab0761f527c1ecebcc95147ac5c1851160840376ee5,
+ramdisk1 30deb79f458de8746d56700a4d7d5988e5914c61059fb319a9b7f8c3068aeb25,
+helper 58ac927816fb3e9596e12edeea809d96b877d868c76d69ab884982b226ab5319,
+Metal 39fcf53188ef2f773f6b99b538d24f3c9b0938cbc32c9a32c863c4708bbe59f3,
+test 1601b99d9ad97e23f3d8c09934fdff7b0a7610c03f16d770389418b9ad45a7e9
+identical to K449 Late. Exact K449 kernel baseline relink verified; only
+GPU object changed. Package inventory changed only rc, Metal, Gallium,
+plus new helper. First packaging assertion incorrectly expected the
+unchanged test to have a different hash; corrected the exact changed
+path comparison and resumed from already validated ramdisk, with no
+unnecessary rebuild. Image/archives verified. [Mobile](PASSIVE-MOBILE.md).

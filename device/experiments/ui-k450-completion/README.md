@@ -67,4 +67,6 @@ unless owner runs a new manual test.
 
 Passive and Active use the old allocator, exact K449 Late/Active
 baselines and the same shared K450 Gallium/cache mechanism. Pending
-independent implementation/validation and delivery; see checkpoint.
+Active implementation/validation and delivery pending; see checkpoint.
+
+Passive delivered: six 30s windows from first qualifying compositor command, existing accepted writer and swap joins, first repeated sparse fingerprint and phase sample/gen-match counters. Read-only brightness level/auto/power/shown/raw/lux/cap/offset linked to selected commands and sampled phase. A separate diagnostic trylock drops samples rather than waiting. No added GPU transfers. Actual display and cold state pending.

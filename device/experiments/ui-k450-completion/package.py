@@ -24,6 +24,7 @@ p.add_argument("variant",choices=("isolated","passive","active"))
 p.add_argument("--mode",choices=("COLD","WARM","RESTORE"),default="COLD")
 p.add_argument("--snapshot")
 p.add_argument("--pin")
+p.add_argument("--resume-root",action="store_true")
 a=p.parse_args()
 out=a.out.resolve()
 variant=a.variant
@@ -55,19 +56,28 @@ paths={
     "/lib/liblapis_gallium.dylib":out/"liblapis_gallium.dylib",
 }
 new_root=out/"root"
-shutil.copytree(base/"root",new_root,symlinks=True)
-for path,candidate in paths.items():
-    (new_root/path.lstrip("/")).write_bytes(candidate.read_bytes())
-stage=run_path("device/experiments/shader-cache/stage.py")["stage"]
-stage(new_root,out/"cache-init",a.mode,a.snapshot,a.pin)
-subprocess.run([sys.executable,"reference/hakios-xnu-kernel/tools/apfs/mkapfs.py","-z","-o",out/"root.apfs",f"root={new_root}"],check=True)
+if not a.resume_root:
+    shutil.copytree(base/"root",new_root,symlinks=True)
+    for path,candidate in paths.items():
+        (new_root/path.lstrip("/")).write_bytes(candidate.read_bytes())
+    stage=run_path("device/experiments/shader-cache/stage.py")["stage"]
+    stage(new_root,out/"cache-init",a.mode,a.snapshot,a.pin)
+    subprocess.run([sys.executable,"reference/hakios-xnu-kernel/tools/apfs/mkapfs.py","-z","-o",out/"root.apfs",f"root={new_root}"],check=True)
+else:
+    assert (out/"root.apfs").is_file()
+    rc=(new_root/"etc/rc").read_text()
+    command="/hakios/bin/lapis_cache_init "+" ".join(x for x in (a.mode,a.snapshot,a.pin) if x)
+    assert command in rc.splitlines() and rc.splitlines()[-1]=="exec /sbin/launchd.darwin"
+    assert not list(out.glob("k450-*-a.img"))
 old,new=inventory(base/"root.apfs"),inventory(out/"root.apfs")
 assert set(new)-set(old)=={"/bin/lapis_cache_init"} and set(old)<=set(new)
 changed={name for name in old if old[name]!=new[name]}
-assert changed==set(paths)|{"/etc/rc"},changed
+expected_changed={path for path,candidate in paths.items() if old[path][-1]!=sha(candidate.read_bytes())}|{"/etc/rc"}
+assert changed==expected_changed,changed
 for path,candidate in paths.items():
     assert new[path][-1]==sha(candidate.read_bytes())
 assert new["/bin/lapis_cache_init"][-1]==sha((out/"cache-init").read_bytes())
+assert new["/etc/rc"][-1]==sha((new_root/"etc/rc").read_bytes())
 assert new["/bin/lapis_cache_init"][1]&0o777==0o755
 stock=Path("device/os4011_readback/boot.img").read_bytes()
 assert sha(stock)=="93887bd142c3e272eed9678a93b79ec348582c0f661c90abb80c3b1d68831e90"

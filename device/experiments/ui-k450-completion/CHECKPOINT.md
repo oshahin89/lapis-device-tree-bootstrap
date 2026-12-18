@@ -84,3 +84,19 @@ OUT VARIANT. Do not rebuild verified Isolated. Live staging prepared
 relative-time selection skeleton; further phase/active instrumentation
 still pending. Conditional isolated C/D and independent observer require
 a repeatable hardware failure in the primary A/B.
+
+## Milestone 3: Passive delivered
+
+Previous verified commit 3dc9e827add223d39f94306bc677b91781ca22b7.
+Passive directory artifacts/.gpu-k450-passive.Pbikll, image
+aca20f609f2380864980bc0a5cd1a07d8331817a5cd6da79ac495e2ecd1ee675.
+All offline gates passed; exact baseline inventory and complete ZIP
+reconstruction verified and sent privately. Relative six phase windows,
+writer/sample/newest records, first repeated sampled fingerprint incident
+and bounded counters, read-only brightness sysctls. Old allocator and
+verified common components preserved. Phase summary drop accounting uses
+trylock (no render waits); actual group/stream join requires retained
+native sequence evidence. Package source assertion corrected for unchanged
+test; resumed staged root. Active build compiled in
+artifacts/.gpu-k450-active.wkOXec but targeted readback host/oracle tests
+and packaging still pending; use new directory only if changes needed.

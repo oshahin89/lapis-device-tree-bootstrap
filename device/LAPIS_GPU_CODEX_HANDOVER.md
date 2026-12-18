@@ -654,3 +654,14 @@ Automatic COLD is requested, hardware evidence pending.
 Resume from [checkpoint](experiments/ui-k450-completion/CHECKPOINT.md)
 for Passive and Active; reuse exact shared signed Gallium and verified
 live kernel, old allocator kept. No Codex phone actions.
+
+### K450 Passive delivered
+
+Image aca20f609f2380864980bc0a5cd1a07d8331817a5cd6da79ac495e2ecd1ee675,
+private artifacts/.gpu-k450-passive.Pbikll. Exact K449 Late old allocator,
+same common Gallium/cache and live kernel. Six relative phases, writer
+generation/fingerprint counts, first repeated sampled incidents and
+normal brightness reads; no extra GPU transfers. Offline gate passed.
+Verified [mobile instructions](experiments/ui-k450-completion/PASSIVE-MOBILE.md)
+and [manifest](experiments/ui-k450-completion/ARTIFACTS.md).
+Active targeted readback build/validation is current next milestone.
