@@ -1,5 +1,11 @@
 # Test late first, then active, then allocator
 
+The owner has completed the Late test and requested direct verified
+test-to-test transitions. Use the [updated mobile kit and exact
+Late → Active → Allocator commands](../mobile-lab/TEST_TO_TEST.md).
+The archive preparation blocks below remain valid. Their stock-only
+flash commands are the original alternative if stock has been restored.
+
 Restore and verify stock between each independent image.
 
 # K449-LATE Termux hardware test

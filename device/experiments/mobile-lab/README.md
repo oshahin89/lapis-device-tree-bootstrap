@@ -1,5 +1,15 @@
 # Lapis mobile test kit (OS4.0.11.0.XPPMIXM, slot A only)
 
+## Current direct-transition update
+
+The stock-only default remains in effect. With the updated flashing script,
+`--from-sha256 PREVIOUS_SHA256` permits a direct test-to-test transition
+only from a known image with a matching complete boot_a readback. The
+same interactive confirmation, independent recovery prerequisites,
+verified stock backup, and stock rollback remain required. See
+[the mobile update and exact K449 transition commands](TEST_TO_TEST.md).
+Existing instructions below document the original stock-based workflow.
+
 **Preparation only. K436 has not been flashed. Do not flash while travelling
 unless a separate working fastboot host, compatible cable, and a verified
 stock image on that host are available. Wait for the owner's go-ahead.**
