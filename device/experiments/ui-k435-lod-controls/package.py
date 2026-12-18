@@ -25,6 +25,8 @@ mode.add_argument("--fetch-base", type=Path, metavar="K439_DIRECTORY")
 mode.add_argument("--txf-base", type=Path, metavar="K440_DIRECTORY")
 mode.add_argument("--live-base", type=Path, metavar="K441_DIRECTORY")
 mode.add_argument("--view-base", type=Path, metavar="K442_DIRECTORY")
+mode.add_argument("--spatial-base", type=Path, metavar="K443_DIRECTORY")
+parser.add_argument("--readback", action="store_true")
 parser.add_argument("--pattern", action="store_true")
 options = parser.parse_args()
 if options.pattern and not options.fetch_base:
@@ -62,12 +64,18 @@ if options.view_base:
     old = options.view_base
     baseline_name = "k442-live-views-a.img"
     baseline_hash = "c6a9c0593a5b19c1d5855b2bb015cbbd5c531ce35128889f57d5840fdaa2fe22"
+if options.spatial_base:
+    old = options.spatial_base
+    baseline_name = "k443-native-views-a.img"
+    baseline_hash = "bb54646c5380805ccfca79ba808b61cf5bfa71dff3a422fdcb2bb1ceb6991855"
+if options.readback and not options.spatial_base:
+    parser.error("--readback requires --spatial-base")
 audit = Path("artifacts/.gpu-content-audit")
 new_root = out / "root"
 paths = {"/bin/lapis_content_test": out / "out/lapis_content_test"}
 if options.txf_base or options.live_base or options.view_base:
     paths["/lib/liblapis_gallium.dylib"] = out / "liblapis_gallium.dylib"
-if options.view_base:
+if options.view_base or options.readback:
     paths["/lib/HakiosMetal.bundle/HakiosMetal"] = out / "out/HakiosMetal.bundle/HakiosMetal"
 
 
@@ -123,7 +131,7 @@ def payload(rd, kernel):
                            str(audit / "k414-ramdisk0.apfs"), str(rd))[0]
 
 
-old_kernel_dir = (Path("artifacts/.gpu-k439-display.4V7UOy") if (options.txf_base or options.live_base or options.view_base) else
+old_kernel_dir = (Path("artifacts/.gpu-k439-display.4V7UOy") if (options.txf_base or options.live_base or options.view_base or options.spatial_base) else
                   old if options.fetch_base else k431)
 old_kernel = old_kernel_dir / "kernel.macho"
 base = payload(old / "root.apfs", old_kernel)
@@ -136,7 +144,9 @@ combined = raw[:payload_offset] + new + bytes(android_offset - payload_offset - 
 image = boot.assemble(baseline, lz4.compress(combined))
 assert len(image) == len(stock) == 67108864
 assert lz4.decompress(boot.verify_layout(stock, image)["kernel"]) == combined
-name = ("k443-native-views-a.img" if options.view_base else
+name = ("k444-readback-a.img" if options.readback else
+        "k444-spatial-a.img" if options.spatial_base else
+        "k443-native-views-a.img" if options.view_base else
         "k442-live-views-a.img" if options.live_base else
         "k441-valhall-txf-a.img" if options.txf_base else
         "k440-presentation-a.img" if options.pattern else

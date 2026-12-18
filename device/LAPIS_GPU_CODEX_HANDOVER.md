@@ -516,3 +516,27 @@ keys. The later window is 125–155 seconds to catch the owner
 gestures. The actual GPU-selected mip and first incorrect
 live pixel remain unknown. Apply the [Termux instructions](experiments/ui-k443-native-views/mobile.md)
 and return the fresh SWEETLOG after physical testing.
+
+## K443 result and K444 spatial reference
+
+[K443 capture](experiments/ui-k444-spatial/K443-result.md)
+verifies all integer controls and scoped native view contract.
+The K443 13-tap near/linear sampler uses normalized zero-border
+addressing with linear image filtering. Independent bilinear/
+half arithmetic reproduces all recorded center/corner and old
+mismatch counts, including the first GPU-filtered chain.
+The old uniform oracle was incorrect at boundaries.
+The second chain permutation crashed without captured PC/LR.
+The later BO731 chain is bracketed by actual UIKit events and
+shows distinct CPU-requested and destination mip levels, with
+completed fence witnesses. Actual GPU-selected LOD and
+first incorrect live pixels remain open.
+
+[K444](experiments/ui-k444-spatial/README.md) preserves the K443
+production renderer exactly in its primary image; spatial
+oracle, edge/zero, boundary and interior controls and eight
+isolated chain children replace the previous diagnostic suite.
+A separately identified optional adapter adds bounded
+intrusive readback for one later adjacent-mip chain. Test the
+primary first, restore stock, then the readback variant with
+comparable gestures. See [Termux commands](experiments/ui-k444-spatial/mobile.md).
