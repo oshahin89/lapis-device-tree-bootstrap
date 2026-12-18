@@ -628,3 +628,15 @@ passive trace. No changes to renderer/kernel or hardware image built
 in this stage. Preserve K441–K444 validated fixes, allocator candidate,
 caches, original artifacts and preexisting dirty files. Use private
 workspace-file gzip/four-ZIP delivery for future approved images.
+
+## K450 cache initialization milestone
+
+[Checkpoint](experiments/ui-k450-completion/CHECKPOINT.md) and
+[cache policy](experiments/shader-cache/README.md). The native writable
+/var is ramfs restored by var_store, not Android-mountable APFS. COLD
+default helper staged before launchd, archive/restore transaction and
+storage guard validated on host. Native cache-only Gallium witnesses
+cross-linked from exact verified K448 archive; signed helper bound to
+that binary. Private components preserved. No hardware cold
+verification, no K450 image yet. Resume at native completion and actual
+FBD/isolated diagnostic implementation; preserve prior dirty state.
