@@ -540,3 +540,9 @@ A separately identified optional adapter adds bounded
 intrusive readback for one later adjacent-mip chain. Test the
 primary first, restore stock, then the readback variant with
 comparable gestures. See [Termux commands](experiments/ui-k444-spatial/mobile.md).
+
+## K444 hardware result and K445 producer focus
+
+[K444 hardware audit](experiments/ui-k445-producer/K444-result.md) confirms both captures retain all 18 passing children, both full-range masks 3f, native view contract 1, and all eight filtered chain children passing. The readback capture wraps by 169538 bytes. All 17 validated regions contain zero words, with full mip4/5 coverage. In the selected live command 127030073, op15 is the last recorded mip0 writer of BO345 generation2 before op16; batch8 sequence783 completed. Expected mip0 content and the actual upstream inputs remain unknown. BO176 same-mip operations 5/6 are not proven dependencies. Operations 21–24 consume BO345 into XR output, but the previous shader-name predicate missed glass readback and there is no exact selected-command SID4 handoff record.
+
+[K445](experiments/ui-k445-producer/README.md) is a pair of bounded diagnostic images. The primary records the exact upstream writer and resource-level candidate graph with native BO/view/transfer metadata; the active variant adds spatial coverage and producer/input/blur/XR readbacks, which can change synchronization. Primary first and active second after a verified stock restoration. Preserves K444 renderer decisions and skips the already validated synthetic boot sweep. The first incorrect pixel is unresolved; no speculative fix. Private compressed workspace delivery uses [verified checksums](experiments/ui-k445-producer/ARTIFACTS.md) and the [complete mobile commands](experiments/ui-k445-producer/mobile.md). Do not upload private boot images or raw SWEETLOG. Codex remains the primary development agent.
