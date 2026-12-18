@@ -47,6 +47,6 @@ def main():
         print(key,r["size"])
         if a.private_output:
             path=a.private_output/(str(i)+"-"+key+".bin")
-            with path.open("xb",opener=lambda name,flags: __import__("os").open(name,flags,0o600)) as f: f.write(r["data"])
+            with open(path,"xb",opener=lambda name,flags: __import__("os").open(name,flags,0o600)) as f: f.write(r["data"])
 
 if __name__=="__main__": main()
