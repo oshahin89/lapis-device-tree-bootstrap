@@ -57,6 +57,8 @@ static dev_t volume;
 static const char *mode="COLD";
 static char selected[48], pin[48], id[48];
 static int marker=-1;
+static unsigned budget_failure;
+static uint64_t budget_used,budget_available;
 struct tree {
     uint64_t files, bytes;
     unsigned char digest[32];
@@ -324,20 +326,32 @@ static int make_empty(int fd,const char *name,const struct tree *old)
     int rc=fchown(d,old->st.st_uid,old->st.st_gid)||fchmod(d,old->st.st_mode&07777);
     close(d);return rc?-1:0;
 }
-static int capacity(uint64_t extra)
+#include "budget.h"
+static int capacity(uint64_t active,uint64_t extra)
 {
+    struct budget b={.active=active,.extra=extra};
 #ifdef CACHE_HOST_TEST
-    if(getenv("CACHE_TEST_LOW")){errno=ENOSPC;return -1;}
-    (void)extra;return 0;
+    b.bsize=16384;b.blocks=196608;b.bfree=b.bavail=getenv("CACHE_TEST_LOW")?1:98304;
 #else
     struct statfs s;
-    if(fstatfs(root,&s)||s.f_bfree>s.f_blocks)return -1;
-    uint64_t used=(s.f_blocks-s.f_bfree)*s.f_bsize,free=s.f_bavail*s.f_bsize;
-    /* Conservative var_store slot budget, including a reserve for fresh shaders,
-     * metadata and ordinary writes. 2 GiB slot size is from the deployed store. */
-    if(extra>MAX_BYTES||used+extra>1792*MIB||free<extra+256*MIB){errno=ENOSPC;return -1;}
-    return 0;
+    if(fstatfs(root,&s))return fail("fstatfs ramfs");
+    b.blocks=s.f_blocks;b.bfree=s.f_bfree;b.bavail=s.f_bavail;b.bsize=s.f_bsize;
 #endif
+    unsigned reason=check_budget(&b);
+    fprintf(stderr,"K451 RAM blocks=%" PRIu64 " bfree=%" PRIu64 " bavail=%" PRIu64
+        " bsize=%" PRIu64 " used=%" PRIu64 " avail=%" PRIu64 "\n",
+        b.blocks,b.bfree,b.bavail,b.bsize,b.used,b.available);
+    fprintf(stderr,"K451 BUDGET active=%" PRIu64 " extra=%" PRIu64 " max=%" PRIu64
+        " proxy_limit=%" PRIu64 " reserve=%" PRIu64 " flags=%u\n",
+        active,extra,MAX_BYTES,STORE_LIMIT,RAM_RESERVE_BYTES,reason);
+    if(reason){
+        budget_failure=reason;
+        budget_used=b.used;
+        budget_available=b.available;
+        errno=(reason&INVALID_FS)?EINVAL:ENOSPC;
+        return -1;
+    }
+    return 0;
 }
 static int tmp_empty(void)
 {
@@ -411,7 +425,7 @@ static int cache_init(void)
        (old_nonempty&&nonempty==1&&!previous.trees[0].files&&!previous.trees[1].files))))return fail("retention capacity");
     if(!strcmp(mode,"RESTORE")&&(restore_fd<0||strcmp(restore.abi,CACHE_ABI)))return fail("snapshot compatibility");
     uint64_t extra=restore_fd<0?0:restore.trees[0].bytes+restore.trees[1].bytes;
-    if(previous.trees[0].bytes+previous.trees[1].bytes>MAX_BYTES||capacity(extra))return fail("storage budget");
+    if(capacity(previous.trees[0].bytes+previous.trees[1].bytes,extra))return fail("storage budget");
     /* Stage restoration copies before changing any active tree. */
     unsigned char nonce[16];arc4random_buf(nonce,sizeof(nonce));
     strcpy(id,"snap-");hex(nonce,sizeof(nonce),id+5);strcpy(previous.id,id);
@@ -522,6 +536,7 @@ int main(int argc,char **argv)
     if(run<0||db<0){fprintf(stderr,"K439R 21 cache NOT_VERIFIED_COLD dirs\n");return 2;}
     marker=openat(run,MARKER,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0644);
     if(marker<0){fprintf(stderr,"K450 CACHE duplicate or unsafe marker\n");return 2;}
+    if(fchmod(marker,0644))return fail("marker mode");
     uint64_t start=now();
     fprintf(stderr,"K439R 18 cache build=%s mode=%s start=%" PRIu64 "\n",CACHE_BUILD,mode,start);
     for(unsigned i=0;i<2;i++)parent[i]=path_dir(root,parents[i]);
@@ -532,7 +547,10 @@ int main(int argc,char **argv)
     const char *result=rc?"NOT_VERIFIED_COLD":!strcmp(mode,"COLD")?"COLD_READY":!strcmp(mode,"WARM")?"WARM_READY":"RESTORE_READY";
     char line[120];snprintf(line,sizeof(line),"%s mode=%s start=%" PRIu64 " end=%" PRIu64 "\n",result,mode,start,end);
     if(write_all(marker,line,strlen(line))){result="NOT_VERIFIED_COLD";rc=-1;}
-    close(marker);
-    fprintf(stderr,"K439R 21 cache %s mode=%s end=%" PRIu64 " files=%" PRIu64 "/%" PRIu64 "\n",result,mode,end,after[0].files,after[1].files);
+    if(close(marker)){result="NOT_VERIFIED_COLD";rc=-1;}
+    if(budget_failure)
+        fprintf(stderr,"K439R 21 cache NOT_VERIFIED_COLD end=%" PRIu64 " flags=%u used=%" PRIu64 " avail=%" PRIu64 "\n",
+                end,budget_failure,budget_used,budget_available);
+    else fprintf(stderr,"K439R 21 cache %s mode=%s end=%" PRIu64 " files=%" PRIu64 "/%" PRIu64 "\n",result,mode,end,after[0].files,after[1].files);
     return rc?1:0;
 }

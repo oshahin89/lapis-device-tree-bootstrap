@@ -101,7 +101,11 @@ def main():
         r = fixture("low")
         c = r/"mobile/Library/LapisShaders"
         c.mkdir();(c/"file").write_bytes(b"preserve")
-        run(r, "COLD", expect=1, extra={"CACHE_TEST_LOW":"1"})
+        failure=run(r, "COLD", expect=1, extra={"CACHE_TEST_LOW":"1"})
+        assert "K451 RAM blocks=196608 bfree=1 bavail=1 bsize=16384" in failure
+        assert "K451 BUDGET active=8 extra=0" in failure and "flags=24" in failure
+        assert "K439R 21 cache NOT_VERIFIED_COLD end=" in failure
+        assert not list((r/"db/lapis-shader-snapshots").glob("snap-*"))
         assert (c/"file").read_bytes() == b"preserve"
         print("PASS archive permission and low-storage failure")
 

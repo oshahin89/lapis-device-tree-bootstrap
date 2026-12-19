@@ -2,6 +2,7 @@
  * Counts are process-local; BackBoard's summary survives ring wrap.
  * No GPU waits or runtime filesystem mutations are added here. */
 #include <fcntl.h>
+#include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -32,8 +33,9 @@ static void k450_cache_marker(char *line,size_t size)
 {
     int fd=open("/private/var/run/lapis-cache-init",O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
     ssize_t n=fd>=0?read(fd,line,size-1):-1;
+    int error=n<0?errno:0;
     if(fd>=0)close(fd);
-    if(n<=0){snprintf(line,size,"NOT_VERIFIED_COLD missing_marker");return;}
+    if(n<=0){snprintf(line,size,"NOT_VERIFIED_COLD missing_marker stage=%s errno=%d",fd<0?"open":n<0?"read":"empty",error);return;}
     line[n]=0;
     char *lf=strchr(line,'\n');
     if(lf)*lf=0;

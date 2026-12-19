@@ -682,3 +682,23 @@ pre-launchd COLD mechanism in all variants; old allocator for both
 live variants. Future experimental images default COLD via reusable
 cache stage, WARM/RESTORE via verified mode repack. No device action.
 Next read owner logs, not another speculative build.
+
+### K450 hardware complete — K451 preparation
+
+Read [hardware audit](experiments/ui-k451-investigation/K450-results.md)
+and [K451 gates and test order](experiments/ui-k451-investigation/K451-plan.md).
+All three displays stayed frozen. COLD failed before snapshot creation
+in all three. No current partition identity inferred from log order.
+The group-incarnation skip is reproduced separately from the run-7
+userspace crash and both live freezes. Active Isrc geometry covers
+the full target in union, but source taps and fragment survival remain
+unknown. Batch 3716 is the XR source, not the small target.
+
+Private checkpoint artifacts/.gpu-k451.ukbrbA contains results,
+final-results, completion and stage1 compiler objects. Use only bounded
+SWEETLOG decoding. Standalone string dumps include stale tail bytes.
+K450 images remain archived. No outstanding build. The cache guards,
+marker errors, strict cold verifier, native candidate test and K451
+plan are prepared. Next implement/validate the cache accounting witness
+in a fresh stage, then isolate matched live producer probes from the
+kernel A/B. No automatic device operations or production change.
