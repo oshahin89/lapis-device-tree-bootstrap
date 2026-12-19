@@ -21,6 +21,10 @@ def isolated(log,slots,blobs):
         if p==(0,0,0,0x3c00):continue
         assert p==(0x3000,)*4 and maps[2,'mask'][i]==63
         wrong.add((i%192,i//192))
+    spans=[(a,b,x,z) for a,b in [(0,6),(8,10),(128,160),(161,163)] for x,z in [(128,192)]]
+    spans.extend((a,b,128,160) for a,b in [(6,8),(10,15),(16,17),(18,20),(163,164)])
+    spans.extend([(15,16,136,144),(15,16,152,160),(160,161,136,192)])
+    assert wrong=={(x,y) for a,b,u,v in spans for y in range(a,b) for x in range(u,v)}
     assert len(wrong)==3112 and all((x^j,y) in wrong for x,y in wrong for j in range(8))
     tiles=Counter((x//32,y//32) for x,y in wrong)
     print('32x32 occupancy',sorted(tiles.items()))
@@ -59,6 +63,12 @@ for filename in sys.argv[1:]:
     assert times[0]<times[1]<times[2]<min(times[3:])
     assert 'NOT_VERIFIED_COLD missing_marker stage=open errno=2' in log
     hits=[re.search(rf'CACHE counts pid=40 kind={k} first=\d+ hit=(\d+) miss=(\d+)',log).groups() for k in range(2)]
+    assert hits==([('1','0')]*2 if name=='i' else [('0','1')]*2)
+    joins=run_path(str(base/'ui-k439-display/audit-k438.py'))['join']
+    samples=Counter(v for _,v in joins(log))
+    assert sum(samples.values())=={'c':33,'l':58,'i':52}[name]
+    assert log.count('SBIconScrollView')=={'c':4,'l':0,'i':137}[name]
+    print('top sampled joins',samples.most_common(2))
     print(name,n,f,nb,times,hits,slots[25])
     print('sampled wait status',Counter(re.findall(r'K450 WAIT .*?status=(-?\d+)',log)))
     if name=='i':isolated(log,slots,{r['key']:r['data'] for r in verified})

@@ -26,3 +26,36 @@ L keeps K451-L Gallium and kernel. The plugin scans up to 4,096 commands and 256
 ## Private reproducer
 
 Use a fresh private root with a meter/count copy from the original K451 stage. Run point.py with its new common directory, then stage.py stage NAME ROOT. For o and l run bash device/experiments/ui-k451-investigation/run-451.sh ROOT NAME user. Run stage.py validate NAME ROOT then stage.py pack NAME ROOT and finally mobile.py ROOT. Keep common/build.log from the link. All Python scripts require assertions enabled. Do not rerun in populated stages. The public repository excludes private inputs.
+
+## Results, priorities and limits
+
+See [K451 evidence and exact pixel map](K451-results.md) and [upstream pins, transfer tests and PanVK matrix](UPSTREAM.md). The implementation and image manifest are in 941d28df8331cbe78caa7584d38092d8d2573a07. No physical K452 result exists.
+
+1. First-use completion has a concrete host counterexample and fits the run 2 observation order. Test I versus archived K451-I first. A clean run alone is weak evidence because four equivalent draws passed before. Test G against K451-C for actual visible progression. The independently signaled BO case remains a separate test candidate.
+2. Attachment writes, preload and ordering remain plausible if O reproduces errors across both reads and a calibrated GPU copy. Compare clear-only, load-only, constant and original results. Require calibration tag 188b20fb, bad=0 and full maps before classifying. Backing disagreement requires a second investigation of both the mapping and elapsed time. CPU direct probes are sparse. The GPU sample is a separate pass, not an independent compute engine.
+3. The live surface-lock versus producer-fence gap merits a surface-specific lock test if the targeted VM shift changes only isolated results. Check L's selected source footprint and query before blaming blur. No GPU-visible uniform dump is guaranteed by a CPU buffer trace. Unmatched descriptors, missing coverage, truncated windows and unjoined swaps stay unknown.
+4. An arithmetic-only error is less consistent with identical shader and descriptor bytes giving differing outcomes. No stale incarnation was recorded in I. Neither result rules out workload-dependent defects. Cache state, automatic brightness and final scanout remain independent variables.
+
+## Validation and resume
+
+All four gates passed independently, including the preserved native regression evidence digest 19d4da60c0a074dc7091fd7a88209626531704c6c24fa5f4c386ba50cf579809. This is archived evidence, not fresh device execution. Host tests covered filesystem failures and ordering, retention, v11 packing, phase accounting, texture views, half oracles, mobile dry run, mismatch rejection and rollback. Native wait tests with mocked hardware cover equal sequence reincarnation, 200 concurrent lifetimes, timeout/fatal handling, wrap and unconfirmed cleans. Historical K426 pass-load, K427 late upload and K429 old/fixed blend controls passed. The observer calibration's independent row coefficient is (37 × 768 + 17) mod 1024 = 785. An initial host formula omitted the row stride and was corrected before accepting calibration.
+
+verify.py checks every embedded CodeDirectory page for cache-init, Gallium, test and plugin and rejects a mutated page. The inherited static freestanding lapis_count has no embedded signature and is pinned by exact hash, like the baseline kernel. This is no assertion of platform trust. O packaging initially rejected the extra plugin. The exact four-file allowlist now permits it only in O and is checked against K451-I. No other APFS file changes. All transfer blocks executed in temporary directories with no root actions. Device blocks passed shell syntax checks only.
+
+From the repository root, these read-only checks use the original private files. The host tests create temporary compiler outputs. No image rebuild is needed.
+
+```bash
+D=device/experiments/ui-k452
+W=artifacts/.gpu-k452.c6QIYO
+F=.codex-attachments/d1235673-f4fc-445f-895e-04f38e8f91f5
+python3 "$D/audit.py" "$F"/*/K451-*.bin
+python3 "$D/verify.py" "$W"
+python3 "$D/test-point.py"
+python3 "$D/check-observer.py" "$W/o"
+python3 "$D/test-live.py" "$W/l/lapis_hakios_metal.c"
+python3 "$D/test-joins.py" .codex-attachments/bf6b*/9*/K450-ACTIVE* "$F"/*/K451-I*
+python3 "$D/test-attachments.py"
+for name in i o g l; do (cd "$W/$name" && sha256sum -c SHA256SUMS) || exit 1; done
+```
+
+For incoming private logs run ui-k450-completion/audit-k450.py first. Require matching retained build IDs. For O pass the log as a second argument to check-observer.py. For L run check-live.py and ui-k451-investigation/audit-live.py for the exact pair only. A missing query is unknown. If the live program never activated or the ring wrapped, do not infer absence of the workload. Keep COLD unverified on any marker, snapshot, order, miss or compile ambiguity. The owner should supply physical observations and SWEETLOG before further changes.

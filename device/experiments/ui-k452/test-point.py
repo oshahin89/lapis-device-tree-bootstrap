@@ -10,18 +10,28 @@ prefix=r'''
 #include <errno.h>
 #include <assert.h>
 #include <pthread.h>
+#include <stdatomic.h>
+#include <time.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 #include <drm.h>
 #include <panthor_drm.h>
-static unsigned hw,other;
+static atomic_uint hw,other;
 static bool fence_done(unsigned group,unsigned seq,int64_t timeout){assert(group==2||group==3);return seq<=(group==2?hw:other);}
-static int64_t now_ns(void){return 1000;}
+static int64_t now_ns(void){struct timespec t; clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec*1000000000ll+t.tv_nsec;}
 static void probe_count(unsigned n){}
 static void sync_after_wait(void){}
 '''
 main=r'''
+static void *delayed(void *arg){
+   unsigned a=*(unsigned*)arg;
+   struct timespec t={0,2000000};nanosleep(&t,NULL);
+   struct drm_panthor_sync_op op={.handle=a,.flags=DRM_PANTHOR_SYNC_OP_SIGNAL};
+   struct drm_panthor_obj_array ops={.array=(uintptr_t)&op,.count=1,.stride=sizeof(op)};
+   sync_ops_signal(&ops,(struct fence){2,2});
+   nanosleep(&t,NULL);hw=2;return NULL;
+}
 int main(void){
  unsigned a,b;
  assert(!drmSyncobjCreate(0,0,&a)&&!drmSyncobjCreate(0,0,&b));
@@ -38,6 +48,10 @@ int main(void){
  assert(!timeline_wait(0,&a,NULL,1,0,0,NULL));
  assert(!drmSyncobjReset(0,&a,1));
  assert(timeline_wait(0,&a,NULL,1,0,DRM_SYNCOBJ_WAIT_FLAGS_WAIT_FOR_SUBMIT,NULL)==-ETIME);
+ pthread_t t;
+ assert(!pthread_create(&t,NULL,delayed,&a));
+ assert(!timeline_wait(0,&a,NULL,1,now_ns()+1000000000ll,DRM_SYNCOBJ_WAIT_FLAGS_WAIT_FOR_SUBMIT,NULL));
+ assert(hw==2);pthread_join(t,NULL);
  assert(!drmSyncobjDestroy(0,a));
  assert(timeline_wait(0,&a,NULL,1,0,0,NULL)==-EINVAL);
  for(unsigned base=0;base<=1;base++){
@@ -56,6 +70,14 @@ int main(void){
        int cb=timeline_wait(0,&bin,NULL,1,0,0,NULL);
        printf("base=%u draw=%u before completion BO=%d cb=%d\n",base,i,bo,cb);
        assert(bo==cb && bo==(!base&&i==1?0:-ETIME));
+       if(base==1 && i==1){
+          unsigned separate;
+          assert(!drmSyncobjCreate(0,DRM_SYNCOBJ_CREATE_SIGNALED,&separate));
+          assert(!drmSyncobjTransfer(0,separate,1,vm,point,0));
+          uint64_t one=1;
+          assert(!timeline_wait(0,&separate,&one,1,0,0,NULL));
+          puts("Residual separate signaled timeline accepts point 1, independent of VM fix");
+       }
        hw++;
        assert(!timeline_wait(0,&vm,&point,1,0,0,NULL));
        assert(!timeline_wait(0,&bin,NULL,1,0,0,NULL));
