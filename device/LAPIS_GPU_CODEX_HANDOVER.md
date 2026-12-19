@@ -1,6 +1,10 @@
 # Lapis iOS 27 GPU bring-up: Codex handover after K428
 
-## K451 current checkpoint
+## K452 checkpoint
+
+[First VM point, observer and live comparison](experiments/ui-k452/README.md) and [verified inventory](experiments/ui-k452/ARTIFACTS.md). Base 7cf1a1ce56d98c05e9fbe805eb6ce167e2fea55c. Private stage artifacts/.gpu-k452.c6QIYO contains i, o, g, l, validation logs, original audit outputs, common and the Linux PanVK experiment. Preserve o-precheck and l-v1 as superseded partial stages. No phone operation. I and G shift the initial activity point, O and L retain the old timeline. Do not infer a compositor fix from the host reproducer. Cache remains unverified. First hardware step is the owner-run I guide after checking K451-I. Preserve the original three captures privately.
+
+## K451 historical checkpoint
 
 K451-C, optional matched WARM, L and I completed host validation and private packaging. [Build and limitations](experiments/ui-k451-investigation/K451-build.md) and [hashes and mobile guides](experiments/ui-k451-investigation/ARTIFACTS.md) supersede earlier preparation notes. Main baseline be28aa920ecec449ee564d20543e0b8e83422452 plus this implementation. Resolve the release with git log -1 --format=%H -- device/experiments/ui-k451-investigation/ARTIFACTS.md.
 
