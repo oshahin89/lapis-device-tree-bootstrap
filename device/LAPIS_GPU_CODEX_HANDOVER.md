@@ -1,5 +1,12 @@
 # Lapis iOS 27 GPU bring-up: Codex handover after K428
 
+## K451 current checkpoint
+
+K451-C, optional matched WARM, L and I completed host validation and private packaging. [Build and limitations](experiments/ui-k451-investigation/K451-build.md) and [hashes and mobile guides](experiments/ui-k451-investigation/ARTIFACTS.md) supersede earlier preparation notes. Main baseline be28aa920ecec449ee564d20543e0b8e83422452 plus this implementation. Resolve the release with git log -1 --format=%H -- device/experiments/ui-k451-investigation/ARTIFACTS.md.
+
+Private root artifacts/.gpu-k451-hardware.AWeBpB contains final c, warm, l and i outputs, compiler logs and earlier failed stages. No build in progress. Next step is owner-run C after full K450 Active verification and external recovery preflight. No phone operation has been performed. Preserve the existing storage guard until deployed serializer parity is established. Check actual cache state on every boot. Compare C with L before interpreting active timing. I alone changes kernel completion. Retain the archived K450 images and all raw evidence privately.
+
+
 ## Resume here
 
 Workspace: /home/oshahin/lapis-device-tree-bootstrap. Branch main,

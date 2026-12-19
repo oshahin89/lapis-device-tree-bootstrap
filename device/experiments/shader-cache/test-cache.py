@@ -37,6 +37,7 @@ def main():
         cache = r/"mobile/Library/LapisShaders"
         db = r/"db/hakios-metal-cache"
         cache.mkdir(mode=0o750)
+        cache.chmod(0o750)  # explicit fixture metadata under private build umask
         db.mkdir(mode=0o700)
         (cache/"initial.nir").write_bytes(b"old")
         (db/"stage").write_bytes(b"legacy")

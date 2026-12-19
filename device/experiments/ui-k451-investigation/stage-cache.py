@@ -35,3 +35,7 @@ insert(out/'pan_shader.c','extern void lapis_k450_cache_after(unsigned,bool);',
        '\nextern void lapis_k451_compiled(unsigned);')
 insert(out/'pan_shader.c','&state->key, req_local_mem, &res);',
        '\n      if (res.binary.size) lapis_k451_compiled(1);')
+
+# Independent graphics clock, even when launchd removed the runtime file.
+insert(out/'lapis_target.c','uint64_t at=k450_cache_clock();\n    fprintf(stderr,"K450 CACHE graphics pid=%d at=%llu %s\\n",getpid(),(unsigned long long)at,marker);',
+       '\n    fprintf(stderr,"K451 START pid=%d at=%llu bb=%d\\n",getpid(),(unsigned long long)at,k450_is_backboard());')

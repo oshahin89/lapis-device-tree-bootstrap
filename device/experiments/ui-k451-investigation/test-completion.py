@@ -31,6 +31,27 @@ if __name__=='__main__':
     main=main.replace('syncs[1]=3;confirmed_irq=0;', '''
     assert(lapis_gpu_group_wait(1,2,100)==0 && k450_confirmed==2);
     syncs[1]=3;confirmed_irq=0;''')
+    main=main.replace('int main(void){', """
+static void *recycle(void *arg){
+    int n=(int)(uintptr_t)arg;
+    for(int i=0;i<100;i++){
+        pthread_mutex_lock(&lg_mtx);
+        lg_slots[n].active=0;
+        setup(n,1);
+        pthread_mutex_unlock(&lg_mtx);
+        assert(lapis_gpu_group_wait(n,1,100)==0);
+        assert(k450_cleaned_incarnation[n]==k450_incarnation[n]);
+        assert(lapis_gpu_group_wait(n,1,100)==0);
+    }
+    return NULL;
+}
+int main(void){""").replace('    puts("PASS candidate', """
+    assert(!pthread_create(&a,NULL,recycle,(void*)2));
+    assert(!pthread_create(&b,NULL,recycle,(void*)3));
+    pthread_join(a,NULL); pthread_join(b,NULL);
+    assert(k450_confirmed==205&&k450_unconfirmed==1&&k450_cross_skip==0);
+    puts("PASS 200 concurrent group lifetimes and deduplicated repeats");
+    puts("PASS candidate""")
     with tempfile.TemporaryDirectory() as tmp:
         p=Path(tmp)/'wait.c'
         p.write_text(baseline['prefix']+(prior/'completion-witness.h').read_text()+body+main)

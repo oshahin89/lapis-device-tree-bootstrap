@@ -25,6 +25,7 @@
 #define HASH_FINAL SHA256_Final
 #else
 #include <sys/mount.h>
+#include <mach/mach.h>
 #include <sys/sysctl.h>
 #include <sys/proc.h>
 #include <copyfile.h>
@@ -540,6 +541,15 @@ int main(int argc,char **argv)
     uint64_t start=now();
     fprintf(stderr,"K439R 18 cache build=%s mode=%s start=%" PRIu64 "\n",CACHE_BUILD,mode,start);
     for(unsigned i=0;i<2;i++)parent[i]=path_dir(root,parents[i]);
+#ifndef CACHE_HOST_TEST
+    vm_statistics64_data_t vm={0};
+    mach_msg_type_number_t n=HOST_VM_INFO64_COUNT;
+    mach_port_t host=mach_host_self();
+    kern_return_t kr=host_statistics64(host,HOST_VM_INFO64,(host_info64_t)&vm,&n);
+    fprintf(stderr,"K451 VM kr=%d page=%d free=%u speculative=%u inactive=%u wired=%u compressed=%u\n",
+            kr,getpagesize(),vm.free_count,vm.speculative_count,vm.inactive_count,vm.wire_count,vm.compressor_page_count);
+    mach_port_deallocate(mach_task_self(),host);
+#endif
     int rc=parent[0]<0||parent[1]<0?-1:cache_init();
     struct tree after[2]={0};
     if(!rc && (inventory(parent[0],leaves[0],&after[0])||inventory(parent[1],leaves[1],&after[1])))rc=-1;
@@ -548,6 +558,7 @@ int main(int argc,char **argv)
     char line[120];snprintf(line,sizeof(line),"%s mode=%s start=%" PRIu64 " end=%" PRIu64 "\n",result,mode,start,end);
     if(write_all(marker,line,strlen(line))){result="NOT_VERIFIED_COLD";rc=-1;}
     if(close(marker)){result="NOT_VERIFIED_COLD";rc=-1;}
+    fprintf(stderr,"K451 RECEIPT state=%s mode=%s start=%" PRIu64 " end=%" PRIu64 " rc=%d\n",result,mode,start,end,rc);
     if(budget_failure)
         fprintf(stderr,"K439R 21 cache NOT_VERIFIED_COLD end=%" PRIu64 " flags=%u used=%" PRIu64 " avail=%" PRIu64 "\n",
                 end,budget_failure,budget_used,budget_available);

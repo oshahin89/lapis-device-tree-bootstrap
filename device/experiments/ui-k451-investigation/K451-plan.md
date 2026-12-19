@@ -1,4 +1,5 @@
 # K451 decision and validation plan
+Implementation update — see [K451 hardware builds](K451-build.md) for the completed offline stages and remaining blockers.
 
 [Measured baseline](K450-results.md) • [private artifact manifest](../ui-k450-completion/ARTIFACTS.md)
 
